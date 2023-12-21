@@ -231,6 +231,7 @@ NVSDK_NGX_Result NvParameter::Get_Internal(const char* InName, unsigned long lon
 	auto outValueULL = (unsigned long long*)OutValue;
 	//Includes DirectX Resources
 	auto outValuePtr = (void**)OutValue;
+	const auto params = CyberXessContext::instance()->NvParameterInstance;
 
 	std::string s;
 	s = InName;
@@ -284,7 +285,7 @@ NVSDK_NGX_Result NvParameter::Get_Internal(const char* InName, unsigned long lon
 		*outValuePtr = NVSDK_NGX_DLSS_GetStatsCallback;
 		break;
 	case Util::NvParameter::SizeInBytes:
-		*outValueULL = 0x1337; //Dummy value
+		*outValueULL = params->OutHeight * params->OutWidth * 31; //Dummy value
 		break;
 	case Util::NvParameter::OptLevel:
 		*outValueInt = 0; //Dummy value
@@ -397,31 +398,32 @@ void NvParameter::EvaluateRenderScale()
 
 		LOG("EvaluateRenderScale Quality : " + std::to_string(PerfQualityValue), LEVEL_DEBUG);
 
-		switch (xessQualityMode)
+		switch (PerfQualityValue)
 		{
-		case XESS_QUALITY_SETTING_PERFORMANCE:
+		case NVSDK_NGX_PerfQuality_Value_UltraPerformance:
+			OutHeight = (unsigned int)((float)Height / 3.0);
+			OutWidth = (unsigned int)((float)Width / 3.0);
+			break;
+		case NVSDK_NGX_PerfQuality_Value_MaxPerf:
 			OutHeight = (unsigned int)((float)Height / 2.0);
 			OutWidth = (unsigned int)((float)Width / 2.0);
 			break;
-
-		case XESS_QUALITY_SETTING_BALANCED:
+		case NVSDK_NGX_PerfQuality_Value_Balanced:
 			OutHeight = (unsigned int)((float)Height / 1.699115044247788);
 			OutWidth = (unsigned int)((float)Width / 1.699115044247788);
 			break;
-
-		case XESS_QUALITY_SETTING_QUALITY:
+		case NVSDK_NGX_PerfQuality_Value_MaxQuality:
 			OutHeight = (unsigned int)((float)Height / 1.5);
 			OutWidth = (unsigned int)((float)Width / 1.5);
 			break;
-
-		case XESS_QUALITY_SETTING_ULTRA_QUALITY:
+		case NVSDK_NGX_PerfQuality_Value_UltraQuality:
 			OutHeight = (unsigned int)((float)Height / 1.299932295192959);
 			OutWidth = (unsigned int)((float)Width / 1.299932295192959);
 			break;
-
 		default:
-			OutHeight = Height;
-			OutWidth = Width;
+			OutHeight = (unsigned int)((float)Height / 1.699115044247788);
+			OutWidth = (unsigned int)((float)Width / 1.699115044247788);
+			break;
 		}
 	}
 

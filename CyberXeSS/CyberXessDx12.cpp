@@ -3,48 +3,13 @@
 #include "CyberXess.h"
 #include "Util.h"
 
-static int cnt = 0;
-xess_dump_parameters_t dumpParams = {};
-
 inline void LogCallback(const char* Message, xess_logging_level_t Level)
 {
 	std::string s = Message;
 	LOG("XeSS Runtime (" + std::to_string(Level) + ") : " + s, LEVEL_DEBUG);
 }
 
-const std::string ResultToString(xess_result_t result)
-{
-	switch (result)
-	{
-	case XESS_RESULT_WARNING_NONEXISTING_FOLDER: return "Warning Nonexistent Folder";
-	case XESS_RESULT_WARNING_OLD_DRIVER: return "Warning Old Driver";
-	case XESS_RESULT_SUCCESS: return "Success";
-	case XESS_RESULT_ERROR_UNSUPPORTED_DEVICE: return "Unsupported Device";
-	case XESS_RESULT_ERROR_UNSUPPORTED_DRIVER: return "Unsupported Driver";
-	case XESS_RESULT_ERROR_UNINITIALIZED: return "Uninitialized";
-	case XESS_RESULT_ERROR_INVALID_ARGUMENT: return "Invalid Argument";
-	case XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY: return "Device Out of Memory";
-	case XESS_RESULT_ERROR_DEVICE: return "Device Error";
-	case XESS_RESULT_ERROR_NOT_IMPLEMENTED: return "Not Implemented";
-	case XESS_RESULT_ERROR_INVALID_CONTEXT: return "Invalid Context";
-	case XESS_RESULT_ERROR_OPERATION_IN_PROGRESS: return "Operation in Progress";
-	case XESS_RESULT_ERROR_UNSUPPORTED: return "Unsupported";
-	case XESS_RESULT_ERROR_CANT_LOAD_LIBRARY: return "Cannot Load Library";
-	case XESS_RESULT_ERROR_UNKNOWN:
-	default: return "Unknown";
-	}
-}
-
-FeatureContext* CreateContext(NVSDK_NGX_Handle** OutHandle)
-{
-	auto instance = CyberXessContext::instance();
-	auto deviceContext = instance->CreateContext();
-	*OutHandle = &deviceContext->Handle;
-
-	return deviceContext;
-}
-
-bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle* handle)
+static bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle* handle)
 {
 	LOG("NVSDK_NGX_D3D12_CreateFeature Start!", LEVEL_INFO);
 
@@ -65,26 +30,27 @@ bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle*
 
 #pragma endregion
 
-	if (InCmdList == nullptr)
-	{
-		LOG("NVSDK_NGX_D3D12_CreateFeature InCmdList is null!!!", LEVEL_ERROR);
-		return false;
-	}
-
 #pragma region Check for Dx12Device Device
 
 	if (CyberXessContext::instance()->Dx12Device == nullptr)
 	{
-		LOG("NVSDK_NGX_D3D12_CreateFeature CyberXessContext::instance()->Dx12Device is null trying to get from InCmdList!", LEVEL_WARNING);
-		InCmdList->GetDevice(IID_PPV_ARGS(&CyberXessContext::instance()->Dx12Device));
+		if (InCmdList == nullptr && CyberXessContext::instance()->Dx11Device != nullptr)
+		{
+			LOG("NVSDK_NGX_D3D12_CreateFeature InCmdList is null!!!", LEVEL_ERROR);
+			auto fl = CyberXessContext::instance()->Dx11Device->GetFeatureLevel();
+			CyberXessContext::instance()->CreateDx12Device(fl);
+		}
+		else
+		{
+			LOG("NVSDK_NGX_D3D12_CreateFeature CyberXessContext::instance()->Dx12Device is null trying to get from InCmdList!", LEVEL_WARNING);
+			InCmdList->GetDevice(IID_PPV_ARGS(&CyberXessContext::instance()->Dx12Device));
+		}
 
 		if (CyberXessContext::instance()->Dx12Device == nullptr)
 		{
 			LOG("NVSDK_NGX_D3D12_CreateFeature CyberXessContext::instance()->Dx12Device can't receive from InCmdList!", LEVEL_ERROR);
 			return false;
 		}
-		else
-			LOG("NVSDK_NGX_D3D12_CreateFeature CyberXessContext::instance()->Dx12Device received from InCmdList!", LEVEL_WARNING);
 	}
 	else
 		LOG("NVSDK_NGX_D3D12_CreateFeature CyberXessContext::instance()->Dx12Device is OK!", LEVEL_DEBUG);
@@ -105,18 +71,25 @@ bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle*
 	if (deviceContext->XessContext != nullptr)
 	{
 		LOG("NVSDK_NGX_D3D12_CreateFeature Destrying old XeSSContext", LEVEL_WARNING);
-		auto dStatus = xessDestroyContext(deviceContext->XessContext);
-		LOG("NVSDK_NGX_D3D12_CreateFeature xessDestroyContext result -> " + ResultToString(dStatus), LEVEL_WARNING);
+		ret = xessDestroyContext(deviceContext->XessContext);
+		LOG("NVSDK_NGX_D3D12_CreateFeature xessDestroyContext result -> " + ResultToString(ret), LEVEL_WARNING);
 	}
 
-	auto status = xessD3D12CreateContext(CyberXessContext::instance()->Dx12Device, &deviceContext->XessContext);
-	LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12CreateContext result -> " + ResultToString(status), LEVEL_INFO);
+	if (CyberXessContext::instance()->Dx12Device == nullptr && CyberXessContext::instance()->Dx11Device != nullptr)
+	{
+		LOG("NVSDK_NGX_D3D12_CreateFeature InCmdList is null!!!", LEVEL_ERROR);
+		auto fl = CyberXessContext::instance()->Dx11Device->GetFeatureLevel();
+		CyberXessContext::instance()->CreateDx12Device(fl);
+	}
 
-	status = xessSetLoggingCallback(deviceContext->XessContext, XESS_LOGGING_LEVEL_DEBUG, LogCallback);
-	LOG("NVSDK_NGX_D3D12_CreateFeature xessSetLoggingCallback : " + ResultToString(status), LEVEL_DEBUG);
+	ret = xessD3D12CreateContext(CyberXessContext::instance()->Dx12Device, &deviceContext->XessContext);
+	LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12CreateContext result -> " + ResultToString(ret), LEVEL_INFO);
 
-	status = xessSetVelocityScale(deviceContext->XessContext, inParams->MVScaleX, inParams->MVScaleY);
-	LOG("NVSDK_NGX_D3D12_CreateFeature xessSetVelocityScale : " + ResultToString(status), LEVEL_DEBUG);
+	ret = xessSetLoggingCallback(deviceContext->XessContext, XESS_LOGGING_LEVEL_DEBUG, LogCallback);
+	LOG("NVSDK_NGX_D3D12_CreateFeature xessSetLoggingCallback : " + ResultToString(ret), LEVEL_DEBUG);
+
+	ret = xessSetVelocityScale(deviceContext->XessContext, inParams->MVScaleX, inParams->MVScaleY);
+	LOG("NVSDK_NGX_D3D12_CreateFeature xessSetVelocityScale : " + ResultToString(ret), LEVEL_DEBUG);
 
 #pragma region Create Parameters for XeSS
 
@@ -205,11 +178,11 @@ bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle*
 	{
 		LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12BuildPipelines start!", LEVEL_DEBUG);
 
-		status = xessD3D12BuildPipelines(deviceContext->XessContext, NULL, false, initParams.initFlags);
+		ret = xessD3D12BuildPipelines(deviceContext->XessContext, NULL, false, initParams.initFlags);
 
-		if (status != XESS_RESULT_SUCCESS)
+		if (ret != XESS_RESULT_SUCCESS)
 		{
-			LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12BuildPipelines error : -> " + ResultToString(status), LEVEL_ERROR);
+			LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12BuildPipelines error : -> " + ResultToString(ret), LEVEL_ERROR);
 			return false;
 		}
 	}
@@ -226,50 +199,58 @@ bool CreateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle*
 
 	LOG("NVSDK_NGX_D3D12_CreateFeature xessSelectNetworkModel trying to set value to " + std::to_string(model), LEVEL_DEBUG);
 
-	status = xessSelectNetworkModel(deviceContext->XessContext, model);
+	ret = xessSelectNetworkModel(deviceContext->XessContext, model);
 
-	if (status == XESS_RESULT_SUCCESS)
+	if (ret == XESS_RESULT_SUCCESS)
 		LOG("NVSDK_NGX_D3D12_CreateFeature xessSelectNetworkModel set to " + std::to_string(model), LEVEL_DEBUG);
 	else
-		LOG("NVSDK_NGX_D3D12_CreateFeature xessSelectNetworkModel(" + std::to_string(model) + ") error : " + ResultToString(status), LEVEL_ERROR);
+		LOG("NVSDK_NGX_D3D12_CreateFeature xessSelectNetworkModel(" + std::to_string(model) + ") error : " + ResultToString(ret), LEVEL_ERROR);
 
 #pragma endregion
 
-
 	LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12Init start!", LEVEL_DEBUG);
 
-	status = xessD3D12Init(deviceContext->XessContext, &initParams);
+	ret = xessD3D12Init(deviceContext->XessContext, &initParams);
 
-	if (status != XESS_RESULT_SUCCESS)
+	if (ret != XESS_RESULT_SUCCESS)
 	{
-		LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12Init error : -> " + ResultToString(status), LEVEL_ERROR);
+		LOG("NVSDK_NGX_D3D12_CreateFeature xessD3D12Init error: " + ResultToString(ret), LEVEL_ERROR);
+		CyberXessContext::instance()->init = false;
 		return false;
 	}
 
 	LOG("NVSDK_NGX_D3D12_CreateFeature End!", LEVEL_DEBUG);
 
+	CyberXessContext::instance()->init = true;
+
 	return true;
+}
+
+FeatureContext* CreateContext(NVSDK_NGX_Handle** OutHandle)
+{
+	auto deviceContext = CyberXessContext::instance()->CreateContext();
+	*OutHandle = &deviceContext->Handle;
+	return deviceContext;
 }
 
 #pragma region DLSS Init Calls
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
-	ID3D12Device* InDevice, const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo, NVSDK_NGX_Version InSDKVersion,
-	unsigned long long unknown0)
+	ID3D12Device* InDevice, const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo, NVSDK_NGX_Version InSDKVersion, unsigned long long unknown0)
 {
+
+	LOG("XeSS DelayedInit : " + std::to_string(CyberXessContext::instance()->MyConfig->DelayedInit.value_or(false)), LEVEL_INFO);
+	LOG("XeSS BuildPipelines : " + std::to_string(CyberXessContext::instance()->MyConfig->BuildPipelines.value_or(true)), LEVEL_INFO);
+	LOG("XeSS NetworkModel : " + std::to_string(CyberXessContext::instance()->MyConfig->NetworkModel.value_or(0)), LEVEL_INFO);
+	LOG("XeSS LogFile : " + CyberXessContext::instance()->MyConfig->LogFile.value_or(""), LEVEL_INFO);
+	LOG("XeSS LogLevel : " + std::to_string(CyberXessContext::instance()->MyConfig->LogLevel.value_or(1)), LEVEL_INFO);
+	LOG("XeSS XeSSLogging : " + std::to_string(CyberXessContext::instance()->MyConfig->XeSSLogging.value_or(true)), LEVEL_INFO);
 
 	LOG("NVSDK_NGX_D3D12_Init_Ext AppId:" + std::to_string(InApplicationId), LEVEL_DEBUG);
 	LOG("NVSDK_NGX_D3D12_Init_Ext SDK:" + std::to_string(InSDKVersion), LEVEL_DEBUG);
 
-	LOG("Logger DelayedInit : " + std::to_string(CyberXessContext::instance()->MyConfig->DelayedInit.value_or(false)), LEVEL_INFO);
-	LOG("Logger BuildPipelines : " + std::to_string(CyberXessContext::instance()->MyConfig->BuildPipelines.value_or(true)), LEVEL_INFO);
-	LOG("Logger NetworkModel : " + std::to_string(CyberXessContext::instance()->MyConfig->NetworkModel.value_or(0)), LEVEL_INFO);
-	LOG("Logger LogFile : " + CyberXessContext::instance()->MyConfig->LogFile.value_or(""), LEVEL_INFO);
-	LOG("Logger LogLevel : " + std::to_string(CyberXessContext::instance()->MyConfig->LogLevel.value_or(1)), LEVEL_INFO);
-	LOG("Logger XeSSLogging : " + std::to_string(CyberXessContext::instance()->MyConfig->XeSSLogging.value_or(true)), LEVEL_INFO);
-
 	CyberXessContext::instance()->init = false;
-	CyberXessContext::instance()->Dx12Device = nullptr;
+	CyberXessContext::instance()->Shutdown(true, true);
 
 	if (InDevice)
 	{
@@ -277,7 +258,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
 		LOG("NVSDK_NGX_D3D12_Init_Ext Dx12Device assigned...", LEVEL_DEBUG);
 	}
 	else
-		LOG("NVSDK_NGX_D3D12_Init_Ext Dx12Device is already assigned or InDevice is null!!!!", LEVEL_ERROR);
+		LOG("NVSDK_NGX_D3D12_Init_Ext InDevice is null!!!!", LEVEL_ERROR);
 
 	return NVSDK_NGX_Result_Success;
 }
@@ -319,8 +300,13 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown(void)
 {
 	LOG("NVSDK_NGX_D3D12_Shutdown", LEVEL_DEBUG);
 
-	CyberXessContext::instance()->Dx12Device = nullptr;
+	CyberXessContext::instance()->Shutdown(false, true);
 	CyberXessContext::instance()->NvParameterInstance->Params.clear();
+
+	for (auto const& [key, val] : CyberXessContext::instance()->Contexts) {
+		NVSDK_NGX_D3D12_ReleaseFeature(&val->Handle);
+	}
+
 	CyberXessContext::instance()->Contexts.clear();
 
 	return NVSDK_NGX_Result_Success;
@@ -330,9 +316,13 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown1(ID3D12Device* InDevice)
 {
 	LOG("NVSDK_NGX_D3D12_Shutdown1", LEVEL_DEBUG);
 
-	CyberXessContext::instance()->Dx12Device = nullptr;
+	CyberXessContext::instance()->Shutdown(false, true);
 	CyberXessContext::instance()->NvParameterInstance->Params.clear();
 	CyberXessContext::instance()->Contexts.clear();
+
+	for (auto const& [key, val] : CyberXessContext::instance()->Contexts) {
+		NVSDK_NGX_D3D12_ReleaseFeature(&val->Handle);
+	}
 
 	return NVSDK_NGX_Result_Success;
 }
@@ -381,8 +371,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_DestroyParameters(NVSDK_NGX_Param
 
 #pragma region DLSS Feature Calls
 
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Feature InFeatureID,
-	NVSDK_NGX_Parameter* InParameters, NVSDK_NGX_Handle** OutHandle)
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Feature InFeatureID, NVSDK_NGX_Parameter* InParameters, NVSDK_NGX_Handle** OutHandle)
 {
 	auto context = CreateContext(OutHandle);
 	CyberXessContext::instance()->CreateFeatureParams = static_cast<const NvParameter*>(InParameters);
@@ -390,9 +379,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
 	if (CyberXessContext::instance()->MyConfig->DelayedInit.value_or(false))
 		return NVSDK_NGX_Result_Success;
 
-	auto result = CreateFeature(InCmdList, &context->Handle);
-
-	if (result)
+	if (CreateFeature(InCmdList, &context->Handle))
 		return NVSDK_NGX_Result_Success;
 
 	LOG("NVSDK_NGX_D3D12_CreateFeature: CreateFeature failed", LEVEL_ERROR);
@@ -404,9 +391,18 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
 {
 	LOG("NVSDK_NGX_D3D12_ReleaseFeature!", LEVEL_DEBUG);
 
-	auto deviceContext = CyberXessContext::instance()->Contexts[InHandle->Id].get();
-	auto result = xessDestroyContext(deviceContext->XessContext);
+	if (auto deviceContext = CyberXessContext::instance()->Contexts[InHandle->Id].get(); deviceContext->XessContext != nullptr)
+	{
+		auto result = xessDestroyContext(deviceContext->XessContext);
+		deviceContext->XessContext = nullptr;
+		LOG("NVSDK_NGX_D3D11_ReleaseFeature: xessDestroyContext result: " + ResultToString(result), LEVEL_DEBUG);
+	}
+
 	CyberXessContext::instance()->DeleteContext(InHandle);
+
+	if (CyberXessContext::instance()->Contexts.empty())
+		CyberXessContext::instance()->Shutdown(false, true);
+
 	return NVSDK_NGX_Result_Success;
 }
 
@@ -423,8 +419,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(IDXGIAdapt
 	return NVSDK_NGX_Result_Success;
 }
 
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle* InFeatureHandle,
-	const NVSDK_NGX_Parameter* InParameters, PFN_NVSDK_NGX_ProgressCallback InCallback)
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle* InFeatureHandle, const NVSDK_NGX_Parameter* InParameters, PFN_NVSDK_NGX_ProgressCallback InCallback)
 {
 	LOG("NVSDK_NGX_D3D12_EvaluateFeature init!", LEVEL_DEBUG);
 
@@ -438,16 +433,15 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 		LOG("NVSDK_NGX_D3D12_EvaluateFeature callback exist", LEVEL_WARNING);
 
 	const auto inParams = static_cast<const NvParameter*>(InParameters);
+	const auto instance = CyberXessContext::instance();
 
-	auto instance = CyberXessContext::instance();
-
-	if (!CyberXessContext::instance()->init)
+	if (!instance->init)
 	{
 		LOG("NVSDK_NGX_D3D12_EvaluateFeature init is false, calling CreateFeature!", LEVEL_WARNING);
-		CyberXessContext::instance()->init = CreateFeature(InCmdList, InFeatureHandle);
+		instance->init = CreateFeature(InCmdList, InFeatureHandle);
 	}
 
-	if (!CyberXessContext::instance()->init)
+	if (!instance->init)
 	{
 		LOG("NVSDK_NGX_D3D12_EvaluateFeature init still is null CreateFeature failed!", LEVEL_ERROR);
 		return NVSDK_NGX_Result_Fail;
@@ -461,6 +455,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 	//xessStartDump(deviceContext->XessContext, &dumpParams);
 
 	// creatimg params for XeSS
+	xess_result_t xessResult;
 	xess_d3d12_execute_params_t params{};
 
 	params.jitterOffsetX = inParams->JitterOffsetX;
@@ -474,7 +469,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
 	LOG("NVSDK_NGX_D3D12_EvaluateFeature inp width: " + std::to_string(inParams->Width) + " height: " + std::to_string(inParams->Height), LEVEL_DEBUG);
 
-	if (inParams->Color)
+
+	if (inParams->Color != nullptr)
 	{
 		LOG("NVSDK_NGX_D3D12_EvaluateFeature Color exist..", LEVEL_DEBUG);
 		params.pColorTexture = (ID3D12Resource*)inParams->Color;
@@ -507,14 +503,14 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 		return NVSDK_NGX_Result_FAIL_InvalidParameter;
 	}
 
-	if (inParams->Depth && !CyberXessContext::instance()->MyConfig->DisplayResolution.value_or(false))
+	if (inParams->Depth)
 	{
 		LOG("NVSDK_NGX_D3D12_EvaluateFeature Depth exist..", LEVEL_INFO);
 		params.pDepthTexture = (ID3D12Resource*)inParams->Depth;
 	}
 	else
 	{
-		if (!CyberXessContext::instance()->MyConfig->DisplayResolution.value_or(false))
+		if (!instance->MyConfig->DisplayResolution.value_or(false))
 			LOG("NVSDK_NGX_D3D12_EvaluateFeature Depth not exist!!", LEVEL_ERROR);
 		else
 			LOG("NVSDK_NGX_D3D12_EvaluateFeature Using high res motion vectors, depth is not needed!!", LEVEL_INFO);
@@ -522,7 +518,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 		params.pDepthTexture = nullptr;
 	}
 
-	if (!CyberXessContext::instance()->MyConfig->AutoExposure.value_or(false))
+	if (!instance->MyConfig->AutoExposure.value_or(false))
 	{
 		if (inParams->ExposureTexture == nullptr)
 		{
@@ -533,7 +529,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 		{
 			LOG("NVSDK_NGX_D3D12_EvaluateFeature ExposureTexture exist..", LEVEL_INFO);
 			params.pExposureScaleTexture = (ID3D12Resource*)inParams->ExposureTexture;
-
 		}
 	}
 	else
@@ -542,7 +537,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 		params.pExposureScaleTexture = nullptr;
 	}
 
-	if (!CyberXessContext::instance()->MyConfig->DisableReactiveMask.value_or(true))
+	if (!instance->MyConfig->DisableReactiveMask.value_or(true))
 	{
 		if (inParams->TransparencyMask != nullptr)
 		{
@@ -561,20 +556,20 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 	}
 
 	LOG("NVSDK_NGX_D3D12_EvaluateFeature mvscale x: " + std::to_string(inParams->MVScaleX) + " y: " + std::to_string(inParams->MVScaleY), LEVEL_DEBUG);
-	auto vResult = xessSetVelocityScale(deviceContext->XessContext, inParams->MVScaleX, inParams->MVScaleY);
+	xessResult = xessSetVelocityScale(deviceContext->XessContext, inParams->MVScaleX, inParams->MVScaleY);
 
-	if (vResult != XESS_RESULT_SUCCESS)
+	if (xessResult != XESS_RESULT_SUCCESS)
 	{
-		LOG("NVSDK_NGX_D3D12_EvaluateFeature xessSetVelocityScale : " + ResultToString(vResult), LEVEL_ERROR);
+		LOG("NVSDK_NGX_D3D12_EvaluateFeature xessSetVelocityScale : " + ResultToString(xessResult), LEVEL_ERROR);
 		return NVSDK_NGX_Result_Fail;
 	}
 
 	LOG("NVSDK_NGX_D3D12_EvaluateFeature Executing!!", LEVEL_INFO);
-	vResult = xessD3D12Execute(deviceContext->XessContext, InCmdList, &params);
+	xessResult = xessD3D12Execute(deviceContext->XessContext, InCmdList, &params);
 
-	if (vResult != XESS_RESULT_SUCCESS)
+	if (xessResult != XESS_RESULT_SUCCESS)
 	{
-		LOG("xessD3D12Execute error : -> " + ResultToString(vResult), LEVEL_ERROR);
+		LOG("xessD3D12Execute error : -> " + ResultToString(xessResult), LEVEL_ERROR);
 		return NVSDK_NGX_Result_Fail;
 	}
 
