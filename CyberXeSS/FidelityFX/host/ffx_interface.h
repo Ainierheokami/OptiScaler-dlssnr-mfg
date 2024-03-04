@@ -22,9 +22,9 @@
 
 #pragma once
 
-#include "ffx_assert.h"
-#include "ffx_types.h"
-#include "ffx_error.h"
+#include "FidelityFX/host/ffx_assert.h"
+#include "FidelityFX/host/ffx_types.h"
+#include "FidelityFX/host/ffx_error.h"
 
 #if defined(__cplusplus)
 #define FFX_CPU

@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "ffx3/include/FidelityFX/host/ffx_types.h"
+#include "FidelityFX/host/ffx_types.h"
 
 /// @defgroup Utils Utilities
 /// Utility Macros used by the FidelityFX SDK

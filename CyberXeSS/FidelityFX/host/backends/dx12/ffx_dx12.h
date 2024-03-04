@@ -29,7 +29,7 @@
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
-#include "ffx3/include/FidelityFX/host/ffx_interface.h"
+#include "FidelityFX/host/ffx_interface.h"
 
 #if defined(__cplusplus)
 extern "C" {
