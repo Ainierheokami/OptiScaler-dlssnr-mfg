@@ -28,7 +28,7 @@
 #pragma once
 
 #include <d3d12.h>
-#include <FidelityFX/host/ffx_interface.h>
+#include "FidelityFX/host/ffx_interface.h"
 
 #if defined(__cplusplus)
 extern "C" {

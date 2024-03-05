@@ -23,7 +23,7 @@
 #pragma once
 
 // Include the interface for the backend of the FSR2 API.
-#include <FidelityFX/host/ffx_interface.h>
+#include "FidelityFX/host/ffx_interface.h"
 
 /// @defgroup ffxFsr2 FidelityFX FSR2
 /// FidelityFX Super Resolution 2 runtime library
