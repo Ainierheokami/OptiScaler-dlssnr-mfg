@@ -1,98 +1,55 @@
 // This file is part of the FidelityFX SDK.
 //
-// Copyright (C) 2023 Advanced Micro Devices, Inc.
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a copy 
-// of this software and associated documentation files(the “Software”), to deal 
-// in the Software without restriction, including without limitation the rights 
-// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell 
-// copies of the Software, and to permit persons to whom the Software is 
-// furnished to do so, subject to the following conditions :
-// 
-// The above copyright notice and this permission notice shall be included in 
+// Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, 
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
+
+
+// @defgroup FSR2
 
 #pragma once
 
 // Include the interface for the backend of the FSR2 API.
-#include "FidelityFX/host/ffx_interface.h"
-
-/// @defgroup ffxFsr2 FidelityFX FSR2
-/// FidelityFX Super Resolution 2 runtime library
-/// 
-/// @ingroup SDKComponents
+#include "ffx_fsr2_interface.h"
 
 /// FidelityFX Super Resolution 2 major version.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 #define FFX_FSR2_VERSION_MAJOR      (2)
 
 /// FidelityFX Super Resolution 2 minor version.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 #define FFX_FSR2_VERSION_MINOR      (2)
 
 /// FidelityFX Super Resolution 2 patch version.
 ///
-/// @ingroup ffxFsr2
-#define FFX_FSR2_VERSION_PATCH      (2)
-
-/// FidelityFX Super Resolution 2 context count
-/// 
-/// Defines the number of internal effect contexts required by FSR2
-///
-/// @ingroup ffxFsr2
-#define FFX_FSR2_CONTEXT_COUNT   1
+/// @ingroup FSR2
+#define FFX_FSR2_VERSION_PATCH      (1)
 
 /// The size of the context specified in 32bit values.
 ///
-/// @ingroup ffxFsr2
-#define FFX_FSR2_CONTEXT_SIZE (24576)
+/// @ingroup FSR2
+#define FFX_FSR2_CONTEXT_SIZE       (16536)
 
 #if defined(__cplusplus)
 extern "C" {
 #endif // #if defined(__cplusplus)
-
-/// An enumeration of all the passes which constitute the FSR2 algorithm.
-///
-/// FSR2 is implemented as a composite of several compute passes each
-/// computing a key part of the final result. Each call to the
-/// <c><i>FfxFsr2ScheduleGpuJobFunc</i></c> callback function will
-/// correspond to a single pass included in <c><i>FfxFsr2Pass</i></c>. For a
-/// more comprehensive description of each pass, please refer to the FSR2
-/// reference documentation.
-///
-/// Please note in some cases e.g.: <c><i>FFX_FSR2_PASS_ACCUMULATE</i></c>
-/// and <c><i>FFX_FSR2_PASS_ACCUMULATE_SHARPEN</i></c> either one pass or the
-/// other will be used (they are mutually exclusive). The choice of which will
-/// depend on the way the <c><i>FfxFsr2Context</i></c> is created and the
-/// precise contents of <c><i>FfxFsr2DispatchParamters</i></c> each time a call
-/// is made to <c><i>ffxFsr2ContextDispatch</i></c>.
-///
-/// @ingroup ffxFsr2
-typedef enum FfxFsr2Pass
-{
-
-    FFX_FSR2_PASS_DEPTH_CLIP                 = 0,  ///< A pass which performs depth clipping.
-    FFX_FSR2_PASS_RECONSTRUCT_PREVIOUS_DEPTH = 1,  ///< A pass which performs reconstruction of previous frame's depth.
-    FFX_FSR2_PASS_LOCK                       = 2,  ///< A pass which calculates pixel locks.
-    FFX_FSR2_PASS_ACCUMULATE                 = 3,  ///< A pass which performs upscaling.
-    FFX_FSR2_PASS_ACCUMULATE_SHARPEN         = 4,  ///< A pass which performs upscaling when sharpening is used.
-    FFX_FSR2_PASS_RCAS                       = 5,  ///< A pass which performs sharpening.
-    FFX_FSR2_PASS_COMPUTE_LUMINANCE_PYRAMID  = 6,  ///< A pass which generates the luminance mipmap chain for the current frame.
-    FFX_FSR2_PASS_GENERATE_REACTIVE          = 7,  ///< An optional pass to generate a reactive mask.
-    FFX_FSR2_PASS_TCR_AUTOGENERATE           = 8,  ///< An optional pass to automatically generate transparency/composition and reactive masks.
-
-    FFX_FSR2_PASS_COUNT  ///< The number of passes performed by FSR2.
-} FfxFsr2Pass;
 
 /// An enumeration of all the quality modes supported by FidelityFX Super
 /// Resolution 2 upscaling.
@@ -113,7 +70,7 @@ typedef enum FfxFsr2Pass
 /// of using this scaling mode before deciding if you should include it in your
 /// application.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 typedef enum FfxFsr2QualityMode {
 
     FFX_FSR2_QUALITY_MODE_QUALITY                       = 1,        ///< Perform upscaling with a per-dimension upscaling ratio of 1.5x.
@@ -125,7 +82,7 @@ typedef enum FfxFsr2QualityMode {
 /// An enumeration of bit flags used when creating a
 /// <c><i>FfxFsr2Context</i></c>. See <c><i>FfxFsr2ContextDescription</i></c>.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 typedef enum FfxFsr2InitializationFlagBits {
 
     FFX_FSR2_ENABLE_HIGH_DYNAMIC_RANGE                  = (1<<0),   ///< A bit indicating if the input color data provided is using a high-dynamic range.
@@ -139,36 +96,25 @@ typedef enum FfxFsr2InitializationFlagBits {
     FFX_FSR2_ENABLE_DEBUG_CHECKING                      = (1<<8),   ///< A bit indicating that the runtime should check some API values and report issues.
 } FfxFsr2InitializationFlagBits;
 
-/// Pass a string message
-///
-/// Used for debug messages.
-///
-/// @param [in] type                       The type of message.
-/// @param [in] message                    A string message to pass.
-///
-///
-/// @ingroup ffxFsr2
-typedef void(*FfxFsr2Message)(
-    FfxMsgType type,
-    const wchar_t* message);
-
 /// A structure encapsulating the parameters required to initialize FidelityFX
 /// Super Resolution 2 upscaling.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 typedef struct FfxFsr2ContextDescription {
 
     uint32_t                    flags;                              ///< A collection of <c><i>FfxFsr2InitializationFlagBits</i></c>.
     FfxDimensions2D             maxRenderSize;                      ///< The maximum size that rendering will be performed at.
     FfxDimensions2D             displaySize;                        ///< The size of the presentation resolution targeted by the upscaling process.
-    FfxInterface                backendInterface;                   ///< A set of pointers to the backend implementation for FidelityFX SDK
-    FfxFsr2Message              fpMessage;                          ///< A pointer to a function that can receive messages from the runtime.
+    FfxFsr2Interface            callbacks;                          ///< A set of pointers to the backend implementation for FSR 2.0.
+    FfxDevice                   device;                             ///< The abstracted device which is passed to some callback functions.
+
+    FfxFsr2Message              fpMessage;                          ///< A pointer to a function that can recieve messages from the runtime.
 } FfxFsr2ContextDescription;
 
 /// A structure encapsulating the parameters for dispatching the various passes
 /// of FidelityFX Super Resolution 2.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 typedef struct FfxFsr2DispatchDescription {
 
     FfxCommandList              commandList;                        ///< The <c><i>FfxCommandList</i></c> to record FSR2 rendering commands into.
@@ -204,7 +150,7 @@ typedef struct FfxFsr2DispatchDescription {
 
 /// A structure encapsulating the parameters for automatic generation of a reactive mask
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 typedef struct FfxFsr2GenerateReactiveDescription {
 
     FfxCommandList              commandList;                        ///< The <c><i>FfxCommandList</i></c> to record FSR2 rendering commands into.
@@ -229,12 +175,11 @@ typedef struct FfxFsr2GenerateReactiveDescription {
 /// It is therefore recommended that the GPU is idle before destroying the
 /// FSR2 context.
 ///
-/// @ingroup ffxFsr2
-typedef struct FfxFsr2Context
-{
-    uint32_t data[FFX_FSR2_CONTEXT_SIZE];  ///< An opaque set of <c>uint32_t</c> which contain the data for the context.
-} FfxFsr2Context;
+/// @ingroup FSR2
+typedef struct FfxFsr2Context {
 
+    uint32_t                    data[FFX_FSR2_CONTEXT_SIZE];        ///< An opaque set of <c>uint32_t</c> which contain the data for the context.
+} FfxFsr2Context;
 
 /// Create a FidelityFX Super Resolution 2 context from the parameters
 /// programmed to the <c><i>FfxFsr2CreateParams</i></c> structure.
@@ -267,8 +212,8 @@ typedef struct FfxFsr2Context
 /// disabled by a user. To destroy the FSR2 context you should call
 /// <c><i>ffxFsr2ContextDestroy</i></c>.
 ///
-/// @param [out] pContext                A pointer to a <c><i>FfxFsr2Context</i></c> structure to populate.
-/// @param [in]  pContextDescription     A pointer to a <c><i>FfxFsr2ContextDescription</i></c> structure.
+/// @param [out] context                A pointer to a <c><i>FfxFsr2Context</i></c> structure to populate.
+/// @param [in]  contextDescription     A pointer to a <c><i>FfxFsr2ContextDescription</i></c> structure.
 ///
 /// @retval
 /// FFX_OK                              The operation completed successfully.
@@ -279,8 +224,8 @@ typedef struct FfxFsr2Context
 /// @retval
 /// FFX_ERROR_BACKEND_API_ERROR         The operation failed because of an error returned from the backend.
 ///
-/// @ingroup ffxFsr2
-FFX_API FfxErrorCode ffxFsr2ContextCreate(FfxFsr2Context* pContext, const FfxFsr2ContextDescription* pContextDescription);
+/// @ingroup FSR2
+FFX_API FfxErrorCode ffxFsr2ContextCreate(FfxFsr2Context* context, const FfxFsr2ContextDescription* contextDescription);
 
 /// Dispatch the various passes that constitute FidelityFX Super Resolution 2.
 ///
@@ -306,8 +251,8 @@ FFX_API FfxErrorCode ffxFsr2ContextCreate(FfxFsr2Context* pContext, const FfxFsr
 /// documentation for <c><i>ffxFsr2GetJitterOffset</i></c> as well as the
 /// accompanying overview documentation for FSR2.
 ///
-/// @param [in] pContext                 A pointer to a <c><i>FfxFsr2Context</i></c> structure.
-/// @param [in] pDispatchDescription     A pointer to a <c><i>FfxFsr2DispatchDescription</i></c> structure.
+/// @param [in] context                 A pointer to a <c><i>FfxFsr2Context</i></c> structure.
+/// @param [in] dispatchDescription     A pointer to a <c><i>FfxFsr2DispatchDescription</i></c> structure.
 ///
 /// @retval
 /// FFX_OK                              The operation completed successfully.
@@ -320,31 +265,31 @@ FFX_API FfxErrorCode ffxFsr2ContextCreate(FfxFsr2Context* pContext, const FfxFsr
 /// @retval
 /// FFX_ERROR_BACKEND_API_ERROR         The operation failed because of an error returned from the backend.
 ///
-/// @ingroup ffxFsr2
-FFX_API FfxErrorCode ffxFsr2ContextDispatch(FfxFsr2Context* pContext, const FfxFsr2DispatchDescription* pDispatchDescription);
+/// @ingroup FSR2
+FFX_API FfxErrorCode ffxFsr2ContextDispatch(FfxFsr2Context* context, const FfxFsr2DispatchDescription* dispatchDescription);
 
 /// A helper function generate a Reactive mask from an opaque only texure and one containing translucent objects.
 ///
-/// @param [in] pContext                 A pointer to a <c><i>FfxFsr2Context</i></c> structure.
-/// @param [in] pParams                  A pointer to a <c><i>FfxFsr2GenerateReactiveDescription</i></c> structure
+/// @param [in] context                 A pointer to a <c><i>FfxFsr2Context</i></c> structure.
+/// @param [in] params                  A pointer to a <c><i>FfxFsr2GenerateReactiveDescription</i></c> structure
 ///
 /// @retval
 /// FFX_OK                              The operation completed successfully.
 ///
-/// @ingroup ffxFsr2
-FFX_API FfxErrorCode ffxFsr2ContextGenerateReactiveMask(FfxFsr2Context* pContext, const FfxFsr2GenerateReactiveDescription* pParams);
+/// @ingroup FSR2
+FFX_API FfxErrorCode ffxFsr2ContextGenerateReactiveMask(FfxFsr2Context* context, const FfxFsr2GenerateReactiveDescription* params);
 
 /// Destroy the FidelityFX Super Resolution context.
 ///
-/// @param [out] pContext                A pointer to a <c><i>FfxFsr2Context</i></c> structure to destroy.
+/// @param [out] context                A pointer to a <c><i>FfxFsr2Context</i></c> structure to destroy.
 ///
 /// @retval
 /// FFX_OK                              The operation completed successfully.
 /// @retval
 /// FFX_ERROR_CODE_NULL_POINTER         The operation failed because either <c><i>context</i></c> was <c><i>NULL</i></c>.
 ///
-/// @ingroup ffxFsr2
-FFX_API FfxErrorCode ffxFsr2ContextDestroy(FfxFsr2Context* pContext);
+/// @ingroup FSR2
+FFX_API FfxErrorCode ffxFsr2ContextDestroy(FfxFsr2Context* context);
 
 /// Get the upscale ratio from the quality mode.
 ///
@@ -366,7 +311,7 @@ FFX_API FfxErrorCode ffxFsr2ContextDestroy(FfxFsr2Context* pContext);
 /// The upscaling the per-dimension upscaling ratio for
 /// <c><i>qualityMode</i></c> according to the table above.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 FFX_API float ffxFsr2GetUpscaleRatioFromQualityMode(FfxFsr2QualityMode qualityMode);
 
 /// A helper function to calculate the rendering resolution from a target
@@ -375,8 +320,8 @@ FFX_API float ffxFsr2GetUpscaleRatioFromQualityMode(FfxFsr2QualityMode qualityMo
 /// This function applies the scaling factor returned by
 /// <c><i>ffxFsr2GetUpscaleRatioFromQualityMode</i></c> to each dimension.
 ///
-/// @param [out] pRenderWidth            A pointer to a <c>uint32_t</c> which will hold the calculated render resolution width.
-/// @param [out] pRenderHeight           A pointer to a <c>uint32_t</c> which will hold the calculated render resolution height.
+/// @param [out] renderWidth            A pointer to a <c>uint32_t</c> which will hold the calculated render resolution width.
+/// @param [out] renderHeight           A pointer to a <c>uint32_t</c> which will hold the calculated render resolution height.
 /// @param [in] displayWidth            The target display resolution width.
 /// @param [in] displayHeight           The target display resolution height.
 /// @param [in] qualityMode             The desired quality mode for FSR 2 upscaling.
@@ -388,10 +333,10 @@ FFX_API float ffxFsr2GetUpscaleRatioFromQualityMode(FfxFsr2QualityMode qualityMo
 /// @retval
 /// FFX_ERROR_INVALID_ENUM              An invalid quality mode was specified.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 FFX_API FfxErrorCode ffxFsr2GetRenderResolutionFromQualityMode(
-    uint32_t* pRenderWidth,
-    uint32_t* pRenderHeight,
+    uint32_t* renderWidth,
+    uint32_t* renderHeight,
     uint32_t displayWidth,
     uint32_t displayHeight,
     FfxFsr2QualityMode qualityMode);
@@ -420,7 +365,7 @@ FFX_API FfxErrorCode ffxFsr2GetRenderResolutionFromQualityMode(
 /// @returns
 /// The jitter phase count for the scaling factor between <c><i>renderWidth</i></c> and <c><i>displayWidth</i></c>.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 FFX_API int32_t ffxFsr2GetJitterPhaseCount(int32_t renderWidth, int32_t displayWidth);
 
 /// A helper function to calculate the subpixel jitter offset.
@@ -476,8 +421,8 @@ FFX_API int32_t ffxFsr2GetJitterPhaseCount(int32_t renderWidth, int32_t displayW
 /// care should be taken that your jitter sequence never generates a null vector;
 /// that is value of 0 in both the X and Y dimensions.
 ///
-/// @param [out] pOutX                   A pointer to a <c>float</c> which will contain the subpixel jitter offset for the x dimension.
-/// @param [out] pOutY                   A pointer to a <c>float</c> which will contain the subpixel jitter offset for the y dimension.
+/// @param [out] outX                   A pointer to a <c>float</c> which will contain the subpixel jitter offset for the x dimension.
+/// @param [out] outY                   A pointer to a <c>float</c> which will contain the subpixel jitter offset for the y dimension.
 /// @param [in] index                   The index within the jitter sequence.
 /// @param [in] phaseCount              The length of jitter phase. See <c><i>ffxFsr2GetJitterPhaseCount</i></c>.
 /// 
@@ -488,8 +433,8 @@ FFX_API int32_t ffxFsr2GetJitterPhaseCount(int32_t renderWidth, int32_t displayW
 /// @retval
 /// FFX_ERROR_INVALID_ARGUMENT          Argument <c><i>phaseCount</i></c> must be greater than 0.
 /// 
-/// @ingroup ffxFsr2
-FFX_API FfxErrorCode ffxFsr2GetJitterOffset(float* pOutX, float* pOutY, int32_t index, int32_t phaseCount);
+/// @ingroup FSR2
+FFX_API FfxErrorCode ffxFsr2GetJitterOffset(float* outX, float* outY, int32_t index, int32_t phaseCount);
 
 /// A helper function to check if a resource is
 /// <c><i>FFX_FSR2_RESOURCE_IDENTIFIER_NULL</i></c>.
@@ -501,7 +446,7 @@ FFX_API FfxErrorCode ffxFsr2GetJitterOffset(float* pOutX, float* pOutY, int32_t 
 /// @returns
 /// false                               The <c><i>resource</i></c> was <c><i>FFX_FSR2_RESOURCE_IDENTIFIER_NULL</i></c>.
 ///
-/// @ingroup ffxFsr2
+/// @ingroup FSR2
 FFX_API bool ffxFsr2ResourceIsNull(FfxResource resource);
 
 #if defined(__cplusplus)
