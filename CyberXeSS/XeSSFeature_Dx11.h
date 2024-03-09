@@ -4,26 +4,26 @@
 #include <string>
 #include <d3d11_4.h>
 
-using D3D11_TEXTURE2D_DESC_C = struct D3D11_TEXTURE2D_DESC_C
-{
-	UINT Width;
-	UINT Height;
-	DXGI_FORMAT Format;
-	UINT BindFlags;
-	void* pointer = nullptr;
-	HANDLE handle = NULL;
-};
-
-using D3D11_TEXTURE2D_RESOURCE_C = struct D3D11_TEXTURE2D_RESOURCE_C
-{
-	D3D11_TEXTURE2D_DESC_C Desc = {};
-	HANDLE SharedHandle = NULL;
-	ID3D11Texture2D* SharedTexture = nullptr;
-};
-
 class XeSSFeatureDx11 : public XeSSFeature, public IFeature_Dx11
 {
 private:
+	using D3D11_TEXTURE2D_DESC_C = struct D3D11_TEXTURE2D_DESC_C
+	{
+		UINT Width;
+		UINT Height;
+		DXGI_FORMAT Format;
+		UINT BindFlags;
+		void* pointer = nullptr;
+		HANDLE handle = NULL;
+	};
+
+	using D3D11_TEXTURE2D_RESOURCE_C = struct D3D11_TEXTURE2D_RESOURCE_C
+	{
+		D3D11_TEXTURE2D_DESC_C Desc = {};
+		HANDLE SharedHandle = NULL;
+		ID3D11Texture2D* SharedTexture = nullptr;
+	};
+
 	// D3D11
 	ID3D11Device5* Dx11Device = nullptr;
 	ID3D11DeviceContext4* Dx11DeviceContext = nullptr;
