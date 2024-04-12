@@ -40,7 +40,7 @@ void Config::Reload()
 
 		if (!LogFileName.has_value())
 		{
-			auto logFile = Util::DllPath().parent_path() / "CyberXeSS.log";
+			auto logFile = Util::DllPath().parent_path() / "OmniScaler.log";
 			LogFileName = logFile.string();
 		}
 
