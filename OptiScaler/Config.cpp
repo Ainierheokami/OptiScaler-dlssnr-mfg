@@ -40,7 +40,7 @@ void Config::Reload()
 
 		if (!LogFileName.has_value())
 		{
-			auto logFile = Util::DllPath().parent_path() / "OmniScaler.log";
+			auto logFile = Util::DllPath().parent_path() / "OptiScaler.log";
 			LogFileName = logFile.string();
 		}
 

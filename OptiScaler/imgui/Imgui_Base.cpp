@@ -382,7 +382,7 @@ void Imgui_Base::RenderMenu()
 		ImGui::SetNextWindowPos(ImVec2{ posX , posY }, ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSize(ImVec2{ 770.0f, 670.0f }, ImGuiCond_FirstUseEver);
 
-		if (ImGui::Begin("OmniScaler v0.4", nullptr, flags))
+		if (ImGui::Begin("OptiScaler v0.4.1", nullptr, flags))
 		{
 			if (ImGui::BeginTable("main", 2))
 			{

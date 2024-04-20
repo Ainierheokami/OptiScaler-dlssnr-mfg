@@ -1,6 +1,6 @@
 //{{NO_DEPENDENCIES}}
 // Microsoft Visual C++ generated include file.
-// Used by OmniScaler.rc
+// Used by OptiScaler.rc
 //
 #define VS_VERSION_INFO                 1
 
