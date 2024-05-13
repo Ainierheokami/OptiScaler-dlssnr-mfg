@@ -8,6 +8,7 @@
 #include "../detours/detours.h"
 #pragma comment(lib, "../detours/detours.lib")
 
+
 PFN_SetCursorPos pfn_SetPhysicalCursorPos = nullptr;
 PFN_SetCursorPos pfn_SetCursorPos = nullptr;
 PFN_mouse_event pfn_mouse_event = nullptr;
@@ -27,6 +28,7 @@ uint32_t mipmapUpscalerQuality = 0;
 float mipmapUpscalerRatio = 0;
 uint32_t displayWidth = 0;
 uint32_t renderWidth = 0;
+int deLimitFps = Config::Instance()->DE_FramerateLimit.value_or(0);
 
 float ssRatio = 0.0f;
 bool ssEnabled = false;
@@ -439,6 +441,9 @@ void AddRenderPreset(std::string name, std::optional<int>* value)
 
 void Imgui_Base::RenderMenu()
 {
+	if (Config::Instance()->OverlayMenu.value_or(true))
+		return;
+
 	ImGuiIO const& io = ImGui::GetIO(); (void)io;
 
 	ImGui_ImplWin32_NewFrame();
@@ -483,9 +488,11 @@ void Imgui_Base::RenderMenu()
 
 		ImGui::SetNextWindowPos(ImVec2{ posX, posY }, ImGuiCond_FirstUseEver);
 
-
-		if (ImGui::Begin(std::format("OptiScaler v{}.{}.{}", VER_MAJOR_VERSION, VER_MINOR_VERSION, VER_HOTFIX_VERSION).c_str(), nullptr, flags))
+		if (ImGui::Begin(std::format("OptiScaler v{}.{}.{}", VER_MAJOR_VERSION, VER_MINOR_VERSION, VER_HOTFIX_VERSION).c_str(), NULL, flags))
 		{
+			if (!showMipmapCalcWindow && !ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow))
+				ImGui::SetWindowFocus();
+
 			ImGui::SetWindowFontScale(Config::Instance()->MenuScale.value_or(1.0));
 
 			if (ImGui::BeginTable("main", 2))
@@ -529,7 +536,7 @@ void Imgui_Base::RenderMenu()
 				// DYNAMIC PROPERTIES -----------------------------
 
 				// Dx11 with Dx12
-				if (Config::Instance()->Api == NVNGX_DX11 && 
+				if (Config::Instance()->Api == NVNGX_DX11 &&
 					Config::Instance()->Dx11Upscaler.value_or("fsr22") != "fsr22" && Config::Instance()->Dx11Upscaler.value_or("fsr22") != "dlss")
 				{
 					ImGui::SeparatorText("Dx11 with Dx12 Settings");
@@ -662,7 +669,7 @@ void Imgui_Base::RenderMenu()
 				}
 
 				// DLSS -----------------
-				if (currentBackend == "dlss")
+				if (currentBackend == "dlss" && Config::Instance()->CurrentFeature->Version().major > 2)
 				{
 					ImGui::SeparatorText("DLSS Settings");
 
@@ -684,23 +691,31 @@ void Imgui_Base::RenderMenu()
 				}
 
 				// RCAS -----------------
-				if (Config::Instance()->Api == NVNGX_DX12 && currentBackend.rfind("fsr", 0))
+				bool casEnabled = (currentBackend == "xess" || (currentBackend == "dlss") && Config::Instance()->CurrentFeature->Version().major > 2);
+				if ((Config::Instance()->Api == NVNGX_DX12 && casEnabled) || (Config::Instance()->Api == NVNGX_DX11 && currentBackend == "xess"))
 				{
 					ImGui::SeparatorText("RCAS Settings");
 
-					if (bool cas = Config::Instance()->RcasEnabled.value_or(currentBackend == "xess"); ImGui::Checkbox("Enable RCAS", &cas))
+					if (bool cas = Config::Instance()->RcasEnabled.value_or(casEnabled); ImGui::Checkbox("Enable RCAS", &cas))
 					{
 						Config::Instance()->RcasEnabled = cas;
-
-						if (currentBackend == "dlss")
-							Config::Instance()->changeBackend = true;
-						else
-							Config::Instance()->changeRCAS = true;
+						Config::Instance()->changeRCAS = true;
 					}
 				}
 
+				// DLSS Enabler -----------------
+				if (Config::Instance()->DE_FramerateLimit.has_value())
+				{
+					ImGui::SeparatorText("DLSS Enabler");
+
+					ImGui::SliderInt("FPS Limit", &deLimitFps, 0, 200);
+
+					if (ImGui::Button("Apply Limit"))
+						Config::Instance()->DE_FramerateLimit = deLimitFps;
+				}
+
 				// OUTPUT SCALING -----------------------------
-				if (Config::Instance()->Api == NVNGX_DX12 || 
+				if (Config::Instance()->Api == NVNGX_DX12 ||
 					(Config::Instance()->Api == NVNGX_DX11 && Config::Instance()->Dx11Upscaler.value_or("fsr22") != "fsr22" && Config::Instance()->Dx11Upscaler.value_or("fsr22") != "dlss"))
 				{
 					ImGui::SeparatorText("Output Scaling");
@@ -803,7 +818,7 @@ void Imgui_Base::RenderMenu()
 				{
 					Config::Instance()->OverrideSharpness = overrideSharpness;
 
-					if (currentBackend == "dlss" && !Config::Instance()->RcasEnabled.value_or(false))
+					if (currentBackend == "dlss" && Config::Instance()->CurrentFeature->Version().major < 3)
 						Config::Instance()->changeBackend = true;
 				}
 
@@ -1055,6 +1070,9 @@ void Imgui_Base::RenderMenu()
 
 			if (ImGui::Begin("Mipmap Bias", nullptr, flags))
 			{
+				if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow))
+					ImGui::SetWindowFocus();
+
 				if (ImGui::InputScalar("Display Width", ImGuiDataType_U32, &displayWidth, NULL, NULL, "%u"))
 				{
 					if (displayWidth <= 0)
@@ -1173,9 +1191,12 @@ void Imgui_Base::RenderMenu()
 
 bool Imgui_Base::IsHandleDifferent()
 {
+	if (Config::Instance()->OverlayMenu.value_or(true))
+		return false;
+
 	DWORD procId;
 
-	HWND frontWindow = GetForegroundWindow(); 
+	HWND frontWindow = GetForegroundWindow();
 	GetWindowThreadProcessId(frontWindow, &procId);
 
 	if (processId != procId)
@@ -1191,15 +1212,14 @@ bool Imgui_Base::IsHandleDifferent()
 
 Imgui_Base::Imgui_Base(HWND handle) : _handle(handle)
 {
+	if (Config::Instance()->OverlayMenu.value_or(true))
+		return;
+
 	// Setup Dear ImGui context
 	IMGUI_CHECKVERSION();
 	context = ImGui::CreateContext();
 	ImGui::SetCurrentContext(context);
 	ImGui::StyleColorsDark();
-
-	auto style = ImGui::GetStyle();
-	style.Colors[ImGuiCol_WindowBg] = ImVec4(0.1f, 0.1f, 0.1f, 0.20f);
-	style.Colors[ImGuiCol_NavWindowingDimBg] = ImVec4(0.10f, 0.10f, 0.10f, 0.20f);
 
 	ImGuiIO& io = ImGui::GetIO(); (void)io;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -1226,7 +1246,6 @@ Imgui_Base::Imgui_Base(HWND handle) : _handle(handle)
 
 	if (Config::Instance()->MenuScale.value_or(1.0f) > 2.0f)
 		Config::Instance()->MenuScale = 2.0f;
-
 
 	selectedScale = (int)((Config::Instance()->MenuScale.value_or(1.0f) - 1.0f) / 0.1f);
 }
