@@ -212,10 +212,10 @@ RCAS_Dx11::RCAS_Dx11(std::string InName, ID3D11Device* InDevice) : _name(InName)
     else
     {
         // Compile shader blobs
-        ID3DBlob* shaderBlob = CompileShader(rcasCode.c_str(), "CSMain", "cs_5_0");
+        ID3DBlob* shaderBlob = RCAS_CompileShader(rcasCode.c_str(), "CSMain", "cs_5_0");
         if (shaderBlob == nullptr)
         {
-            LOG_ERROR("[{0}] CompileShader error!", _name);
+            LOG_ERROR("[{0}] RCAS_CompileShader error!", _name);
             return;
         }
 
