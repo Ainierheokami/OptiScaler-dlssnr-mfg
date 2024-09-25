@@ -20,7 +20,7 @@
 // THE SOFTWARE.
 
 
-namespace Fsr304
+namespace Fsr31
 {
 #ifndef FFX_FSR3UPSCALER_RESOURCES_H
 #define FFX_FSR3UPSCALER_RESOURCES_H

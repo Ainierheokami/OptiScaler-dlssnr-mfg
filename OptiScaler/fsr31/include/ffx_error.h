@@ -23,7 +23,7 @@
 #pragma once
 
 #include "ffx_types.h"
-namespace Fsr304
+namespace Fsr31
 {
 
     /// @defgroup Errors Error Codes

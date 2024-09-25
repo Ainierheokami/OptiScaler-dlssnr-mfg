@@ -30,7 +30,7 @@
 #include <d3d11_1.h>
 #include "../ffx_interface.h"
 
-namespace Fsr304
+namespace Fsr31
 {
 #if defined(__cplusplus)
     extern "C" {
@@ -54,7 +54,7 @@ namespace Fsr304
         /// An abstract FidelityFX device.
         ///
         /// @ingroup DX11Backend
-        FFX_API FfxDevice ffxGetDeviceDX11_Fsr304(ID3D11Device* device);
+        FFX_API FfxDevice ffxGetDeviceDX11_Fsr31(ID3D11Device* device);
 
         /// Populate an interface with pointers for the DX11 backend.
         ///
@@ -99,7 +99,7 @@ namespace Fsr304
         /// An abstract FidelityFX resources.
         ///
         /// @ingroup DX11Backend
-        FFX_API FfxResource ffxGetResourceDX11_Fsr304(const ID3D11Resource* dx11Resource,
+        FFX_API FfxResource ffxGetResourceDX11_Fsr31(const ID3D11Resource* dx11Resource,
             FfxResourceDescription       ffxResDescription,
             wchar_t const* ffxResName,
             FfxResourceStates            state = FFX_RESOURCE_STATE_COMPUTE_READ);

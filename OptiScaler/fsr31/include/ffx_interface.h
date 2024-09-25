@@ -26,7 +26,7 @@
 #include "ffx_types.h"
 #include "ffx_error.h"
 
-namespace Fsr304 
+namespace Fsr31 
 {
 #if defined(__cplusplus)
 #define FFX_CPU

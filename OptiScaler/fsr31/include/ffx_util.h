@@ -24,7 +24,7 @@
 
 #include "ffx_types.h"
 
-namespace Fsr304
+namespace Fsr31
 {
 /// @defgroup Utils Utilities
 /// Utility Macros used by the FidelityFX SDK

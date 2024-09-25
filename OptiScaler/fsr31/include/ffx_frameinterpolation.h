@@ -27,7 +27,7 @@
 // Include the interface for the backend of the Frameinterpolation API.
 #include "ffx_interface.h"
 
-namespace Fsr304
+namespace Fsr31
 {
     /// FidelityFX Frameinterpolation major version.
 ///

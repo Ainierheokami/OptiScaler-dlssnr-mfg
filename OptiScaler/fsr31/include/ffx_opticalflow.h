@@ -27,7 +27,7 @@
 // Include the interface for the backend of the OpticalFlow API.
 #include "ffx_interface.h"
 
-namespace Fsr304
+namespace Fsr31
 {
     /// FidelityFX OpticalFlow major version.
 ///

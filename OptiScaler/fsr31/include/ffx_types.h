@@ -24,7 +24,7 @@
 
 #include <stdint.h>
 
-namespace Fsr304
+namespace Fsr31
 {
     ///
 /// @defgroup ffxSDK SDK

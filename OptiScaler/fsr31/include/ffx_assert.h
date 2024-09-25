@@ -25,7 +25,7 @@
 #include "ffx_types.h"
 #include "ffx_util.h"
 
-namespace Fsr304
+namespace Fsr31
 {
 #ifdef __cplusplus
     extern "C" {
@@ -82,14 +82,14 @@ namespace Fsr304
         /// Always returns true.
         /// 
         /// @ingroup Asserts
-        FFX_API bool ffxAssertReport_Fsr304(const char* file, int32_t line, const char* condition, const char* msg);
+        FFX_API bool ffxAssertReport_Fsr31(const char* file, int32_t line, const char* condition, const char* msg);
 
         /// Provides the ability to set a callback for assert messages.
         ///
         /// @param [in] callback                The callback function that will receive assert messages.
         /// 
         /// @ingroup Asserts
-        FFX_API void  ffxAssertSetPrintingCallback_Fsr304(FfxAssertCallback callback);
+        FFX_API void  ffxAssertSetPrintingCallback_Fsr31(FfxAssertCallback callback);
 
 #ifdef _DEBUG
         /// Standard assert macro.
@@ -98,7 +98,7 @@ namespace Fsr304
 #define FFX_ASSERT(condition)                                                      \
     do                                                                             \
     {                                                                              \
-        if (!(condition) && ffxAssertReport_Fsr304(__FILE__, __LINE__, #condition, NULL)) \
+        if (!(condition) && ffxAssertReport_Fsr31(__FILE__, __LINE__, #condition, NULL)) \
             FFX_DEBUG_BREAK                                                        \
     } while (0)
 
@@ -108,7 +108,7 @@ namespace Fsr304
 #define FFX_ASSERT_MESSAGE(condition, msg)                                        \
     do                                                                            \
     {                                                                             \
-        if (!(condition) && ffxAssertReport_Fsr304(__FILE__, __LINE__, #condition, msg)) \
+        if (!(condition) && ffxAssertReport_Fsr31(__FILE__, __LINE__, #condition, msg)) \
             FFX_DEBUG_BREAK                                                       \
     } while (0)
 
@@ -118,7 +118,7 @@ namespace Fsr304
 #define FFX_ASSERT_FAIL(message)                            \
     do                                                      \
     {                                                       \
-        ffxAssertReport_Fsr304(__FILE__, __LINE__, NULL, message); \
+        ffxAssertReport_Fsr31(__FILE__, __LINE__, NULL, message); \
         FFX_DEBUG_BREAK                                     \
     } while (0)
 #else
