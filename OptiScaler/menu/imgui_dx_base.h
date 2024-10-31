@@ -1,5 +1,9 @@
-#include "../pch.h"
+#pragma once
+
+#include <pch.h>
+
 #include "imgui_common.h"
+
 #include <dxgi.h>
 
 class ImguiDxBase

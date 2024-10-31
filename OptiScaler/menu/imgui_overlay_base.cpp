@@ -1,12 +1,12 @@
 #include "imgui_overlay_base.h"
+
+#include <Config.h>
+#include <Logger.h>
+#include <resource.h>
 #include "imgui_common.h"
 
-#include "../Config.h"
-#include "../Logger.h"
-#include "../resource.h"
-
-#include "imgui/imgui.h"
-#include "imgui/imgui_impl_win32.h"
+#include <include/imgui/imgui.h>
+#include <include/imgui/imgui_impl_win32.h>
 
 
 HWND ImGuiOverlayBase::Handle()

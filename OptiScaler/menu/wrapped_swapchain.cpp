@@ -1,7 +1,7 @@
 #include "wrapped_swapchain.h"
-#include <d3d11_4.h>
-#include "../Config.h"
-#include "../Util.h"
+
+#include <Util.h>
+#include <Config.h>
 
 // Used RenderDoc's wrapped object as referance
 // https://github.com/baldurk/renderdoc/blob/v1.x/renderdoc/driver/dxgi/dxgi_wrapped.cpp

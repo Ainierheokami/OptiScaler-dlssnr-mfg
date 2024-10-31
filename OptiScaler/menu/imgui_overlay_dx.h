@@ -1,8 +1,9 @@
 #pragma once
 
-#include "../pch.h"
-#include <d3d11_4.h>
+#include <pch.h>
+
 #include <d3d12.h>
+#include <d3d11_4.h>
 
 namespace ImGuiOverlayDx
 {

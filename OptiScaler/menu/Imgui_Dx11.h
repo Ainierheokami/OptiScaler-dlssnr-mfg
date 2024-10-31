@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imgui_dx_base.h"
+
 #include <d3d11.h>
 
 class Imgui_Dx11 : public ImguiDxBase

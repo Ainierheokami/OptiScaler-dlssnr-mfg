@@ -1,19 +1,20 @@
-#include "imgui_overlay_base.h"
 #include "imgui_overlay_dx.h"
 
-#include "../Util.h"
-#include "../Logger.h"
-#include "../Config.h"
+#include <Util.h>
+#include <Logger.h>
+#include <Config.h>
+#include "wrapped_swapchain.h"
+#include "imgui_overlay_base.h"
 
-#include "imgui/imgui_impl_dx11.h"
-#include "imgui/imgui_impl_dx12.h"
-#include "imgui/imgui_impl_win32.h"
-
-#include "../detours/detours.h"
 #include <dxgi1_6.h>
 #include <d3d11on12.h>
+#include <include/imgui/imgui_impl_dx11.h>
+#include <include/imgui/imgui_impl_dx12.h>
+#include <include/imgui/imgui_impl_win32.h>
+#include <include/detours/detours.h>
 
-#include "wrapped_swapchain.h"
+
+
 
 // dxgi stuff
 typedef HRESULT(*PFN_CreateDXGIFactory)(REFIID riid, IDXGIFactory** ppFactory);
