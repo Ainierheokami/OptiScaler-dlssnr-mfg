@@ -19,8 +19,8 @@ class FSRFG_Dx12 : public virtual IFGFeature_Dx12
     // IFGFeature
     const char* Name() override final;
     feature_version Version() override final;
+    bool NeedsCommandlistExecution() override final { return true; }
 
-    void StopAndDestroyContext(bool destroy, bool shutDown, bool useMutex) override final;
 
     // IFGFeature_Dx12
     bool CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue* cmdQueue, DXGI_SWAP_CHAIN_DESC* desc,
@@ -30,6 +30,7 @@ class FSRFG_Dx12 : public virtual IFGFeature_Dx12
     bool ReleaseSwapchain(HWND hwnd) override final;
 
     void CreateContext(ID3D12Device* device, FG_Constants& fgConstants) override final;
+    void StopAndDestroyContext(bool destroy, bool shutDown, bool useMutex) override final;
 
     void EvaluateState(ID3D12Device* device, FG_Constants& fgConstants) override final;
 
