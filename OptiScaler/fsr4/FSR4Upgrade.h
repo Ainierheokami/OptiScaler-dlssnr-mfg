@@ -3,14 +3,18 @@
 #include <pch.h>
 
 #include <proxies/Dxgi_Proxy.h>
-#include <proxies/Ntdll_Proxy.h>
+#include <proxies/KernelBase_Proxy.h>
 
 #include <detours/detours.h>
 
 #include <Unknwn.h>
-#include <Windows.h>
-#include <scanner/scanner.h>
-#include "FSR4ModelSelection.h"
+#include <filesystem>
+
+// Forward declarations
+struct AmdExtFfxApi;
+struct AmdExtFfxQuery;
+struct AmdExtFfxCapability2;
+struct AmdExtFfxCapability;
 
 typedef HRESULT(__cdecl* PFN_AmdExtD3DCreateInterface)(IUnknown* pOuter, REFIID riid, void** ppvObject);
 
@@ -68,7 +72,7 @@ inline static std::vector<std::filesystem::path> GetDriverStore()
 
     if (hGdi32 == nullptr)
     {
-        hGdi32 = NtdllProxy::LoadLibraryExW_Ldr(L"Gdi32.dll", NULL, 0);
+        hGdi32 = KernelBaseProxy::LoadLibraryExW_()(L"Gdi32.dll", NULL, 0);
         libraryLoaded = hGdi32 != nullptr;
     }
 
@@ -140,7 +144,7 @@ inline static std::vector<std::filesystem::path> GetDriverStore()
     } while (false);
 
     if (libraryLoaded)
-        NtdllProxy::FreeLibrary_Ldr(hGdi32);
+        KernelBaseProxy::FreeLibrary_()(hGdi32);
 
     return result;
 }
@@ -155,7 +159,7 @@ inline static std::vector<std::filesystem::path> GetDriverStore()
     }
 
 MIDL_INTERFACE("F714E11A-B54E-4E0F-ABC5-DF58B18133D1")
-IAmdExtFfxThird : public IUnknown
+IAmdExtFfxCapability : public IUnknown
 {
     virtual HRESULT unknown1() = 0;  // not used
     virtual HRESULT unknown2() = 0;  // not used
@@ -170,87 +174,11 @@ IAmdExtFfxThird : public IUnknown
     virtual HRESULT unknown11() = 0; // not used
     virtual HRESULT unknown12() = 0; // not used
     virtual HRESULT unknown13() = 0; // not used
-    virtual HRESULT unknown14(uint64_t* a, uint8_t* data) = 0;
+    virtual HRESULT CheckWMMASupport(uint64_t* a, uint8_t* data) = 0;
 };
-
-struct AmdExtFfxThird : public IAmdExtFfxThird
-{
-    STUB(1)
-    STUB(2)
-    STUB(3)
-    STUB(4)
-    STUB(5)
-    STUB(6)
-    STUB(7)
-    STUB(8)
-    STUB(9)
-    STUB(10)
-    STUB(11)
-    STUB(12)
-    STUB(13)
-    HRESULT STDMETHODCALLTYPE unknown14(uint64_t* a, uint8_t* data)
-    {
-        LOG_TRACE(": {}", *a);
-
-        *reinterpret_cast<uint64_t*>(&data[0x00]) = 16;
-        *reinterpret_cast<uint64_t*>(&data[0x08]) = 16;
-        *reinterpret_cast<uint64_t*>(&data[0x10]) = 16;
-
-        *reinterpret_cast<uint32_t*>(&data[0x18]) = 11;
-        *reinterpret_cast<uint32_t*>(&data[0x1C]) = 11;
-
-        *reinterpret_cast<uint32_t*>(&data[0x20]) = 1;
-        *reinterpret_cast<uint32_t*>(&data[0x24]) = 1;
-
-        data[0x28] = 0;
-
-        return S_OK;
-    }
-
-    HRESULT __stdcall QueryInterface(REFIID riid, void** ppvObject) override { return E_NOTIMPL; }
-    ULONG __stdcall AddRef(void) override { return 0; }
-    ULONG __stdcall Release(void) override { return 0; }
-};
-
-static AmdExtFfxThird* _amdExtFfxThird = nullptr;
-
-// Internal interfaces needed for custom the IAmdExtFfxApi
-MIDL_INTERFACE("BA019D53-CCAB-4CBD-B56A-7230ED4330AD")
-IAmdExtFfxSecond : public IUnknown
-{
-  public:
-    virtual HRESULT unknown1() = 0; // not used
-    virtual HRESULT unknown2(uint64_t a) = 0;
-    virtual HRESULT unknown3() = 0;
-};
-
-struct AmdExtFfxSecond : public IAmdExtFfxSecond
-{
-    HRESULT STDMETHODCALLTYPE unknown1()
-    {
-        LOG_FUNC();
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE unknown2(uint64_t a)
-    {
-        LOG_TRACE(": {}", a);
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE unknown3()
-    {
-        LOG_FUNC();
-        return S_OK;
-    }
-
-    HRESULT __stdcall QueryInterface(REFIID riid, void** ppvObject) override { return E_NOTIMPL; }
-    ULONG __stdcall AddRef(void) override { return 0; }
-    ULONG __stdcall Release(void) override { return 0; }
-};
-
-static AmdExtFfxSecond* _amdExtFfxSecond = nullptr;
 
 MIDL_INTERFACE("014937EC-9288-446F-A9AC-D75A8E3A984F")
-IAmdExtFfxFirst : public IUnknown
+IAmdExtFfxQuery : public IUnknown
 {
   public:
     virtual HRESULT queryInternal(IUnknown * pOuter, REFIID riid, void** ppvObject) = 0;
@@ -315,7 +243,7 @@ struct AmdExtFfxApi : public IAmdExtFfxApi
 
         if (o_UpdateFfxApiProvider == nullptr)
         {
-            fsr4Module = NtdllProxy::LoadLibraryExW_Ldr(L"amdxcffx64.dll", NULL, 0);
+            fsr4Module = KernelBaseProxy::LoadLibraryExW_()(L"amdxcffx64.dll", NULL, 0);
 
             if (fsr4Module == nullptr)
             {
@@ -327,7 +255,7 @@ struct AmdExtFfxApi : public IAmdExtFfxApi
                     {
                         auto dllPath = storePath[i] / L"amdxcffx64.dll";
                         LOG_DEBUG("Trying to load: {}", wstring_to_string(dllPath.c_str()));
-                        fsr4Module = NtdllProxy::LoadLibraryExW_Ldr(dllPath.c_str(), NULL, 0);
+                        fsr4Module = KernelBaseProxy::LoadLibraryExW_()(dllPath.c_str(), NULL, 0);
 
                         if (fsr4Module != nullptr)
                         {
@@ -507,7 +435,7 @@ inline void InitFSR4Update()
     // For FSR4 Upgrade
     moduleAmdxc64 = KernelBaseProxy::GetModuleHandleW_()(L"amdxc64.dll");
     if (moduleAmdxc64 == nullptr)
-        moduleAmdxc64 = NtdllProxy::LoadLibraryExW_Ldr(L"amdxc64.dll", NULL, 0);
+        moduleAmdxc64 = KernelBaseProxy::LoadLibraryExW_()(L"amdxc64.dll", NULL, 0);
 
     if (moduleAmdxc64 != nullptr)
     {
