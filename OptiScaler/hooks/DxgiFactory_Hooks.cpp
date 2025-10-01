@@ -1,11 +1,11 @@
 #include "DxgiFactory_Hooks.h"
 
-#include "FG_Hooks.h"
-
 #include <Config.h>
 
 #include <spoofing/Dxgi_Spoofing.h>
 #include <wrapped/wrapped_swapchain.h>
+
+#include <detours/detours.h>
 
 void DxgiFactoryHooks::CheckAdapter(IUnknown* unkAdapter)
 {
@@ -33,8 +33,105 @@ void DxgiFactoryHooks::CheckAdapter(IUnknown* unkAdapter)
         adapter->Release();
 }
 
-HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXGIFactory7* wrappedFactory,
-                                          IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain)
+void DxgiFactoryHooks::HookToFactory(IDXGIFactory* pFactory)
+{
+    if (pFactory == nullptr)
+        return;
+
+    IDXGIFactory* real = nullptr;
+    if (!Util::CheckForRealObject(__FUNCTION__, pFactory, (IUnknown**) &real))
+        real = pFactory;
+
+    void** pFactoryVTable = *reinterpret_cast<void***>(real);
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+
+    if (o_EnumAdapters == nullptr)
+    {
+        o_EnumAdapters = (PFN_EnumAdapters) pFactoryVTable[7];
+
+        if (o_EnumAdapters != nullptr)
+            DetourAttach(&(PVOID&) o_EnumAdapters, DxgiFactoryHooks::EnumAdapters);
+    }
+
+    if (o_CreateSwapChain == nullptr)
+    {
+        o_CreateSwapChain = (PFN_CreateSwapChain) pFactoryVTable[10];
+
+        if (o_CreateSwapChain != nullptr)
+            DetourAttach(&(PVOID&) o_CreateSwapChain, DxgiFactoryHooks::CreateSwapChain);
+    }
+
+    IDXGIFactory1* factory1 = nullptr;
+    if (pFactory->QueryInterface(IID_PPV_ARGS(&factory1)) == S_OK)
+    {
+        factory1->Release();
+
+        if (o_EnumAdapters1 == nullptr)
+        {
+            o_EnumAdapters1 = (PFN_EnumAdapters1) pFactoryVTable[12];
+
+            if (o_EnumAdapters1 != nullptr)
+                DetourAttach(&(PVOID&) o_EnumAdapters1, DxgiFactoryHooks::EnumAdapters1);
+        }
+    }
+
+    IDXGIFactory2* factory2 = nullptr;
+    if (pFactory->QueryInterface(IID_PPV_ARGS(&factory2)) == S_OK)
+    {
+        factory2->Release();
+
+        if (o_CreateSwapChainForHwnd == nullptr)
+        {
+            o_CreateSwapChainForHwnd = (PFN_CreateSwapChainForHwnd) pFactoryVTable[15];
+
+            if (o_CreateSwapChainForHwnd != nullptr)
+                DetourAttach(&(PVOID&) o_CreateSwapChainForHwnd, DxgiFactoryHooks::CreateSwapChainForHwnd);
+        }
+
+        if (o_CreateSwapChainForCoreWindow == nullptr)
+        {
+            o_CreateSwapChainForCoreWindow = (PFN_CreateSwapChainForCoreWindow) pFactoryVTable[16];
+
+            if (o_CreateSwapChainForCoreWindow != nullptr)
+                DetourAttach(&(PVOID&) o_CreateSwapChainForCoreWindow, DxgiFactoryHooks::CreateSwapChainForCoreWindow);
+        }
+    }
+
+    IDXGIFactory4* factory4 = nullptr;
+    if (pFactory->QueryInterface(IID_PPV_ARGS(&factory4)) == S_OK)
+    {
+        factory4->Release();
+
+        if (o_EnumAdapterByLuid == nullptr)
+        {
+            o_EnumAdapterByLuid = (PFN_EnumAdapterByLuid) pFactoryVTable[26];
+
+            if (o_EnumAdapterByLuid != nullptr)
+                DetourAttach(&(PVOID&) o_EnumAdapterByLuid, DxgiFactoryHooks::EnumAdapterByLuid);
+        }
+    }
+
+    IDXGIFactory6* factory6 = nullptr;
+    if (pFactory->QueryInterface(IID_PPV_ARGS(&factory6)) == S_OK)
+    {
+        factory6->Release();
+
+        if (o_EnumAdapterByGpuPreference == nullptr)
+        {
+            o_EnumAdapterByGpuPreference = (PFN_EnumAdapterByGpuPreference) pFactoryVTable[29];
+
+            if (o_EnumAdapterByGpuPreference != nullptr)
+                DetourAttach(&(PVOID&) o_EnumAdapterByGpuPreference, DxgiFactoryHooks::EnumAdapterByGpuPreference);
+        }
+    }
+
+    DetourTransactionCommit();
+}
+
+HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc,
+                                          IDXGISwapChain** ppSwapChain)
 {
     *ppSwapChain = nullptr;
 
@@ -49,7 +146,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
 
         State::Instance().skipDxgiLoadChecks = true;
         State::Instance().skipParentWrapping = true;
-        auto res = realFactory->CreateSwapChain(pDevice, pDesc, ppSwapChain);
+        auto res = o_CreateSwapChain(realFactory, pDevice, pDesc, ppSwapChain);
         State::Instance().skipParentWrapping = false;
         State::Instance().skipDxgiLoadChecks = false;
 
@@ -62,7 +159,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
 
         State::Instance().skipDxgiLoadChecks = true;
         State::Instance().skipParentWrapping = true;
-        auto res = realFactory->CreateSwapChain(pDevice, pDesc, ppSwapChain);
+        auto res = o_CreateSwapChain(realFactory, pDevice, pDesc, ppSwapChain);
         State::Instance().skipParentWrapping = false;
         State::Instance().skipDxgiLoadChecks = false;
 
@@ -75,7 +172,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
 
         State::Instance().skipDxgiLoadChecks = true;
         State::Instance().skipParentWrapping = true;
-        auto res = realFactory->CreateSwapChain(pDevice, pDesc, ppSwapChain);
+        auto res = o_CreateSwapChain(realFactory, pDevice, pDesc, ppSwapChain);
         State::Instance().skipParentWrapping = false;
         State::Instance().skipDxgiLoadChecks = false;
 
@@ -130,7 +227,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
     if (!_skipFGSwapChainCreation)
     {
         _skipFGSwapChainCreation = true;
-        FGSCResult = FGHooks::CreateSwapChain(wrappedFactory, real, pDesc, ppSwapChain);
+        FGSCResult = FGHooks::CreateSwapChain(realFactory, real, pDesc, ppSwapChain);
         _skipFGSwapChainCreation = false;
 
         if (FGSCResult == S_OK)
@@ -153,7 +250,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
         }
 
         State::Instance().skipParentWrapping = true;
-        result = realFactory->CreateSwapChain(pDevice, pDesc, ppSwapChain);
+        auto res = o_CreateSwapChain(realFactory, pDevice, pDesc, ppSwapChain);
         State::Instance().skipParentWrapping = false;
 
         if (!_skipFGSwapChainCreation)
@@ -200,8 +297,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, WrappedIDXG
     return result;
 }
 
-HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, WrappedIDXGIFactory7* wrappedFactory,
-                                                 IUnknown* pDevice, HWND hWnd, DXGI_SWAP_CHAIN_DESC1* pDesc,
+HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUnknown* pDevice, HWND hWnd,
+                                                 DXGI_SWAP_CHAIN_DESC1* pDesc,
                                                  DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc,
                                                  IDXGIOutput* pRestrictToOutput, IDXGISwapChain1** ppSwapChain)
 {
@@ -219,8 +316,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, Wra
         LOG_WARN("Vulkan is creating swapchain!");
         State::Instance().skipParentWrapping = true;
         State::Instance().skipDxgiLoadChecks = true;
-        return realFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
-                                                   ppSwapChain);
+        return o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                        ppSwapChain);
         State::Instance().skipDxgiLoadChecks = false;
         State::Instance().skipParentWrapping = false;
     }
@@ -230,8 +327,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, Wra
         LOG_WARN("pDevice or pDesc is nullptr!");
         State::Instance().skipParentWrapping = true;
         State::Instance().skipDxgiLoadChecks = true;
-        return realFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
-                                                   ppSwapChain);
+        return o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                        ppSwapChain);
         State::Instance().skipDxgiLoadChecks = false;
         State::Instance().skipParentWrapping = false;
     }
@@ -241,8 +338,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, Wra
         LOG_WARN("Overlay call!");
         State::Instance().skipParentWrapping = true;
         State::Instance().skipDxgiLoadChecks = true;
-        return realFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
-                                                   ppSwapChain);
+        return o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                        ppSwapChain);
         State::Instance().skipDxgiLoadChecks = false;
         State::Instance().skipParentWrapping = false;
     }
@@ -298,8 +395,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, Wra
     if (!_skipFGSwapChainCreation)
     {
         _skipFGSwapChainCreation = true;
-        FGSCResult = FGHooks::CreateSwapChainForHwnd(wrappedFactory, real, hWnd, pDesc, pFullscreenDesc,
-                                                     pRestrictToOutput, ppSwapChain);
+        FGSCResult = FGHooks::CreateSwapChainForHwnd(realFactory, real, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                                     ppSwapChain);
         _skipFGSwapChainCreation = false;
 
         if (FGSCResult == S_OK)
@@ -323,8 +420,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, Wra
         }
 
         State::Instance().skipParentWrapping = true;
-        result =
-            realFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
+        result = o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+                                          ppSwapChain);
 
         State::Instance().skipParentWrapping = false;
 
@@ -438,7 +535,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForCoreWindow(IDXGIFactory2* realFactor
     State::Instance().currentCommandQueue = realQ;
 
     State::Instance().skipDxgiLoadChecks = true;
-    auto result = realFactory->CreateSwapChainForCoreWindow(pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
+    auto result = o_CreateSwapChainForCoreWindow(realFactory, pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
     State::Instance().skipDxgiLoadChecks = false;
 
     if (result == S_OK)
@@ -491,8 +588,8 @@ HRESULT DxgiFactoryHooks::EnumAdapters(IDXGIFactory* realFactory, UINT Adapter, 
             _skipHighPerfCheck = true;
             State::Instance().skipDxgiLoadChecks = true;
 
-            result = factory6->EnumAdapterByGpuPreference(Adapter, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-                                                          __uuidof(IDXGIAdapter), (void**) ppAdapter);
+            result = o_EnumAdapterByGpuPreference(factory6, Adapter, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                  __uuidof(IDXGIAdapter), (IUnknown**) ppAdapter);
 
             State::Instance().skipDxgiLoadChecks = false;
             _skipHighPerfCheck = false;
@@ -500,13 +597,16 @@ HRESULT DxgiFactoryHooks::EnumAdapters(IDXGIFactory* realFactory, UINT Adapter, 
             if (result != S_OK)
             {
                 LOG_ERROR("Can't get high performance adapter: {:X}, fallback to standard method", Adapter);
-                result = realFactory->EnumAdapters(Adapter, ppAdapter);
+                State::Instance().skipDxgiLoadChecks = true;
+                result = o_EnumAdapters(realFactory, Adapter, (IUnknown**) ppAdapter);
+                State::Instance().skipDxgiLoadChecks = false;
             }
 
             if (result == S_OK)
             {
                 DXGI_ADAPTER_DESC desc;
                 State::Instance().skipSpoofing = true;
+
                 if ((*ppAdapter)->GetDesc(&desc) == S_OK)
                 {
                     std::wstring name(desc.Description);
@@ -516,6 +616,7 @@ HRESULT DxgiFactoryHooks::EnumAdapters(IDXGIFactory* realFactory, UINT Adapter, 
                 {
                     LOG_ERROR("Can't get adapter description!");
                 }
+
                 State::Instance().skipSpoofing = false;
             }
 
@@ -524,14 +625,14 @@ HRESULT DxgiFactoryHooks::EnumAdapters(IDXGIFactory* realFactory, UINT Adapter, 
         else
         {
             State::Instance().skipDxgiLoadChecks = true;
-            result = realFactory->EnumAdapters(Adapter, ppAdapter);
+            result = o_EnumAdapters(realFactory, Adapter, (IUnknown**) ppAdapter);
             State::Instance().skipDxgiLoadChecks = false;
         }
     }
     else
     {
         State::Instance().skipDxgiLoadChecks = true;
-        result = realFactory->EnumAdapters(Adapter, ppAdapter);
+        result = o_EnumAdapters(realFactory, Adapter, (IUnknown**) ppAdapter);
         State::Instance().skipDxgiLoadChecks = false;
     }
 
@@ -570,8 +671,8 @@ HRESULT DxgiFactoryHooks::EnumAdapters1(IDXGIFactory1* realFactory, UINT Adapter
             _skipHighPerfCheck = true;
             State::Instance().skipDxgiLoadChecks = true;
 
-            result = factory6->EnumAdapterByGpuPreference(Adapter, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-                                                          __uuidof(IDXGIAdapter), (void**) ppAdapter);
+            result = o_EnumAdapterByGpuPreference(factory6, Adapter, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                  __uuidof(IDXGIAdapter), (IUnknown**) ppAdapter);
 
             State::Instance().skipDxgiLoadChecks = false;
             _skipHighPerfCheck = false;
@@ -579,7 +680,9 @@ HRESULT DxgiFactoryHooks::EnumAdapters1(IDXGIFactory1* realFactory, UINT Adapter
             if (result != S_OK)
             {
                 LOG_ERROR("Can't get high performance adapter: {:X}, fallback to standard method", Adapter);
-                result = realFactory->EnumAdapters1(Adapter, ppAdapter);
+                State::Instance().skipDxgiLoadChecks = true;
+                result = o_EnumAdapters1(realFactory, Adapter, (IUnknown**) ppAdapter);
+                State::Instance().skipDxgiLoadChecks = false;
             }
 
             if (result == S_OK)
@@ -603,14 +706,14 @@ HRESULT DxgiFactoryHooks::EnumAdapters1(IDXGIFactory1* realFactory, UINT Adapter
         else
         {
             State::Instance().skipDxgiLoadChecks = true;
-            result = realFactory->EnumAdapters1(Adapter, ppAdapter);
+            result = o_EnumAdapters1(realFactory, Adapter, (IUnknown**) ppAdapter);
             State::Instance().skipDxgiLoadChecks = false;
         }
     }
     else
     {
         State::Instance().skipDxgiLoadChecks = true;
-        result = realFactory->EnumAdapters1(Adapter, ppAdapter);
+        result = o_EnumAdapters1(realFactory, Adapter, (IUnknown**) ppAdapter);
         State::Instance().skipDxgiLoadChecks = false;
     }
 
@@ -632,7 +735,7 @@ HRESULT DxgiFactoryHooks::EnumAdapterByLuid(IDXGIFactory4* realFactory, LUID Ada
 {
     State::Instance().skipDxgiLoadChecks = true;
 
-    auto result = realFactory->EnumAdapterByLuid(AdapterLuid, riid, ppvAdapter);
+    auto result = o_EnumAdapterByLuid(realFactory, AdapterLuid, riid, (IUnknown**) ppvAdapter);
 
     State::Instance().skipDxgiLoadChecks = false;
 
@@ -654,7 +757,7 @@ HRESULT DxgiFactoryHooks::EnumAdapterByGpuPreference(IDXGIFactory6* realFactory,
 {
     State::Instance().skipDxgiLoadChecks = true;
 
-    auto result = realFactory->EnumAdapterByGpuPreference(Adapter, GpuPreference, riid, ppvAdapter);
+    auto result = o_EnumAdapterByGpuPreference(realFactory, Adapter, GpuPreference, riid, (IUnknown**) ppvAdapter);
 
     State::Instance().skipDxgiLoadChecks = false;
 
