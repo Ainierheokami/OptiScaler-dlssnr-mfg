@@ -42,8 +42,8 @@ cbuffer Params : register(b0)
     int ClampOutput;
 
     // Dimensions
-    int OutputWidth;
-    int OutputHeight;
+    int DisplayWidth;
+    int DisplayHeight;
     int MotionWidth;
     int MotionHeight;
     int DepthWidth;
@@ -92,26 +92,17 @@ static const int2 kDiagOffsets[4] =
 
 int2 ClampCoord(int2 p)
 {
-    return int2(
-        clamp(p.x, 0, OutputWidth - 1),
-        clamp(p.y, 0, OutputHeight - 1)
-    );
+    return int2(clamp(p.x, 0, DisplayWidth - 1), clamp(p.y, 0, DisplayHeight - 1));
 }
 
 int2 ClampMotionCoord(int2 p)
 {
-    return int2(
-        clamp(p.x, 0, MotionWidth - 1),
-        clamp(p.y, 0, MotionHeight - 1)
-    );
+    return int2(clamp(p.x, 0, MotionWidth - 1), clamp(p.y, 0, MotionHeight - 1));
 }
 
 int2 ClampDepthCoord(int2 p)
 {
-    return int2(
-        clamp(p.x, 0, DepthWidth - 1),
-        clamp(p.y, 0, DepthHeight - 1)
-    );
+    return int2(clamp(p.x, 0, DepthWidth - 1), clamp(p.y, 0, DepthHeight - 1));
 }
 
 float3 SafeLoadColor(int2 p)
@@ -201,15 +192,18 @@ float2 EstimateDepthGradient(int2 p, float centerDepth)
 float DepthWeightGrad(float centerDepth, float sampleDepth, float2 gradient, int2 offset)
 {
     float predicted = centerDepth + dot(float2(offset), gradient);
-
     float residual = abs(sampleDepth - predicted);
 
-    // Relative error is much more stable across distance.
     residual /= max(abs(centerDepth), 1e-4);
 
+    // More dead-zone before rejection starts.
     residual = max(residual - DepthBias, 0.0);
 
-    return saturate(1.0 - residual * DepthScale);
+    // Softer falloff.
+    float w = saturate(1.0 - residual * DepthScale);
+
+    // Do not fully collapse taps unless it is a strong depth break.
+    return lerp(0.65, 1.0, w);
 }
 
 float ComputeAdaptiveSharpness(int2 pixelCoord)
@@ -248,14 +242,8 @@ float ComputeAdaptiveSharpness(int2 pixelCoord)
     return clamp(setSharpness, 0.0, 2.0);
 }
 
-float3 ApplyDebugTint(
-    float3 color,
-    float baseSharpness,
-    float adaptiveSharpness,
-    float edgeSharpness,
-    float finalSharpness,
-    float distanceBoost,
-    int debugMode)
+float3 ApplyDebugTint(float3 color, float baseSharpness, float adaptiveSharpness, float edgeSharpness,
+                      float finalSharpness, float distanceBoost, int debugMode)
 {
     float motionBoost = max(adaptiveSharpness - baseSharpness, 0.0);
     float motionReduce = max(baseSharpness - adaptiveSharpness, 0.0);
@@ -339,7 +327,7 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
 {
     int2 p = int2(DTid.xy);
 
-    if (p.x >= OutputWidth || p.y >= OutputHeight)
+    if (p.x >= DisplayWidth || p.y >= DisplayHeight)
         return;
 
     float3 c = SafeLoadColor(p);
@@ -384,16 +372,35 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
     float unstable = saturate((lumaRange - 0.12) * 4.0);
     unstable *= unstable;
 
-    boostedSharpness *= lerp(1.0, 0.75, unstable);
+    boostedSharpness *= lerp(1.0, 0.9, unstable);
     float finalSharpness = min(boostedSharpness, 2.0);
 
     float3 e = c;
 
     // RCAS 4-neighbor pattern
-    float3 b = SafeLoadColor(p + int2(0, -1));
-    float3 d = SafeLoadColor(p + int2(-1, 0));
-    float3 f = SafeLoadColor(p + int2(1, 0));
-    float3 h = SafeLoadColor(p + int2(0, 1));
+    float3 bRaw = SafeLoadColor(p + int2(0, -1));
+    float3 dRaw = SafeLoadColor(p + int2(-1, 0));
+    float3 fRaw = SafeLoadColor(p + int2(1, 0));
+    float3 hRaw = SafeLoadColor(p + int2(0, 1));
+                
+    // Normalize RCAS into a local 0..1-ish range for HDR/pre-tonemap input.
+    // Use the original taps before depth rejection so the scale reflects the
+    // true local neighborhood.
+    float localScale = max(
+        max(e.r, max(e.g, e.b)),
+        max(
+            max(bRaw.r, max(bRaw.g, bRaw.b)),
+            max(
+                max(dRaw.r, max(dRaw.g, dRaw.b)),
+                max(
+                    max(fRaw.r, max(fRaw.g, fRaw.b)),
+                    max(hRaw.r, max(hRaw.g, hRaw.b))
+                )
+            )
+        )
+    );
+
+    localScale = max(localScale, 1e-4);
 
     // Depth weights for cross taps.
     // crossDepths order matches kCrossOffsets:
@@ -405,14 +412,20 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
 
     // Prevent RCAS from pulling color across depth discontinuities.
     // Unsafe neighbors are blended back toward center.
-    b = lerp(e, b, wb);
-    d = lerp(e, d, wd);
-    f = lerp(e, f, wf);
-    h = lerp(e, h, wh);
+    float3 b = lerp(e, bRaw, wb);
+    float3 d = lerp(e, dRaw, wd);
+    float3 f = lerp(e, fRaw, wf);
+    float3 h = lerp(e, hRaw, wh);
+
+    float3 en = e / localScale;
+    float3 bn = b / localScale;
+    float3 dn = d / localScale;
+    float3 fn = f / localScale;
+    float3 hn = h / localScale;
 
     // RCAS min/max ring
-    float3 minRGB = min(min(b, d), min(f, h));
-    float3 maxRGB = max(max(b, d), max(f, h));
+    float3 minRGB = min(min(bn, dn), min(fn, hn));
+    float3 maxRGB = max(max(bn, dn), max(fn, hn));
 
     float2 peakC = float2(1.0, -4.0);
 
@@ -423,11 +436,12 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
     float3 lobeRGB = max(-hitMin, hitMax);
 
     // RCAS is happier with roughly 0..1 range.
-    float rcasSharpness = saturate(finalSharpness * 0.75);
+    float rcasSharpness = saturate(finalSharpness);
     float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * rcasSharpness;
     float rcpL = rcp(4.0 * lobe + 1.0);
-    float3 output = ((b + d + f + h) * lobe + e) * rcpL;
 
+    float3 output = (((bn + dn + fn + hn) * lobe + en) * rcpL) * localScale;
+    
     if (Debug > 0)
         output = ApplyDebugTint(output, Sharpness, adaptiveSharpness, edgeSharpness, finalSharpness, distanceBoost, Debug);
 
