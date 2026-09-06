@@ -153,6 +153,7 @@ class State
 
     // Frame Generation
     FGInput activeFgInput = FGInput::NoFG;
+    bool externalFrameGeneration = false; // startup-only: do not switch hook ownership live
     FGOutput activeFgOutput = FGOutput::NoFG;
     bool activeUnlockAdaMFG = false;
     bool activeUnlockAmpereMFG = false;
