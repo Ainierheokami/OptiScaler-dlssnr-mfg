@@ -136,12 +136,24 @@ bool Allocate(Generation& g)
 void Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source,
             unsigned long long epoch, ID3D12CommandQueue* queue)
 {
-    if (pending.cmd && current) current->reset = true; // abandoned/failed main SR call
+    if (pending.cmd && current)
+    {
+        LOG_DEBUG("DLSS-NR deferred: Before entry with a stale pending (previous After never ran) -> reset. epoch {}", epoch);
+        current->reset = true; // abandoned/failed main SR call
+    }
     pending = {};
     struct ResetOnGap
     {
-        ~ResetOnGap() { if (!pending.cmd && current) current->reset = true; }
-    } resetOnGap;
+        unsigned long long epoch;
+        ~ResetOnGap()
+        {
+            if (!pending.cmd && current)
+            {
+                LOG_DEBUG("DLSS-NR deferred: Before returned without arming a seam -> reset. epoch {}", epoch);
+                current->reset = true;
+            }
+        }
+    } resetOnGap { epoch };
     Collect();
     const auto& cfg = *Config::Instance();
     if (cfg.DlssNrUseProxy.value_or_default() || cfg.DlssNrHoldFrame.value_or_default() ||
@@ -256,7 +268,8 @@ void Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source,
         Say("private DLSS created; waiting for a later submission epoch");
         return;
     }
-    if (epoch == g.createEpoch) return;
+    if (epoch == g.createEpoch)
+    { LOG_DEBUG("DLSS-NR deferred: Before skipped -- epoch {} == createEpoch (feature built this frame)", epoch); return; }
 
     const auto arrival = cfg.ColorResourceBarrier.has_value() ?
         (D3D12_RESOURCE_STATES)cfg.ColorResourceBarrier.value() : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -315,6 +328,8 @@ void Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source,
             p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
             p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
             pending = { cmd, source, output, epoch, frame.PreExposure };
+            LOG_DEBUG("DLSS-NR deferred: Before armed epoch {} preExp {:.4f} reset-carried {}", epoch,
+                      frame.PreExposure, frame.Reset);
         }
     }
     else { g.reset = true; Say("waiting for NR evaluation; clean SR frame retained"); }
@@ -338,7 +353,14 @@ void After(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source, unsigned
     // reconstruction pop (the reported screen flash).
     if (!current || current->failed || pair.cmd != cmd || pair.caller != source ||
         pair.output != GetResource(source, NVSDK_NGX_Parameter_Output, "DLSSD.Output"))
-    { if (current) current->reset = true; return; }
+    {
+        LOG_DEBUG("DLSS-NR deferred: After no-op -> reset. current={} failed={} cmdMatch={} callerMatch={} "
+                  "epoch(pending/now)={}/{} outputMatch={}",
+                  current != nullptr, current && current->failed, pair.cmd == cmd, pair.caller == source, pair.epoch,
+                  epoch, pair.output == GetResource(source, NVSDK_NGX_Parameter_Output, "DLSSD.Output"));
+        if (current) current->reset = true;
+        return;
+    }
     auto& g = *current;
     const auto& cfg = *Config::Instance();
     if ((cfg.RestoreComputeSignature.value_or_default() || cfg.RestoreGraphicSignature.value_or_default()) &&
@@ -350,6 +372,10 @@ void After(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source, unsigned
     const auto result = NVNGXProxy::D3D12_EvaluateFeature()(cmd, g.feature, g.parameters, nullptr);
     if (result != NVSDK_NGX_Result_Success)
     { g.failed = true; Say("private DLSS evaluation failed: " + std::to_string((unsigned)result)); return; }
+    if (g.reset)
+        LOG_DEBUG("DLSS-NR deferred: After fed Reset=1 to the private DLSS SR this frame (history restart). epoch {}", epoch);
+    else
+        LOG_TRACE("DLSS-NR deferred: After applied epoch {}", epoch);
     g.reset = false;
     Barrier(cmd, g.residualOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     const auto arrival = cfg.OutputResourceBarrier.has_value() ?
