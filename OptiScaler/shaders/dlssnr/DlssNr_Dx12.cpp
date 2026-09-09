@@ -3270,9 +3270,13 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         DeferredSr::Cancel();
         lastPrecision = precision;
     }
-    DlssNrNative::SetEnabled(precision == 2);
-    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrDeferredDlss.value_or_default() || forcePost)
+    DlssNrNative::SetPrecision(precision);
+    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrDeferredDlss.value_or_default() || rayReconstruction)
+    {
         DeferredSr::Cancel();
+        if (rayReconstruction && cfg.DlssNrEnabled.value_or_default() && cfg.DlssNrDeferredDlss.value_or_default())
+            DeferredSr::Say("inactive: Ray Reconstruction; using ordinary before/after NR placement");
+    }
     else
     {
         if (cmdList != nullptr && params != nullptr)

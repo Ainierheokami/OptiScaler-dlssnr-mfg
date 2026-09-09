@@ -3,6 +3,7 @@
 #include "Config.h"
 
 #include "NVNGX_DLSS.h"
+#include "NgxFeatureRegistry.h"
 #include "NVNGX_Parameter.h"
 #include "proxies/NVNGX_Proxy.h"
 #include "dlssnr/DlssNr.h"
@@ -27,7 +28,7 @@
 #include <misc/IdentifyGpu.h>
 
 static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>> Dx12Contexts;
-static std::unordered_map<unsigned int, NVSDK_NGX_Feature> HandleToFeature;
+static NgxFeatureRegistry HandleToFeature;
 
 static ID3D12Device* D3D12Device = nullptr;
 static int evalCounter = 0;
@@ -742,10 +743,10 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
 
             NVSDK_NGX_Result res = NVNGXProxy::D3D12_CreateFeature()(InCmdList, InFeatureID, InParameters, OutHandle);
 
-            if (*OutHandle)
+            if (res == NVSDK_NGX_Result_Success && *OutHandle)
             {
                 LOG_INFO("Native CreateFeature success, HandleId: {}", (*OutHandle)->Id);
-                HandleToFeature[(*OutHandle)->Id] = InFeatureID;
+                HandleToFeature.Record((*OutHandle)->Id, InFeatureID);
             }
             else
             {
@@ -762,8 +763,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
     // OptiScaler internal handling (SuperSampling or RayReconstruction)
     auto tryResult = TryCreateOptiFeature(InCmdList, InFeatureID, InParameters, OutHandle);
 
-    if (tryResult == NVSDK_NGX_Result_Success)
-        HandleToFeature[(*OutHandle)->Id] = InFeatureID;
+    if (tryResult == NVSDK_NGX_Result_Success && *OutHandle)
+        HandleToFeature.Record((*OutHandle)->Id, InFeatureID);
 
     return tryResult;
 }
@@ -810,6 +811,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
             if (!shutdown)
                 LOG_INFO("D3D12_ReleaseFeature result for ({0}): {1:X}", handleId, (UINT) result);
 
+            if (result == NVSDK_NGX_Result_Success)
+                HandleToFeature.Forget(handleId);
             return result;
         }
         else
@@ -842,6 +845,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
             LOG_ERROR("can't release feature with id {0}!", handleId);
     }
 
+    HandleToFeature.Forget(handleId);
     return NVSDK_NGX_Result_Success;
 }
 
@@ -1062,10 +1066,24 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     const State& state = State::Instance();
     const Config& cfg = *Config::Instance();
 
-    auto feature = HandleToFeature[handleId];
+    const auto tracked = HandleToFeature.Read(handleId);
+    const auto feature = tracked.feature;
+    bool nrUpscale = feature == NVSDK_NGX_Feature_SuperSampling ||
+                     feature == NVSDK_NGX_Feature_RayReconstruction;
+    bool rayReconstruction = feature == NVSDK_NGX_Feature_RayReconstruction;
+    // A live OptiScaler backend is additional evidence, especially if the
+    // creation record is absent or an SR handle has switched to DLSSD.
+    if (auto it = Dx12Contexts.find(handleId); it != Dx12Contexts.end() && it->second.feature)
+    {
+        nrUpscale = true;
+        rayReconstruction |= it->second.feature->GetUpscalerType() == Upscaler::DLSSD;
+    }
+    if (!tracked.feature && !nrUpscale)
+        LOG_DEBUG("DLSS-NR: skipping untracked NGX handle {}; original evaluate is preserved", handleId);
+    LOG_DEBUG("DLSS-NR route: handle {}, NGX feature {}, upscaler {}, RR {}", handleId,
+              tracked.feature ? (int) *tracked.feature : -1, nrUpscale, rayReconstruction);
     static size_t evalWithoutFG = 0;
-    bool fgCreated = std::any_of(HandleToFeature.begin(), HandleToFeature.end(),
-                                 [](const auto& pair) { return pair.second == NVSDK_NGX_Feature_FrameGeneration; });
+    const bool fgCreated = tracked.frameGenerationCreated;
 
     static std::optional<float> lastDlssgCameraNear {};
     static std::optional<float> lastDlssgCameraFar {};
@@ -1121,9 +1139,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // rendered frame. The feature check is the point: frame generation is handed depth and
             // motion vectors too, and its handle can reach here because the branch above does not
             // return, so filtering on the parameter block alone would run the model twice a frame.
-            if (result == NVSDK_NGX_Result_Success && feature != NVSDK_NGX_Feature_FrameGeneration)
+            if (result == NVSDK_NGX_Result_Success && nrUpscale)
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                             feature == NVSDK_NGX_Feature_RayReconstruction);
+                                             rayReconstruction);
 
             return result;
         }
@@ -1145,9 +1163,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
 
     // Same pass, for OptiScaler's own upscalers rather than native DLSS.
-    if (optiResult == NVSDK_NGX_Result_Success && feature != NVSDK_NGX_Feature_FrameGeneration)
+    if (optiResult == NVSDK_NGX_Result_Success && nrUpscale)
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                     feature == NVSDK_NGX_Feature_RayReconstruction);
+                                     rayReconstruction);
 
     return optiResult;
 }

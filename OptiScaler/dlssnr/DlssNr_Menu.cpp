@@ -128,7 +128,9 @@ void RenderMenu(Config* config, float menuResScale)
                    "\nUndocumented and driven directly, so none of this is officially supported.");
 
         bool beforeSr = config->DlssNrRunBeforeSr.value_or_default();
-        const bool deferredActive = config->DlssNrDeferredDlss.value_or_default();
+        const auto activeFeature = State::Instance().currentFeature;
+        const bool rayReconstruction = activeFeature && activeFeature->GetUpscalerType() == Upscaler::DLSSD;
+        const bool deferredActive = config->DlssNrDeferredDlss.value_or_default() && !rayReconstruction;
         if (deferredActive)
             ImGui::BeginDisabled();
         if (ImGui::Checkbox("Apply before Super Resolution", &beforeSr))
@@ -180,7 +182,7 @@ void RenderMenu(Config* config, float menuResScale)
                    "\nDisable frame hold, debug views and comparison modes for this experiment.");
         if (deferredDlss)
             ImGui::TextWrapped("Residual DLSS: %s", DlssNr::DeferredDlssStatus().c_str());
-        ImGui::BeginDisabled(!deferredDlss);
+        ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
         bool residualFg = config->DlssNrResidualFg.value_or_default();
         if (ImGui::Checkbox("NR every second frame (NVIDIA FG, experimental)", &residualFg))
             config->DlssNrResidualFg = residualFg;
