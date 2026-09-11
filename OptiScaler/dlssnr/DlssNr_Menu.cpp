@@ -127,39 +127,57 @@ void RenderMenu(Config* config, float menuResScale)
                    "\n  nvngx.dll_dlssnr.dll   the forwarder (~13 KB) -- ships in this package"
                    "\nUndocumented and driven directly, so none of this is officially supported.");
 
-        bool beforeSr = config->DlssNrRunBeforeSr.value_or_default();
+        bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
+        if (ImGui::Checkbox("Apply NR to the finished picture", &finishedPicture))
+        {
+            config->DlssNrFinishedPicture = finishedPicture;
+            DlssNr::RetryAfterFailure();
+        }
+        HelpMarker("Apply NR after the game has finished its lighting and effects. This may help with green noise.\nWorks with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\nIt can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.");
+        if (finishedPicture && enabled)
+        {
+            const auto feature = State::Instance().currentFeature;
+            if (feature && (feature->Api() != API::DX12 || feature->IsWithDx12()))
+                ImGui::TextWrapped("This option needs a native DirectX 12 game.");
+            else
+                ImGui::TextWrapped("%s", DlssNr::FinishedPictureStatus().c_str());
+        }
+
+        bool beforeSr = config->DlssNrRunBeforeSr.value_or_default() ||
+                        (finishedPicture && config->DlssNrDeferredDlss.value_or_default());
         const auto activeFeature = State::Instance().currentFeature;
         const bool rayReconstruction = activeFeature && activeFeature->GetUpscalerType() == Upscaler::DLSSD;
-        const bool deferredActive = config->DlssNrDeferredDlss.value_or_default() && !rayReconstruction;
+        const bool deferredActive = !finishedPicture && config->DlssNrDeferredDlss.value_or_default() && !rayReconstruction;
         if (deferredActive)
             ImGui::BeginDisabled();
-        if (ImGui::Checkbox("Apply before Super Resolution", &beforeSr))
+        if (ImGui::Checkbox(finishedPicture ? "Run the model before Super Resolution" : "Apply before Super Resolution", &beforeSr))
+        {
             config->DlssNrRunBeforeSr = beforeSr;
+            if (finishedPicture) config->DlssNrDeferredDlss = false;
+        }
         if (deferredActive)
             ImGui::EndDisabled();
 
-        HelpMarker("Runs Neural Rendering on the render-resolution colour input immediately before"
-                   "\nSuper Resolution, so SR temporally accumulates and upscales the enhanced frame."
-                   "\n\nRay Reconstruction is deliberately excluded: its input contract differs and"
-                   "\nuses the separate Apply after Ray Reconstruction option. Origin-zero padded"
-                   "\ninputs use their active render size; offset or invalid inputs fall back post-SR."
-                   "\n\nThis placement control currently applies to the Direct3D 12 path and its"
-                   "\nDirect3D 11/Vulkan bridges; native Vulkan keeps the post-upscale path.");
+        HelpMarker(finishedPicture ? "Run the model at the smaller input size, upscale its changes with DLSS, then apply them to the finished picture.\nExperimental: the colour transfer is approximate and may look different. Requires DLSS SR; does not support RR." :
+            "Runs Neural Rendering on the render-resolution colour input immediately before Super Resolution, so SR temporally accumulates and upscales the enhanced frame.\n\nRay Reconstruction is deliberately excluded: its input contract differs and uses the separate Apply after Ray Reconstruction option. Origin-zero padded inputs use their active render size; offset or invalid inputs fall back post-SR.");
 
-        bool residualAcrossRr = config->DlssNrResidualAcrossRr.value_or_default();
-        ImGui::BeginDisabled(deferredActive || !beforeSr);
-        if (ImGui::Checkbox("Carry the pre-SR edit across RR (experimental)", &residualAcrossRr))
-            config->DlssNrResidualAcrossRr = residualAcrossRr;
-        ImGui::EndDisabled();
-        HelpMarker("Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\nRuns the model before SR but leaves the colour input untouched, then adds its edit back onto the RR+SR output so it survives RR's denoise.\nThe edit is carried as a motion-vector-reprojected temporal accumulator: the per-frame ray-trace noise averages out, the enhancement stays. Inert otherwise.");
+        if (!finishedPicture)
+        {
+            bool residualAcrossRr = config->DlssNrResidualAcrossRr.value_or_default();
+            ImGui::BeginDisabled(deferredActive || !beforeSr);
+            if (ImGui::Checkbox("Carry the pre-SR edit across RR (experimental)", &residualAcrossRr))
+                config->DlssNrResidualAcrossRr = residualAcrossRr;
+            ImGui::EndDisabled();
+            HelpMarker("Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\nRuns the model before SR but leaves the colour input untouched, then adds its edit back onto the RR+SR output so it survives RR's denoise.\nThe edit is carried as a motion-vector-reprojected temporal accumulator: the per-frame ray-trace noise averages out, the enhancement stays. Inert otherwise.");
 
-        ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
-        float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
-        if (ImGui::SliderFloat("Detail accumulation rate", &residualBlend, 0.01f, 1.0f, "%.2f"))
-            config->DlssNrResidualAcrossRrBlend = std::clamp(residualBlend, 0.01f, 1.0f);
-        ImGui::EndDisabled();
-        HelpMarker("How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.");
+            ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
+            float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
+            if (ImGui::SliderFloat("Detail accumulation rate", &residualBlend, 0.01f, 1.0f, "%.2f"))
+                config->DlssNrResidualAcrossRrBlend = std::clamp(residualBlend, 0.01f, 1.0f);
+            ImGui::EndDisabled();
+            HelpMarker("How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.");
 
+        }
         bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 2 ? 1 : 0;
         const char* precisions[] = { "FP8 (NVIDIA DLL)", "attempt at NVFP4 hybrid" };
@@ -171,37 +189,42 @@ void RenderMenu(Config* config, float menuResScale)
         if (hybridStatus.rfind("Restart required:", 0) == 0 ||
             (precisionChoice == 1 && hybridStatus.find("fallback") != std::string::npos))
             ImGui::TextWrapped("%s", hybridStatus.c_str());
-        if (ImGui::Checkbox("Generate before SR, apply after SR (DLSS)", &deferredDlss))
-            config->DlssNrDeferredDlss = deferredDlss;
-        HelpMarker("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
-                   "\na private DLSS SR feature upscales its signed contribution for application after SR."
-                   "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
-                   "\nRequires an NVIDIA DLSS SR runtime. No spatial/FSR fallback is used on failure."
-                   "\nOverrides the pre-SR checkbox, not RR. Native Vulkan is not supported."
-                   "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
-                   "\nDisable frame hold, debug views and comparison modes for this experiment.");
-        if (deferredDlss)
-            ImGui::TextWrapped("Residual DLSS: %s", DlssNr::DeferredDlssStatus().c_str());
-        ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
-        bool residualFg = config->DlssNrResidualFg.value_or_default();
-        if (ImGui::Checkbox("NR every second frame (NVIDIA FG, experimental)", &residualFg))
-            config->DlssNrResidualFg = residualFg;
-        HelpMarker("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
-                   "\nBuffers the matching clean SR image and residual by one rendered frame."
-                   "\nWARNING: later game effects may still use newer-frame data; motion blur,"
-                   "\nlighting effects and UI may not align. Adds latency and GPU/VRAM cost."
-                   "\nRequires a working NVIDIA FG runtime, low-resolution non-jittered motion vectors."
-                   "\nWith no motion texture: sample-and-hold applies each residual to two CURRENT"
-                   "\nframes, with no residual FG or raster delay. Fresh private NR/SR samples use"
-                   "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
-                   "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.");
-        bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
-        if (ImGui::Checkbox("Allow approximate FG camera guides (experimental)", &approxCamera))
-            config->DlssNrResidualFgApproxCamera = approxCamera;
-        HelpMarker("Explicit fallback for games/bridges without full camera transforms."
-                   "\nUses real motion vectors, but approximate projection and camera transforms."
-                   "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.");
-        ImGui::EndDisabled();
+        if (!finishedPicture)
+        {
+            if (ImGui::Checkbox("Generate before SR, apply after SR (DLSS)", &deferredDlss))
+                config->DlssNrDeferredDlss = deferredDlss;
+            HelpMarker("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
+                       "\na private DLSS SR feature upscales its signed contribution for application after SR."
+                       "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
+                       "\nRequires an NVIDIA DLSS SR runtime. No spatial/FSR fallback is used on failure."
+                       "\nOverrides the pre-SR checkbox, not RR. Native Vulkan is not supported."
+                       "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
+                       "\nDisable frame hold, debug views and comparison modes for this experiment.");
+            if (deferredDlss)
+                ImGui::TextWrapped("Residual DLSS: %s", DlssNr::DeferredDlssStatus().c_str());
+            ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
+            bool residualFg = config->DlssNrResidualFg.value_or_default();
+            if (ImGui::Checkbox("NR every second frame (NVIDIA FG, experimental)", &residualFg))
+                config->DlssNrResidualFg = residualFg;
+            HelpMarker("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
+                       "\nBuffers the matching clean SR image and residual by one rendered frame."
+                       "\nWARNING: later game effects may still use newer-frame data; motion blur,"
+                       "\nlighting effects and UI may not align. Adds latency and GPU/VRAM cost."
+                       "\nRequires a working NVIDIA FG runtime, low-resolution non-jittered motion vectors."
+                       "\nWith no motion texture: sample-and-hold applies each residual to two CURRENT"
+                       "\nframes, with no residual FG or raster delay. Fresh private NR/SR samples use"
+                       "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
+                       "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.");
+            bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
+            if (ImGui::Checkbox("Allow approximate FG camera guides (experimental)", &approxCamera))
+                config->DlssNrResidualFgApproxCamera = approxCamera;
+            HelpMarker("Explicit fallback for games/bridges without full camera transforms."
+                       "\nUses real motion vectors, but approximate projection and camera transforms."
+                       "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.");
+            ImGui::EndDisabled();
+        }
+        else if (beforeSr)
+            ImGui::TextWrapped("Pre-SR changes: %s", DlssNr::DeferredDlssStatus().c_str());
 
         bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
         if (ImGui::Checkbox("Apply after Ray Reconstruction (DX12)", &afterRR))
@@ -264,7 +287,7 @@ void RenderMenu(Config* config, float menuResScale)
         }
         else
         {
-            // The cost belongs here rather than only in the upscaler's breakdown: that tooltip needs
+            // The elapsed time belongs here rather than only in the upscaler's breakdown: that tooltip needs
             // OptiScaler's own upscaler to have run, and with native DLSS passing through there is
             // nothing in it to hang this off.
             // Either backend's timer. They measure the same thing by different means, and only one
@@ -272,13 +295,13 @@ void RenderMenu(Config* config, float menuResScale)
             const auto ms = vulkan ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime();
 
             // With "Apply the model" off the pass STILL RUNS (so Hold-frame A/B can toggle its edit on
-            // a frozen frame) -- it only outputs the clean frame. So the cost is real, and saying so
-            // stops the reading looking like a bug. Enable Neural Rendering off is what zeroes it.
+            // a frozen frame) -- it only outputs the clean frame.
+            // Enable Neural Rendering off stops the work.
             const char* runSuffix =
                 !config->DlssNrApplyModel.value_or_default() ? "  (model running, edit hidden)" : "";
 
             if (ms.has_value())
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms per frame%s",
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms elapsed%s",
                                    vulkan ? " natively on Vulkan" : "", ms.value(), runSuffix);
             else if (vulkan)
                 // Measured but not yet read: the first few frames are still in the query ring.
@@ -290,10 +313,14 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::SameLine();
             ImGui::TextDisabled("(?)");
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            {
                 ImGui::SetTooltip("The whole pass: the staging copies and the resolve as well as the"
                                   "\nmodel. Timing only the model would flatter the number."
                                   "\n\nCompare it against the frame time at the bottom of this window to"
                                   "\nsee what it is costing you.");
+                if (finishedPicture)
+                    ImGui::TextDisabled("Includes time shared with other GPU work.");
+            }
         }
 
         ImGui::Spacing();

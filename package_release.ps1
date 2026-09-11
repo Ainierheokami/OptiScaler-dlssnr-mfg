@@ -120,6 +120,12 @@ if ($on) {
 
 Write-Host "ini verified: nothing switched on by default"
 
+foreach ($key in @('FinishedPicture', 'DeferredDLSS', 'ResidualFG', 'ResidualFGApproxCamera')) {
+    if ($ini -match "(?mi)^$key=true\s*$") {
+        throw "REFUSING: experimental option $key is enabled in the portable package"
+    }
+}
+
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
 
