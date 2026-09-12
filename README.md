@@ -1,12 +1,15 @@
 <div align="center">
 
-# OptiScaler-MFG
+# OptiScaler-dlssnr-mfg
 
-**Unofficial fork of [OptiScaler](https://github.com/optiscaler/OptiScaler) adding an experimental NVIDIA Multi Frame Generation unlock for RTX 20/30/40.**
+**Unofficial integration fork of [OptiScaler](https://github.com/optiscaler/OptiScaler) combining DLSS Neural Rendering (DLSS-NR) support with experimental NVIDIA Multi Frame Generation support for RTX 20/30/40.**
 
-This fork is **not** affiliated with, endorsed by, or supported by the upstream OptiScaler team,
+This project is **not** affiliated with, endorsed by, or supported by the upstream OptiScaler team,
 cdozdil, or NVIDIA. For the official project, releases, and support, go to
 [optiscaler/OptiScaler](https://github.com/optiscaler/OptiScaler).
+
+The integration combines work from [Dagherbou/OptiScaler_DLSSNR](https://github.com/Dagherbou/OptiScaler_DLSSNR)
+and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 </div>
 <hr />
@@ -43,11 +46,12 @@ cdozdil, or NVIDIA. For the official project, releases, and support, go to
 - Allows users to fine-tune their upscaling experience with a wide range of tweaks and enhancements (RCAS & MAS, Output Scaling, DLSS Presets, Ratio & DRS Overrides etc.)
 - Since v0.7.0+, added ***experimental DX12*** frame generation support with possible HUDfix solution ([**OptiFG**](#optifg--hudfix-experimental-hud-ghosting-fix))
 - Supports [**Fakenvapi**](#installation) integration - enables Reflex hooking and injecting _Anti-Lag 2_ (RDNA1+ only), _LatencyFlex_ (LFX) or _XeLL_ - _bundled since 0.9_  
-- This fork adds an **optional, experimental NVIDIA Multi Frame Generation unlock**. On RTX 40 (Ada) it patches the DLSS-G frame-count gates in memory and retargets the embedded Blackwell kernels (up to 6X). On RTX 30/20 it sideloads a third-party CUDA SM86/SM75 re-host of the DLSS-G model (up to 4X). It never substitutes FSR when compatibility validation fails.
+- Adds optional **DLSS 5 Neural Rendering (DLSS-NR)** support through NVIDIA's NGX model, with a dedicated forwarder, DX12/Vulkan composition path, exposure tools, and in-game controls. See the [DLSS-NR notes](OptiScaler/dlssnr/README.md) for setup and design details.
+- Adds an **optional, experimental NVIDIA Multi Frame Generation unlock**. On RTX 40 (Ada) it patches the DLSS-G frame-count gates in memory and retargets the embedded Blackwell kernels (up to 6X). On RTX 30/20 it sideloads a third-party CUDA SM86/SM75 re-host of the DLSS-G model (up to 4X). It never substitutes FSR when compatibility validation fails.
 - Since v0.7.8, added **ASI plugin loading** support (_disabled_ by default (`LoadAsiPlugins=` in INI), loads from customisable folder, default `plugins`)
 - New project - [**OptiPatcher**](https://github.com/optiscaler/OptiPatcher) - an ASI Plugin for OptiScaler for enabling DLSS and DLSSG inputs without spoofing in ***supported games***.
 - Since v0.7.8, OptiScaler is now automatically applying certain game patches for a better out-of-the-box experience
-- This fork keeps Intel XeFG and standalone FSR Frame Generation as explicit outputs.
+- This integration keeps Intel XeFG and standalone FSR Frame Generation as explicit outputs.
 - For a detailed list of all features, check [Features](Features.md)
 
 
@@ -75,7 +79,7 @@ cdozdil, or NVIDIA. For the official project, releases, and support, go to
 
 ## Upstream community: [OptiScaler Discord](https://discord.gg/wEyd9w4hG5)
 
-*Upstream support channels are not this fork's support channels. Report fork-specific issues in this repository.*
+*Upstream support channels are not this integration's support channels. Report integration-specific issues in this repository.*
 
 *This project is based on [PotatoOfDoom](https://github.com/PotatoOfDoom)'s excellent [CyberFSR2](https://github.com/PotatoOfDoom/CyberFSR2).*
 
@@ -130,7 +134,7 @@ It's an **experimental** way of adding FG to games without native Frame Generati
 * Currently supports FSR3-FG (requires HUDfix to avoid HUD ghosting), XeFG and FSR4-FG (ML model deals with the HUD, so may or may not require HUDfix).
 
 > [!NOTE]
-> This fork additionally exposes an experimental **NVIDIA DLSS-G / MFG output**. It relies on Streamline's presentation pipeline and is currently only expected to actually present extra frames in games that already integrate DLSS-G. In games without native frame generation, use **XeFG** or **FSR FG** as the output.
+> This integration additionally exposes an experimental **NVIDIA DLSS-G / MFG output**. It relies on Streamline's presentation pipeline and is currently only expected to actually present extra frames in games that already integrate DLSS-G. In games without native frame generation, use **XeFG** or **FSR FG** as the output.
 
 For more information on OptiFG and how to use it, please check the Wiki page - [OptiFG](https://github.com/optiscaler/OptiScaler/wiki/OptiFG).
 
@@ -179,6 +183,6 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the MFG compatibility a
 ## License
 Licensed under the **GNU General Public License v3.0**, same as upstream OptiScaler. See [LICENSE](LICENSE).
 
-This is an unofficial fork: modifications are documented by this repository's history and in [NOTICE.md](NOTICE.md). Third-party components (including the GPLv3-derived `dlssg_sm86` runtime and the MIT-licensed MFGAdaUnlock-RenoDx work) are covered in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+This is an unofficial integration fork: modifications are documented by this repository's history and in [NOTICE.md](NOTICE.md). Third-party components (including the GPLv3-derived `dlssg_sm86` runtime, the MIT-licensed MFGAdaUnlock-RenoDx work, and the DLSS-NR colour-composition attribution) are covered in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 

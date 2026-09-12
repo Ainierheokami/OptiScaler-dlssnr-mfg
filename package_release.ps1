@@ -9,7 +9,7 @@
 # and the user supplies their own copy per game folder. Only the ~108 KB forwarder ships.
 
 param(
-    [string]$Version = "v0.1.0-dlssnr",
+    [string]$Version = "v0.1.0-dlssnr-mfg",
     [switch]$SkipBuild
 )
 
@@ -21,7 +21,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSCommandPath
 $msb = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
 $stage = "$root\release\$Version"
-$zip = "$root\release\OptiScaler-DLSSNR-$Version.zip"
+$zip = "$root\release\OptiScaler-dlssnr-mfg-$Version.zip"
 
 if (-not $SkipBuild) {
     foreach ($proj in @("$root\OptiScaler\dlssnr\forwarder\dlssnr_forwarder.vcxproj", "$root\OptiScaler.sln")) {

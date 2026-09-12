@@ -1,8 +1,14 @@
-# OptiScaler-MFG v10.0.2-pre3 (Private Test Build)
+# OptiScaler-dlssnr-mfg v10.0.2-pre3 (Private Test Build)
 
-Welcome to **OptiScaler-MFG (v10.0.2-pre3)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (v10.0.2-pre3)**! 🚀 🎮
+
+This build combines the DLSS-NR integration from Dagherbou/OptiScaler_DLSSNR
+with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
 
 ### 🆕 What's New in v10.0.2-pre3:
+- **DLSS-NR integration**:
+  - Adds the optional DLSS 5 Neural Rendering module, forwarder, DX12/Vulkan
+    composition path, exposure tools, and in-game configuration panel.
 - **OptiFG $\to$ Real NVIDIA DLSS-G Hardware MFG Bridge**:
   - Restored Streamline swapchain hooks (`hooks` and `exclusive_hooks` in `sl.dlss_g.json`) when DLSS-G is the active frame generation output (`activeFgOutput == FGOutput::DLSSG`). Allows `sl.dlss_g.dll` to intercept `IDXGISwapChain::Present` and execute real hardware frame interpolation on NVIDIA Tensor Cores.
   - Preserves `sl::kFeatureDLSS_G` and `sl::kFeatureReflex` feature loading in OptiFG mode so Streamline properly initializes the NVIDIA DLSS-G interposer and plugin pipeline.
@@ -64,12 +70,12 @@ Welcome to **OptiScaler-MFG (v10.0.2-pre3)**! 🚀 🎮
   - When playing games with **Native DLSS-G** (Cyberpunk, Wukong, Silent Hill 2), only the Native Game DLSS-G section is shown.
   - When playing games with **OptiFG** (`FG Output = DLSSG`), all controls (`Active`, `Unlock MFG`, and `Multi-Frame Ratio`) are consolidated into a single unified control block that applies dynamically in real time.
 - **Custom Branding**:
-  - OptiScaler in-game UI displays: `evairx/optiscaler-mfg v10.0.1 - <GameExe>`.
+  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg v10.0.1 - <GameExe>`.
 
 ---
 
 ### 📦 What Comes Bundled:
-- **OptiScaler-MFG v10.0.1** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
+- **OptiScaler-dlssnr-mfg v10.0.1** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
 - **dlssg_sm86 runtime** (`OptiScaler/dlssg_sm86/` with `dlssg_sm86.dll` & optimized PTX JIT profile)
 - **NVIDIA Streamline 2.7.x binaries** (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll` v310.7.129.0)
 - **AMD FidelityFX SDK** (FSR 3.1 & FSR 2.2 upscalers and FG)

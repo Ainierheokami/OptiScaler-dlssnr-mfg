@@ -1,25 +1,27 @@
-# Fork notice
+# Integration notice
 
-**OptiScaler-MFG** is an unofficial fork of **OptiScaler**.
+**OptiScaler-dlssnr-mfg** is an unofficial integration fork of **OptiScaler**.
 
 - Upstream project: https://github.com/optiscaler/OptiScaler
-- This fork: https://github.com/evairx/OptiScaler-MFG
-- Fork maintainer: evairx
+- DLSS-NR integration source: https://github.com/Dagherbou/OptiScaler_DLSSNR
+- Multi Frame Generation integration source: https://github.com/evairx/OptiScaler-MFG
 
-This fork is **not** affiliated with, endorsed by, or supported by the upstream
+This project is **not** affiliated with, endorsed by, or supported by the upstream
 OptiScaler project, its authors (cdozdil and contributors), or NVIDIA. Do not
-report fork-specific issues to the upstream project.
+report integration-specific issues to the upstream project.
 
 ## License and modifications
 
 OptiScaler is licensed under the **GNU General Public License v3.0** (see
-[LICENSE](LICENSE)). This fork is distributed under the same license and does
+[LICENSE](LICENSE)). This integration is distributed under the same license and does
 not relicense any upstream code.
 
-In accordance with GPLv3 section 5(a), modifications made by this fork are
-documented by this repository's version control history. Fork-specific
+In accordance with GPLv3 section 5(a), modifications made by this integration are
+documented by this repository's version control history. Integration-specific
 additions include, non-exhaustively:
 
+- The DLSS-NR module, forwarder, composition shaders, exposure tools, and
+  associated configuration/menu integration.
 - The experimental NVIDIA Multi Frame Generation unlock for Ada (RTX 40) and
   the SM86/SM75 loader for Ampere/Turing (RTX 30/20).
 - The unified frame generation menu and its status reporting.

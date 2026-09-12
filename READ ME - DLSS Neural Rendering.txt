@@ -1,0 +1,21 @@
+OptiScaler-dlssnr-mfg — DLSS Neural Rendering
+
+This build combines the OptiScaler-MFG multi-frame-generation work with the
+DLSS-NR integration from Dagherbou/OptiScaler_DLSSNR.
+
+DLSS-NR is disabled by default. To try it:
+
+1. Supply NVIDIA's nvngx_dlssnr.dll from a compatible driver package. This
+   project does not redistribute NVIDIA's model. Put it in the game folder,
+   beside the executable and OptiScaler.dll.
+2. Keep nvngx.dll_dlssnr.dll from this package in the same game folder. It is
+   the small forwarder required by the model and is included in the release.
+3. Enable [DlssNr] Enabled=true in OptiScaler.ini, or use the in-game
+   "DLSS Neural Rendering" panel.
+4. Check the OptiScaler overlay and log to confirm that the model initialized.
+
+Multi-frame-generation settings remain under the [DLSSG] section and in the
+in-game frame-generation menu.
+
+This is experimental software. Test one title at a time and verify the actual
+presented output and image quality on your system.

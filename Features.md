@@ -4,6 +4,7 @@
 * Supports DLSS 3.7 and above (check [installation instructions](#install-as-non-nvngx))
 * Supports DLSS-D (Ray Reconstruction) on Nvidia cards (Supports changing presets and using OptiScaler enhancements)
 * Ability to modify DLSS/DLSS-D presets on the fly
+* Optional DLSS 5 Neural Rendering (DLSS-NR) composition path for DX12 and Vulkan; the NVIDIA model is supplied separately
 * Supports XeSS v1.3.x's Ultra Performance, NativeAA modes (**Not using default XeSS 1.3.x scaling ratios, rather the old ones**) 
 * An [in-game menu](https://github.com/optiscaler/OptiScaler/blob/master/Config.md) for tuning and saving settings on the fly (Shortcut key is **INSERT**)
 * Optional, experimental NVIDIA Multi Frame Generation: 2x/3x/4x/5x/6x on RTX 40 (Ada) via in-memory DLSS-G gate patches and kernel retargeting; 2x/3x/4x on RTX 30/20 via a third-party SM86/SM75 CUDA re-host of the DLSS-G model. See [NOTICE.md](NOTICE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
