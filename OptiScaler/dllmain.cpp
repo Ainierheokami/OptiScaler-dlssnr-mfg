@@ -1897,7 +1897,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             auto* cfg = Config::Instance();
             cfg->FGInput.set_volatile_value(FGInput::NoFG);
             cfg->FGOutput.set_volatile_value(FGOutput::NoFG);
-            cfg->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
             cfg->FGEnabled.set_volatile_value(false);
             cfg->ForceXeLL.set_volatile_value(false);
             cfg->UseFakenvapi.set_volatile_value(false);
