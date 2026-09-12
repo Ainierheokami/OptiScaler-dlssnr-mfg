@@ -3244,6 +3244,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
     const Config& cfg = *Config::Instance();
+    const bool rayReconstruction = forcePost;
     if (beforeUpscale)
     {
         // Even a disabled/skipped pre pass must invalidate the previous result.
