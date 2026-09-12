@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "wrapped_swapchain.h"
 #include <dlssnr/DlssNr.h>
-#include <hooks/DxgiSwapchainSizing.h>
 
 #include <Util.h>
 #include <Config.h>

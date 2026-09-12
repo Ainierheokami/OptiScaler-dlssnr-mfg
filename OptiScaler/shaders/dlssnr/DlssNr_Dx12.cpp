@@ -3301,7 +3301,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             if (cmdList && params)
             {
                 const auto submitted = State::Instance().frameCount;
-                const auto epoch = g_nrSeamClock.AtSeam(beforeUpscale, false, submitted);
+                const auto epoch = NrSeamEpoch(beforeUpscale, nullptr, submitted);
                 if (beforeUpscale) DeferredSr::Before(cmdList, params, epoch, nullptr);
                 else DeferredSr::After(cmdList, params, epoch);
             }

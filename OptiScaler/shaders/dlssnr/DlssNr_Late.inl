@@ -146,7 +146,7 @@ void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool r
     frame.Reset = gameReset != 0;
     frame.DepthInverted = (flags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
     frame.MotionVectorsLowResolution = (flags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
-    frame.RayReconstruction = rr;
+    frame.AfterRayReconstruction = rr;
     frame.OutputWidth = (unsigned) output->GetDesc().Width;
     frame.OutputHeight = output->GetDesc().Height;
     params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &frame.RenderSubrectWidth);
