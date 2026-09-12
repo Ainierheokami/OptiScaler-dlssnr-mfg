@@ -130,6 +130,17 @@ struct DlssNrFrameInfo
     // available and is what gets used.
     unsigned int RenderSubrectWidth = 0;
     unsigned int RenderSubrectHeight = 0;
+
+    unsigned int DepthSubrectBaseX = 0;
+    unsigned int DepthSubrectBaseY = 0;
+    unsigned int MotionSubrectBaseX = 0;
+    unsigned int MotionSubrectBaseY = 0;
+
+    // DLSS permits motion vectors at either render or output resolution. This flag comes from the
+    // feature-create flags and selects the valid region for the motion texture.
+    bool MotionVectorsLowResolution = false;
+    unsigned int OutputWidth = 0;
+    unsigned int OutputHeight = 0;
 };
 
 struct alignas(256) DlssNrConstants
