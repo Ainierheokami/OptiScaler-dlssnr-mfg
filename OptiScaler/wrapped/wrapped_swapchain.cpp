@@ -1235,6 +1235,36 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetColorSpace1(DXGI_COLOR_SPAC
         MenuOverlayDx::ApplyThemeStyle();
     }
 
+    // Record the physical meaning of one unit in the swapchain buffer. PQ and scRGB have
+    // absolute scales; relative colour spaces do not. This is diagnostic for DLSS-NR for now.
+    const char* meaning = "relative -- no scale to be had";
+    const char* name = "other";
+
+    switch (ColorSpace)
+    {
+    case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
+        name = "PQ / ST.2084 (HDR10)";
+        meaning = "absolute: 1.0 = 10000 nits, so 203-nit paper white = 0.0203";
+        break;
+    case DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709:
+        name = "scRGB (linear, Rec.709)";
+        meaning = "absolute: 1.0 = 80 nits, so 203-nit paper white = 2.5375";
+        break;
+    case DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020:
+        name = "HLG";
+        break;
+    case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020:
+        name = "Rec.2020, gamma 2.2";
+        break;
+    case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
+        name = "sRGB (SDR)";
+        break;
+    default:
+        break;
+    }
+
+    LOG_INFO("DLSS-NR: swapchain colour space {} -- {} ({})", (int) ColorSpace, name, meaning);
+
     return result;
 }
 
