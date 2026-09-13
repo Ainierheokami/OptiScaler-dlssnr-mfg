@@ -6,7 +6,10 @@ anything whose path does not contain `nvngx.dll` -- the driver core being `_nvng
 `winmm.dll`, so it fails that test like anything else would.
 
 This library exists to be named correctly. It does nothing else: it forwards create, evaluate and
-release, so the calls into the snippet originate from a module the snippet accepts.
+release, so the calls into the snippet originate from a module the snippet accepts. The current
+Vulkan host uses the versioned `dlssnr_vk_evaluate_v2` export so depth and motion-vector extents,
+subrect origins, and the game's motion scale survive the forwarder boundary. The legacy
+`dlssnr_vk_evaluate` export remains for older hosts and intentionally uses origin-zero metadata.
 
 The prebuilt DLL is committed because it is 12 KB, changes almost never, and has to be in the package
 for a drop-in build to work at all. To rebuild it:

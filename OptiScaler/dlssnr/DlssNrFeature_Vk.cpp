@@ -8,6 +8,7 @@
 #include <NVNGX_Parameter.h>
 
 #include <shaders/dlssnr/DlssNr_Vk.h>
+#include <shaders/dlssnr/DlssNr_Guides.h>
 #include <shaders/output_scaling/OS_Vk.h>
 
 #include <algorithm>
@@ -30,6 +31,7 @@ using PFN_VkInit = int(__cdecl*)(const wchar_t*, const wchar_t*, void*, void*, v
 using PFN_VkCreate = void*(__cdecl*)(void*, void*, unsigned int, unsigned int, int, float, int, float, float, float,
                                      int, int);
 using PFN_VkEvaluate = int(__cdecl*)(void*, void*, void*, void*, void*, void*, void*, unsigned int, unsigned int,
+                                     unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int,
                                      unsigned int, unsigned int, int, int, float, int, float, float, float, int, float,
                                      float);
 using PFN_VkRelease = void(__cdecl*)(void*);
@@ -424,12 +426,12 @@ bool LoadForwarder()
     g_vk.probe = (PFN_VkProbe) GetProcAddress(g_vk.forwarder, "dlssnr_vk_probe");
     g_vk.init = (PFN_VkInit) GetProcAddress(g_vk.forwarder, "dlssnr_vk_init");
     g_vk.create = (PFN_VkCreate) GetProcAddress(g_vk.forwarder, "dlssnr_vk_create");
-    g_vk.evaluate = (PFN_VkEvaluate) GetProcAddress(g_vk.forwarder, "dlssnr_vk_evaluate");
+    g_vk.evaluate = (PFN_VkEvaluate) GetProcAddress(g_vk.forwarder, "dlssnr_vk_evaluate_v2");
     g_vk.release = (PFN_VkRelease) GetProcAddress(g_vk.forwarder, "dlssnr_vk_release");
 
     if (g_vk.init == nullptr || g_vk.create == nullptr || g_vk.evaluate == nullptr)
     {
-        Fail("the forwarder is missing its Vulkan entry points");
+        Fail("Update nvngx.dll_dlssnr.dll from the complete release (NR v2 exports required)");
         return false;
     }
 
@@ -466,6 +468,16 @@ unsigned int GameCreateFlags(NVSDK_NGX_Parameter* params)
         params->Get(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, &flags);
 
     return flags;
+}
+
+// NGX can hand us a non-null wrapper while the image-view payload is still unavailable (or while a
+// different resource kind is present). Do not let those transient parameter blocks turn into a Vulkan
+// validation error or a model read from an uninitialised guide.
+bool ValidVkGuideResource(const NVSDK_NGX_Resource_VK* resource)
+{
+    return resource != nullptr && resource->Type == NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW &&
+           resource->Resource.ImageViewInfo.ImageView != VK_NULL_HANDLE &&
+           resource->Resource.ImageViewInfo.Width != 0 && resource->Resource.ImageViewInfo.Height != 0;
 }
 
 std::optional<std::filesystem::path> FindSnippet()
@@ -615,10 +627,70 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
         return;
     }
 
+    if (!ValidVkGuideResource(colour) || !ValidVkGuideResource(depth) || !ValidVkGuideResource(motion))
+    {
+        static bool saidInvalid = false;
+
+        if (!saidInvalid)
+        {
+            saidInvalid = true;
+            LOG_WARN("DLSS-NR Vulkan: the parameter block carried an invalid output, depth, or motion image view");
+        }
+
+        return;
+    }
+
     const uint32_t width = colour->Resource.ImageViewInfo.Width;
     const uint32_t height = colour->Resource.ImageViewInfo.Height;
-    const uint32_t guideWidth = depth->Resource.ImageViewInfo.Width;
-    const uint32_t guideHeight = depth->Resource.ImageViewInfo.Height;
+    const unsigned int createFlags = GameCreateFlags(params);
+    uint32_t renderWidth = 0;
+    uint32_t renderHeight = 0;
+    uint32_t depthX = 0;
+    uint32_t depthY = 0;
+    uint32_t motionX = 0;
+    uint32_t motionY = 0;
+
+    params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &renderWidth);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &renderHeight);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, &depthX);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, &depthY);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_X, &motionX);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_Y, &motionY);
+
+    uint32_t outputWidth = width;
+    uint32_t outputHeight = height;
+    uint32_t declaredWidth = 0;
+    uint32_t declaredHeight = 0;
+    params->Get(NVSDK_NGX_Parameter_OutWidth, &declaredWidth);
+    params->Get(NVSDK_NGX_Parameter_OutHeight, &declaredHeight);
+
+    if (declaredWidth != 0 && declaredHeight != 0)
+    {
+        outputWidth = declaredWidth;
+        outputHeight = declaredHeight;
+    }
+
+    const auto guides = ResolveGuideRegions(
+        { depth->Resource.ImageViewInfo.Width, depth->Resource.ImageViewInfo.Height },
+        { motion->Resource.ImageViewInfo.Width, motion->Resource.ImageViewInfo.Height },
+        { renderWidth, renderHeight }, { outputWidth, outputHeight },
+        (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0, depthX, depthY, motionX, motionY);
+
+    if (!guides.depth.valid() || !guides.motion.valid())
+    {
+        static bool saidInvalidRegion = false;
+
+        if (!saidInvalidRegion)
+        {
+            saidInvalidRegion = true;
+            LOG_WARN("DLSS-NR Vulkan: depth or motion subrect is outside its image allocation");
+        }
+
+        return;
+    }
+
+    const uint32_t guideWidth = guides.depth.width;
+    const uint32_t guideHeight = guides.depth.height;
 
     if (width == 0 || height == 0)
         return;
@@ -813,7 +885,6 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     // Encode: the frame the upscaler wrote -> a display-referred proxy, plus an untouched copy
     // -----------------------------------------------------------------------------------------
 
-    const unsigned int createFlags = GameCreateFlags(params);
     const bool gameSaysHdr = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) != 0;
     const bool depthInverted = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
 
@@ -1065,14 +1136,44 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     // The model
     // -----------------------------------------------------------------------------------------
 
+    float mvX = 1.0f;
+    float mvY = 1.0f;
+    params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &mvX);
+    params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &mvY);
+
+    // A zero scale is the SDK's "not supplied" value. Invalid values can arrive from a partially
+    // populated Vulkan parameter block; falling back keeps one bad frame from poisoning history.
+    if (!std::isfinite(mvX) || mvX == 0.0f)
+        mvX = 1.0f;
+    if (!std::isfinite(mvY) || mvY == 0.0f)
+        mvY = 1.0f;
+
+    // The game encodes motion at its own input resolution. Adjust only for the optional NR working
+    // scale; the independent resource extents and bases above remain in the game's coordinate space.
+    mvX *= (float) workWidth / width;
+    mvY *= (float) workHeight / height;
+
+    static bool reportedMetadata = false;
+
+    if (!reportedMetadata)
+    {
+        reportedMetadata = true;
+        LOG_INFO("DLSS-NR Vulkan metadata: depth {}x{} at {},{}; motion {}x{} at {},{}; MV scale {}x{}; low-res {}",
+                 guideWidth, guideHeight, guides.depth.x, guides.depth.y, guides.motion.width,
+                 guides.motion.height, guides.motion.x, guides.motion.y, mvX, mvY,
+                 (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0 ? "yes" : "no");
+    }
+
     Transition(cmdBuffer, g_vk.output, VK_IMAGE_LAYOUT_GENERAL);
 
     const int evaluated = g_vk.evaluate(
         (void*) cmdBuffer, g_vk.feature, g_vk.capabilityParams, &modelInput->ngx, depth, motion, &g_vk.output.ngx,
-        workWidth, workHeight, guideWidth, guideHeight, depthInverted ? 1 : 0, g_vk.reset ? 1 : 0,
+        workWidth, workHeight, guideWidth, guideHeight, guides.motion.width, guides.motion.height,
+        guides.depth.x, guides.depth.y, guides.motion.x, guides.motion.y, depthInverted ? 1 : 0,
+        g_vk.reset ? 1 : 0,
         cfg.DlssNrIntensity.value_or_default(), (int) cfg.DlssNrStyle.value_or_default(),
         cfg.DlssNrLocalStructure.value_or_default(), cfg.DlssNrLocalTone.value_or_default(),
-        cfg.DlssNrSkinStructure.value_or_default(), cfg.DlssNrAutoMask.value_or_default() ? 1 : 0, 1.0f, 1.0f);
+        cfg.DlssNrSkinStructure.value_or_default(), cfg.DlssNrAutoMask.value_or_default() ? 1 : 0, mvX, mvY);
 
     g_vk.reset = false;
     g_vk.frames++;

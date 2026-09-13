@@ -691,13 +691,16 @@ __declspec(dllexport) void *dlssnr_vk_create(void *cmdBuffer, void *capabilityPa
 //
 // Filling it here rather than in the host keeps the two APIs from drifting: a parameter added to one
 // evaluate and forgotten in the other would be a bug that only appears on one backend.
-__declspec(dllexport) int dlssnr_vk_evaluate(void *cmdBuffer, void *feature, void *capabilityParams,
-                                             void *color, void *depth, void *motion, void *output,
-                                             unsigned int width, unsigned int height,
-                                             unsigned int guideWidth, unsigned int guideHeight,
-                                             int depthInverted, int reset, float intensity, int style,
-                                             float localStructure, float localTone, float skinStructure,
-                                             int useAutoMask, float mvScaleX, float mvScaleY) {
+__declspec(dllexport) int dlssnr_vk_evaluate_v2(void *cmdBuffer, void *feature, void *capabilityParams,
+                                                void *color, void *depth, void *motion, void *output,
+                                                unsigned int width, unsigned int height,
+                                                unsigned int guideWidth, unsigned int guideHeight,
+                                                unsigned int motionWidth, unsigned int motionHeight,
+                                                unsigned int depthBaseX, unsigned int depthBaseY,
+                                                unsigned int motionBaseX, unsigned int motionBaseY,
+                                                int depthInverted, int reset, float intensity, int style,
+                                                float localStructure, float localTone, float skinStructure,
+                                                int useAutoMask, float mvScaleX, float mvScaleY) {
     if (g_vk.evaluate == nullptr || feature == nullptr || capabilityParams == nullptr) {
         return -1;
     }
@@ -723,14 +726,14 @@ __declspec(dllexport) int dlssnr_vk_evaluate(void *cmdBuffer, void *feature, voi
     setUInt(capabilityParams, "DLSSNR.OutputSubrectBaseY", 0);
     setUInt(capabilityParams, "DLSSNR.OutputSubrectWidth", width);
     setUInt(capabilityParams, "DLSSNR.OutputSubrectHeight", height);
-    setUInt(capabilityParams, "DLSSNR.DepthSubrectBaseX", 0);
-    setUInt(capabilityParams, "DLSSNR.DepthSubrectBaseY", 0);
+    setUInt(capabilityParams, "DLSSNR.DepthSubrectBaseX", depthBaseX);
+    setUInt(capabilityParams, "DLSSNR.DepthSubrectBaseY", depthBaseY);
     setUInt(capabilityParams, "DLSSNR.DepthSubrectWidth", guideWidth);
     setUInt(capabilityParams, "DLSSNR.DepthSubrectHeight", guideHeight);
-    setUInt(capabilityParams, "DLSSNR.MVecSubrectBaseX", 0);
-    setUInt(capabilityParams, "DLSSNR.MVecSubrectBaseY", 0);
-    setUInt(capabilityParams, "DLSSNR.MVecSubrectWidth", guideWidth);
-    setUInt(capabilityParams, "DLSSNR.MVecSubrectHeight", guideHeight);
+    setUInt(capabilityParams, "DLSSNR.MVecSubrectBaseX", motionBaseX);
+    setUInt(capabilityParams, "DLSSNR.MVecSubrectBaseY", motionBaseY);
+    setUInt(capabilityParams, "DLSSNR.MVecSubrectWidth", motionWidth);
+    setUInt(capabilityParams, "DLSSNR.MVecSubrectHeight", motionHeight);
 
     // The game's own encoding, passed through rather than derived. Deriving it from the resolutions
     // came out as exactly 1.0 at native, which told the model almost nothing had moved.
@@ -749,6 +752,22 @@ __declspec(dllexport) int dlssnr_vk_evaluate(void *cmdBuffer, void *feature, voi
     volatile int result = g_vk.evaluate(cmdBuffer, feature, capabilityParams, nullptr);
 
     return (int) result;
+}
+
+// Keep the original ABI available for older OptiScaler builds. It deliberately uses the safe
+// origin-zero/depth-sized convention; current hosts resolve the v2 export above and pass the game's
+// independent motion metadata.
+__declspec(dllexport) int dlssnr_vk_evaluate(void *cmdBuffer, void *feature, void *capabilityParams,
+                                             void *color, void *depth, void *motion, void *output,
+                                             unsigned int width, unsigned int height,
+                                             unsigned int guideWidth, unsigned int guideHeight,
+                                             int depthInverted, int reset, float intensity, int style,
+                                             float localStructure, float localTone, float skinStructure,
+                                             int useAutoMask, float mvScaleX, float mvScaleY) {
+    return dlssnr_vk_evaluate_v2(
+        cmdBuffer, feature, capabilityParams, color, depth, motion, output, width, height, guideWidth, guideHeight,
+        guideWidth, guideHeight, 0, 0, 0, 0, depthInverted, reset, intensity, style, localStructure, localTone,
+        skinStructure, useAutoMask, mvScaleX, mvScaleY);
 }
 
 __declspec(dllexport) void dlssnr_vk_release(void *feature) {
