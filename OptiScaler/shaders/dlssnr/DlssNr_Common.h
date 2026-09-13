@@ -242,6 +242,11 @@ struct alignas(256) DlssNrConstants
     float EnvironmentDetail;
     float EnvironmentColour;
 
+    // Bounds the final result's chroma relative to the untouched frame without changing its
+    // luminance. Below 1.0 is disabled. Kept before the residual-only fields so both the ordinary
+    // and residual shaders share one stable upload layout.
+    float ChromaGuard;
+
     // ResidualAcrossRR v2 only (dlssnr_residual.hlsl). History blend rate for the MV-reprojected
     // accumulator, 0..1. Read only by that separate shader; dlssnr.hlsl never declares it. Appended
     // here rather than in a new struct so DispatchResidualPass reuses the existing constant upload --

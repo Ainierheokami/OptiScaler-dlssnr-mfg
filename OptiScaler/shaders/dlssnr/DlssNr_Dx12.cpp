@@ -2937,6 +2937,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         resolveParams.EnvironmentDetail = strength(cfg.DlssNrEnvironmentDetail.value_or_default());
         resolveParams.EnvironmentColour = strength(cfg.DlssNrEnvironmentColour.value_or_default());
         resolveParams.ColourStrength = cfg.DlssNrColourStrength.value_or_default();
+        resolveParams.ChromaGuard = std::isfinite(cfg.DlssNrChromaGuard.value_or_default())
+                                        ? std::clamp(cfg.DlssNrChromaGuard.value_or_default(), 0.0f, 4.0f)
+                                        : 0.0f;
         resolveParams.DebugView = cfg.DlssNrDebugView.value_or_default();
         resolveParams.MaxRatio = cfg.DlssNrMaxRatio.value_or_default();
         resolveParams.Transfer = cfg.DlssNrTransfer.value_or_default();
@@ -2964,6 +2967,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             float transfer;
             float colour;
             float maxRatio;
+            float chromaGuard;
             unsigned int passthrough;
             unsigned int debugView;
             unsigned int compareMode;
@@ -2983,6 +2987,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                                          resolveParams.TransferStrength,
                                          resolveParams.ColourStrength,
                                          resolveParams.MaxRatio,
+                                         resolveParams.ChromaGuard,
                                          resolveParams.Passthrough,
                                          resolveParams.DebugView,
                                          resolveParams.CompareMode,
@@ -2994,6 +2999,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         if (!loggedCompose.valid || loggedCompose.whitePoint != composeNow.whitePoint ||
             loggedCompose.transfer != composeNow.transfer || loggedCompose.colour != composeNow.colour ||
             loggedCompose.maxRatio != composeNow.maxRatio ||
+            loggedCompose.chromaGuard != composeNow.chromaGuard ||
             loggedCompose.passthrough != composeNow.passthrough ||
             loggedCompose.debugView != composeNow.debugView ||
             loggedCompose.compareMode != composeNow.compareMode ||
@@ -3001,9 +3007,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             loggedCompose.workH != composeNow.workH || loggedCompose.passes != composeNow.passes)
         {
             loggedCompose = composeNow;
-            LOG_INFO("DLSS-NR composition: paper white {:.2f}x, detail {:.2f}, colour {:.2f}, guard "
-                     "{:.1f}x, colour transform {}, transfer {}, model {}x{}, passes {}, debug view {}, compare {}",
+            LOG_INFO("DLSS-NR composition: paper white {:.2f}x, detail {:.2f}, colour {:.2f}, light guard "
+                     "{:.1f}x, chroma guard {:.2f}x, colour transform {}, transfer {}, model {}x{}, passes {}, "
+                     "debug view {}, compare {}",
                      composeNow.whitePoint, composeNow.transfer, composeNow.colour, composeNow.maxRatio,
+                     composeNow.chromaGuard,
                      composeNow.passthrough != 0 ? "off (frame already tone mapped)" : "on (linear HDR)",
                      composeNow.residual == 1 ? "matched residual" : "classic", composeNow.workW,
                      composeNow.workH, composeNow.passes, composeNow.debugView, composeNow.compareMode);

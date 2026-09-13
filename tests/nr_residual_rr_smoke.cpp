@@ -32,8 +32,9 @@ int main()
 try
 {
     static_assert(sizeof(DlssNrConstants) == 256);
-    static_assert(offsetof(DlssNrConstants, ResidualBlend) == 116);
-    static_assert(offsetof(DlssNrConstants, ResidualMotionBaseY) == 128);
+    static_assert(offsetof(DlssNrConstants, ChromaGuard) == 116);
+    static_assert(offsetof(DlssNrConstants, ResidualBlend) == 120);
+    static_assert(offsetof(DlssNrConstants, ResidualMotionBaseY) == 132);
     DlssNrResidualPair pair;
     int cmd, params, output, other;
     expect(!pair.Take(&cmd, &params, &output), "Unarmed residual consumed");

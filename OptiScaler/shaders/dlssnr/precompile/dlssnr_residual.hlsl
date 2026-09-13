@@ -5,8 +5,9 @@
 // carries every NR path -- post-SR, pre-SR, RR, DeferredDLSS, ResidualFG. These two experimental
 // modes get their own tiny blob and a second compute PSO instead, so the battle-tested one is
 // never touched. The cbuffer and bindings mirror dlssnr.hlsl exactly so DlssNr_Dx12's existing
-// root signature and descriptor table are reused as-is; only gResidualBlend is appended, and it
-// fits inside DlssNrConstants' existing 256-byte alignment with no size change.
+// root signature and descriptor table are reused as-is; gChromaGuard and the residual fields fit
+// inside DlssNrConstants' existing 256-byte alignment with no size change. This shader does not use
+// the colour guard, but declares it so the residual-only fields keep the shared upload offsets.
 //
 //   gMode == 0  Accumulate: (edited - original) blended into the MV-reprojected history layer.
 //               history_t = lerp( reproject(history_{t-1}), edited - original, blend )
@@ -53,6 +54,7 @@ cbuffer Params : register(b0)
     float gSkinColour;
     float gEnvironmentDetail;
     float gEnvironmentColour;
+    float gChromaGuard;    // ordinary resolve setting; unused by this residual-only shader
     float gResidualBlend;   // v2 only: history blend rate, 0..1. 1 == no accumulation (== v1).
     uint gResidualHistoryValid;
     uint gResidualMotionBaseX;

@@ -35,6 +35,7 @@ cbuffer Params : register(b0)
     float gSkinColour;
     float gEnvironmentDetail;
     float gEnvironmentColour;
+    float gChromaGuard;    // <1 off; otherwise bound result chroma around the untouched frame
 };
 
 // Bringing an impossible colour back into a possible one.
@@ -512,11 +513,13 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     if (gMode == 6 || gMode == 10)
     {
         float4 base = gSource.Load(int3(id.xy, 0));
+#ifndef VK_MODE
         if (gMode == 10 && gExposure.Load(int3(0, 0, 0)).r > 0.0)
         {
             gTarget[id.xy] = base;
             return;
         }
+#endif
         float3 encoded = SanitizeFinite3(gModel.Load(int3(id.xy, 0)).rgb, 0.5);
         // Limit the inverse near its poles: DLSS can ring outside the carrier's [0,1] range.
         float3 signedEdit = clamp(2.0 * encoded - 1.0, -0.999, 0.999);
@@ -1089,6 +1092,31 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             result = ClampAp1(lerp(baseChroma, editedChroma, colour) * wantedY);
         if (gShowSkinMask != 0)
             result = mask.xxx * normScale;
+    }
+
+    // The colour guard is deliberately the last real-image operation before comparison display.
+    // Rattler's multi-pass implementation showed that a model can keep its luminance detail while
+    // walking hue/saturation from one pass to the next; in shadows this is the magenta/flicker path.
+    // Divide both pictures by the same white-point scale, constrain only normalized RGB chroma, and
+    // put the result's luminance back. A value below 1.0 is an exact no-op, including the default.
+    // Do not touch the skin-mask preview: it is diagnostic data, not a display colour to constrain.
+    if (gChromaGuard >= 1.0 && gShowSkinMask == 0)
+    {
+        const float guardScale = max(normScale, 1e-6);
+        const float3 guardResult = max(result, 0.0) / guardScale;
+        const float3 guardOriginal = max(originalSample.rgb, 0.0) / guardScale;
+        const float rl = dot(guardResult, kLuma);
+        const float ol = dot(guardOriginal, kLuma);
+
+        if (rl > 1e-4 && ol > 1e-4)
+        {
+            const float3 resultChroma = guardResult / rl;
+            const float3 originalChroma = guardOriginal / ol;
+            const float3 boundedChroma = clamp(resultChroma,
+                                                originalChroma / gChromaGuard,
+                                                originalChroma * gChromaGuard);
+            result = boundedChroma * rl * guardScale;
+        }
     }
 
     // The side being shown untouched takes the frame as it arrived, past every step above.

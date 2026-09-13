@@ -484,6 +484,21 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nand rolls off at the edge of what the display can show rather than clipping"
                        "\ninto a flat blown patch. 1 is the model's own colour; push past it for punch.");
 
+        float chroma = config->DlssNrChromaGuard.value_or_default();
+        if (ImGui::SliderFloat("Colour guard", &chroma, 0.0f, 4.0f,
+                               chroma < 1.0f ? "off" : "%.2f x"))
+            config->DlssNrChromaGuard = std::clamp(chroma, 0.0f, 4.0f);
+
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reset##chroma"))
+            config->DlssNrChromaGuard = 0.0f;
+
+        HelpMarker("Bounds how far the model's hue and saturation may travel from the game's own frame."
+                   "\n\n1.00 keeps the frame's chroma exactly and lets only the model's luminance/detail land."
+                   "\n1.01 is a subtle stabiliser; 1.50 allows 50% travel. The model's luminance is"
+                   "\nleft intact, so this targets colour drift and magenta/shimmer in multi-pass output."
+                   "\n\nBelow 1.00 it is off. Start around 1.01 and increase only if colour drift remains.");
+
         // Experimental. 0 off (soft knee), 1 Neutwo + our composition, 2 Neutwo + pure-inverse replace,
         // 3 hybrid+composed, 4 hybrid+replace (identity midtones + unclipped highlights). Always shown.
         static const char* reversibleNames[] = { "Off (soft knee)", "Neutwo proxy + composed",

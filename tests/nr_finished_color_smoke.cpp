@@ -34,8 +34,9 @@ int main()
 try
 {
     static_assert(sizeof(DlssNrConstants) == 256);
-    static_assert(offsetof(DlssNrConstants, ResidualBlend) == 116);
-    static_assert(offsetof(DlssNrConstants, ResidualMotionBaseY) == 128);
+    static_assert(offsetof(DlssNrConstants, ChromaGuard) == 116);
+    static_assert(offsetof(DlssNrConstants, ResidualBlend) == 120);
+    static_assert(offsetof(DlssNrConstants, ResidualMotionBaseY) == 132);
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
     check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr,

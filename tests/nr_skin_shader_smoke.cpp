@@ -21,6 +21,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (argc != 2) throw std::runtime_error("Pass the dlssnr.hlsl path");
     static_assert(offsetof(DlssNrConstants, SkinProtection) == 92);
     static_assert(offsetof(DlssNrConstants, EnvironmentColour) == 112);
+    static_assert(offsetof(DlssNrConstants, ChromaGuard) == 116);
     ComPtr<ID3DBlob> code, errors;
     HRESULT compiled = D3DCompileFromFile(argv[1], nullptr, nullptr, "CSMain", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
     if (errors) std::fprintf(stderr, "%s", (char*)errors->GetBufferPointer());
@@ -82,7 +83,14 @@ int wmain(int argc, wchar_t** argv) try {
     settings.ShowSkinMask=1; result=run(); expect(result[0].r>0.99f && result[1].r<0.01f, "Preview mismatch");
     settings.ShowSkinMask=0; settings.ApplyModel=0; result=run();
     expect(same(result[0],base[0]) && same(result[1],base[1]), "Model bypass did not preserve input");
-    std::puts("PASS: disabled/unity identity, zero restore, skin/scene separation, preview, model bypass (WARP HLSL)");
+    settings.ApplyModel=1; settings.SkinProtection=0; settings.ChromaGuard=0.0f;
+    result=run(); expect(same(result[0],edited[0]) && same(result[1],edited[1]), "Disabled chroma guard changed output");
+    settings.ChromaGuard=1.0f; result=run();
+    expect(result[0].r>edited[0].r && result[0].g<edited[0].g &&
+           std::abs(result[0].r/result[0].g - base[0].r/base[0].g)<0.0001f &&
+           std::abs(result[0].b/result[0].g - base[0].b/base[0].g)<0.0001f,
+           "Chroma guard did not preserve the frame's hue while keeping model luminance");
+    std::puts("PASS: disabled/unity identity, zero restore, skin/scene separation, preview, model bypass, chroma guard (WARP HLSL)");
     // Exercise the exact new carrier shader independently of proprietary DLSS/NR. Both positive
     // and negative RGB changes must survive encoding; neutral must leave the clean raster intact.
     const std::array<Pixel,2> carrierBase {{{2.0f,0.25f,0.75f,0.25f}, {0.10f,1.50f,0.30f,0.75f}}};

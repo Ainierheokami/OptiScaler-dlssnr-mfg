@@ -322,6 +322,10 @@ class Config
     // exaggerating an edit is the only honest way to see whether there is one.
     CustomOptional<float> DlssNrTransferStrength { 1.0f };
     CustomOptional<float> DlssNrColourStrength { 1.0f };
+    // Optional final chroma guard from the multi-pass DLSS-NR forks. Below 1.0 it is disabled; at
+    // 1.0 it keeps the frame's chroma, while larger values allow a bounded colour travel around it.
+    // Luminance/detail is preserved, so this specifically targets hue and saturation drift.
+    CustomOptional<float> DlssNrChromaGuard { 0.0f };
 
     // The RenoDX reversible proxy mode. 0 = today's soft-knee encode + our composition (default,
     // byte-identical); 1 = unclipped Neutwo proxy + our composition; 2 = Neutwo proxy + pure-inverse

@@ -56,11 +56,23 @@ Enabled=true
 RunBeforeSR=true
 Passes=1
 WorkingScale=1.0
+; Optional: hold DLSS-NR colour close to the game's frame while keeping luminance/detail.
+ChromaGuard=1.01
 ```
 
 Begin with one pass. RTX 20/30 use a much heavier FP16 path, so reduced model resolution may be
 necessary. With `RunBeforeSR=true`, DLSS Performance at 3840x2160 gives the model a 1920x1080 input
 before Super Resolution. `WorkingScale=0.5` lowers only the model's work resolution further.
+
+`ChromaGuard` is an optional colour-stability control ported from the multi-pass DLSS-NR work. `1.00`
+keeps the game's chroma exactly and lets only NR luminance/detail land; `1.01` is a conservative
+starting point, while larger values allow more hue/saturation travel. Values below `1.00` disable it.
+It is applied at the final composition seam, so it also covers pre-SR output after the model edit has
+been brought back to the game's frame size. It is off by default for compatibility.
+
+For DirectX 11, choose `Dx11Upscaler=dlss_12` (D3D11-on-12) when DLSS-NR is required. The bridge
+passes the game's colour, depth and motion resources to the same DX12 NR path before/after the
+upscaler; native `dlss` remains a native DX11 upscaler and does not provide this DX12 NR hand-off.
 
 For a portable setup, leave the process filter disabled:
 
