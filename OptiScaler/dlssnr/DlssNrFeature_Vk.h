@@ -49,6 +49,15 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
 bool IsRunningVk();
 const char* FailureReasonVk();
 
+// Clears the Vulkan session failure latch, matching the DX12 retry action in the menu.
+void RetryAfterFailureVk();
+
+// Whether a valid Vulkan upscaler evaluate call has reached the NR hook, and why the most recent
+// call was held back before model creation. A held-back call is not a fatal session failure: games
+// can submit incomplete parameter blocks during loading or while changing resolution.
+bool HasSeenUpscalerVk();
+const char* WaitingReasonVk();
+
 // How many frames it has actually composed. The menu needs this to tell "up but nothing has come
 // through yet" apart from "running", and the D3D12 counters say nothing about this path.
 unsigned long long FramesVk();

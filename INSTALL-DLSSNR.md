@@ -167,6 +167,13 @@ Then launch into a rendered scene and press `Insert` (`Alt+Insert` can help on s
   filename, antivirus quarantine, and conflicts with another DLL using the same proxy name.
 - The log says `OptiScaler ... loaded` and `working as ...`: injection succeeded. A remaining problem
   belongs to the overlay input or Neural Rendering initialization, not the loader.
+- `Waiting for a supported upscaler call` means the hook has not seen a usable SR/RR evaluate yet.
+  Enter a rendered scene; for DX11 set `Dx11Upscaler=dlss_12`. For Vulkan, confirm that the game is
+  actually using a native DLSS/OptiScaler Vulkan path rather than a different renderer.
+- `Waiting for Vulkan inputs` means the native Vulkan hook was reached but the parameter block is
+  incomplete. The message identifies whether output, depth, motion vectors, or the image region is missing.
+- `Off for this session (Vulkan)` is an initialization or model-load failure. Use the reason shown in
+  the menu together with the matching `DLSS-NR Vulkan:` log line.
 - `the model would not initialise`: on RTX 20/30/40, first check that the runtime hash is the
   compatibility `E67DEE...` build rather than the original `E16BC...` build.
 - The menu toggles but does not accept input: try `[Hotfix] ManualInputPolling=true` and test without

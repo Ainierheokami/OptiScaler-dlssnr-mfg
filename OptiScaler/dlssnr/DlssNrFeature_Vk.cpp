@@ -99,6 +99,8 @@ struct VkState
     uint32_t workHeight = 0;
     bool reset = true;
     unsigned long long frames = 0;
+    unsigned long long evaluateCalls = 0;
+    const char* waitingReason = "";
 
     // Timing. A pair of timestamps per frame across a ring, read back three frames later: a query
     // read the frame it was written stalls the CPU on the GPU, which would cost more than the pass
@@ -498,6 +500,19 @@ bool IsRunningVk() { return g_vk.feature != nullptr && !g_vk.failed; }
 
 const char* FailureReasonVk() { return g_vk.failed ? g_vk.reason : ""; }
 
+void RetryAfterFailureVk()
+{
+    std::lock_guard<std::mutex> lock(g_vkMutex);
+    g_vk.failed = false;
+    g_vk.reason = "";
+    g_vk.waitingReason = "";
+    g_vk.reset = true;
+}
+
+bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }
+
+const char* WaitingReasonVk() { return g_vk.failed ? "" : g_vk.waitingReason; }
+
 unsigned long long FramesVk() { return g_vk.frames; }
 
 bool ExposureOfferedVk() { return g_vk.exposureOffered; }
@@ -532,6 +547,9 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
         return;
 
     std::lock_guard<std::mutex> lock(g_vkMutex);
+
+    ++g_vk.evaluateCalls;
+    g_vk.waitingReason = "initialising the Vulkan model";
 
     if (g_vk.failed)
         return;
@@ -624,6 +642,10 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
                      colour == nullptr ? "output" : (depth == nullptr ? "depth" : "motion vectors"));
         }
 
+        g_vk.waitingReason = colour == nullptr ? "the upscaler did not provide an output image"
+                                                : (depth == nullptr ? "the upscaler did not provide depth"
+                                                                     : "the upscaler did not provide motion vectors");
+
         return;
     }
 
@@ -636,6 +658,8 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
             saidInvalid = true;
             LOG_WARN("DLSS-NR Vulkan: the parameter block carried an invalid output, depth, or motion image view");
         }
+
+        g_vk.waitingReason = "the upscaler provided an invalid output, depth, or motion image view";
 
         return;
     }
@@ -686,6 +710,8 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
             LOG_WARN("DLSS-NR Vulkan: depth or motion subrect is outside its image allocation");
         }
 
+        g_vk.waitingReason = "the depth or motion subrect is outside its image allocation";
+
         return;
     }
 
@@ -693,7 +719,10 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     const uint32_t guideHeight = guides.depth.height;
 
     if (width == 0 || height == 0)
+    {
+        g_vk.waitingReason = "the upscaler output has no size";
         return;
+    }
 
     // The model's working size. The slider is a fraction of the frame; at 1 it is the frame, and the
     // reduced path below never runs, so the default is byte-for-byte what it was.
@@ -880,6 +909,10 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
         LOG_INFO("DLSS-NR Vulkan: feature up at {}x{} (frame {}x{})", workWidth, workHeight, width, height);
         g_vk.reset = true;
     }
+
+    // From here the call has all required Vulkan inputs and is no longer waiting for the game's
+    // parameter block. A later failure is latched and shown separately by FailureReasonVk().
+    g_vk.waitingReason = "";
 
     // -----------------------------------------------------------------------------------------
     // Encode: the frame the upscaler wrote -> a display-referred proxy, plus an untouched copy
@@ -1306,6 +1339,10 @@ void ShutdownVk(bool deviceAlive)
         g_vk.timedFrames = 0;
         g_vk.meterFrames = 0;
         g_vk.lastGpuTime.reset();
+        g_vk.evaluateCalls = 0;
+        g_vk.waitingReason = "";
+        g_vk.failed = false;
+        g_vk.reason = "";
         g_vk.ngxInitialised = false;
         g_vk.reset = true;
         return;
@@ -1348,6 +1385,10 @@ void ShutdownVk(bool deviceAlive)
 
     g_vk.timedFrames = 0;
     g_vk.lastGpuTime.reset();
+    g_vk.evaluateCalls = 0;
+    g_vk.waitingReason = "";
+    g_vk.failed = false;
+    g_vk.reason = "";
 
     g_vk.device = VK_NULL_HANDLE;
     g_vk.width = 0;

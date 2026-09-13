@@ -132,6 +132,7 @@ void RenderMenu(Config* config, float menuResScale)
         {
             config->DlssNrFinishedPicture = finishedPicture;
             DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
         }
         HelpMarker("Apply NR after the game has finished its lighting and effects. This may help with green noise.\nWorks with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\nIt can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.");
         if (finishedPicture && enabled)
@@ -257,10 +258,15 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nframe and toggle this to see the same frozen frame with and without Neural"
                        "\nRendering. Leave it on for normal use.");
 
-        // Either backend. The two keep separate state, and on a native Vulkan game the D3D12 side
-        // is never touched -- so asking only that one reports "waiting for the upscaler" over a pass
-        // that is demonstrably running.
+        // The two backends keep separate state. Vulkan also reports a transient "waiting" reason:
+        // the native hook can be called during loading with an incomplete parameter block, most
+        // importantly one without motion vectors. That is not a fatal model failure, but it should
+        // not look like the hook was never reached.
         const bool vulkan = DlssNr::IsRunningVk();
+        const char* vulkanFailure = DlssNr::FailureReasonVk();
+        const char* vulkanWaiting = DlssNr::WaitingReasonVk();
+        const bool vulkanFailed = vulkanFailure[0] != 0;
+        const bool vulkanObserved = DlssNr::HasSeenUpscalerVk();
 
         // Turning the pass off does not release the model, so the feature handle stays alive and
         // IsRunning keeps answering yes. Reporting a cost from that was wrong in the way that matters
@@ -272,18 +278,29 @@ void RenderMenu(Config* config, float menuResScale)
         }
         else if (!DlssNr::IsRunning() && !vulkan)
         {
-            const char* reason = DlssNr::FailureReason();
+            const bool showVulkan = vulkanFailed || vulkanObserved;
+            const char* reason = vulkanFailed ? vulkanFailure : DlssNr::FailureReason();
 
             if (reason[0] != 0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session: %s.", reason);
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session (%s): %s.",
+                                   vulkanFailed ? "Vulkan" : "DX12", reason);
                 ImGui::SameLine();
 
                 if (ImGui::SmallButton("Retry"))
-                    DlssNr::RetryAfterFailure();
+                {
+                    if (vulkanFailed)
+                        DlssNr::RetryAfterFailureVk();
+                    else
+                        DlssNr::RetryAfterFailure();
+                }
             }
+            else if (showVulkan && vulkanWaiting[0] != 0)
+                ImGui::TextWrapped("Waiting for Vulkan inputs: %s.", vulkanWaiting);
+            else if (showVulkan)
+                ImGui::TextUnformatted("Vulkan upscaler call seen; waiting for a valid input block.");
             else if (enabled)
-                ImGui::TextUnformatted("Waiting for the upscaler to run.");
+                ImGui::TextUnformatted("Waiting for a supported upscaler call (enter gameplay; DX11 needs dlss_12).");
         }
         else
         {
