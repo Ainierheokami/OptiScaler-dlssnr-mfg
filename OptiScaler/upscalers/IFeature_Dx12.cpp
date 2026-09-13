@@ -246,7 +246,21 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     UpscalerTime->End(InCommandList);
 
     if (!evalResult)
+    {
+        // Output points at the first pipeline stage's private buffer while the upscaler runs. On
+        // failure the game must keep seeing its original output resource, just as on every other
+        // exit from this function.
+        InParameters->Set(NVSDK_NGX_Parameter_Output, paramOutput);
+
+        static bool said = false;
+        if (!said)
+        {
+            said = true;
+            LOG_ERROR("Upscaler evaluate failed; {} pipeline stage(s) skipped this frame", pipeline.size());
+        }
+
         return false;
+    }
 
     // Iterate FORWARDS to execute the shaders in the defined order
     for (auto& pass : pipeline)
