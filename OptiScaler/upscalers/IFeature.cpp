@@ -278,7 +278,11 @@ void IFeature::TickFrozenCheck()
 
         lastFrameCount = _frameCount;
 
-        _featureFrozen = updatesWithoutFramecountChange > 10;
+        // This callback is present-driven while _frameCount advances on an evaluate. Frame
+        // generation inserts presents between evaluates, so scale the diagnostic threshold by the
+        // number of generated frames instead of mistaking a healthy feature for a frozen one.
+        const auto presentsPerEvaluate = std::max(1, State::Instance().dlssgDetectedInterpolationCount + 1);
+        _featureFrozen = updatesWithoutFramecountChange > 10L * presentsPerEvaluate;
     }
 }
 

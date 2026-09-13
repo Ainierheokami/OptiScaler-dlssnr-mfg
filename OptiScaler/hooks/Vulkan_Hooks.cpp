@@ -311,9 +311,14 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     if (!IdentifyGpu::getPrimaryGpu().usesDxvk)
         State::Instance().swapchainApi = Vulkan;
 
-    // Tick feature to let it know if it's frozen
-    if (auto currentFeature = State::Instance().currentFeature; currentFeature != nullptr)
-        currentFeature->TickFrozenCheck();
+    // vkd3d-proton reaches this Vulkan present and LocalPresent for the same D3D12 frame. LocalPresent
+    // already ticks the feature, so skip this second tick or frame generation can trip the frozen
+    // diagnostic while the game is still advancing.
+    if (State::Instance().swapchainApi != DX12)
+    {
+        if (auto currentFeature = State::Instance().currentFeature; currentFeature != nullptr)
+            currentFeature->TickFrozenCheck();
+    }
 
     VkPresentInfoKHR localPresentInfo {};
     memcpy(&localPresentInfo, pPresentInfo, sizeof(VkPresentInfoKHR));
