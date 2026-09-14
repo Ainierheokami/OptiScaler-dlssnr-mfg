@@ -1231,8 +1231,14 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         else if (state.activeFgInput == FGInput::FSRFG30)
             FSR3FG::ffxPresentCallback();
 
-        DlssNr::ApplyToFinishedPicture(This, state.currentCommandQueue);
+        // The legacy finished-picture mode is intentionally before the provider call. In the new
+        // after-FG mode the provider must queue its interpolation first; the late pass then records
+        // on the same graphics queue immediately before the real swapchain Present below.
+        if (!DlssNr::ShouldRunAfterFG())
+            DlssNr::ApplyToFinishedPicture(This, state.currentCommandQueue);
         fg->Present();
+        if (DlssNr::ShouldRunAfterFG())
+            DlssNr::ApplyToFinishedPicture(This, state.currentCommandQueue);
     }
     else if (willPresent && fg != nullptr)
     {

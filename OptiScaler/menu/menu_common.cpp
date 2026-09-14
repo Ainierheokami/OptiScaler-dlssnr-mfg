@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "menu_common.h"
+#include "Localization.h"
 #include <dlssnr/DlssNr_ExposureScan.h>
 
 #include <algorithm>
@@ -2607,6 +2608,11 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 ScopedIndent indent {};
                 ImGui::Spacing();
 
+                if (bool delayedInit = config->Dx11DelayedInit.value_or_default();
+                    ImGui::Checkbox(MENU_TEXT("Use delayed initialization", u8"\u4F7F\u7528\u5EF6\u8FDF\u521D\u59CB\u5316"), &delayedInit))
+                    config->Dx11DelayedInit = delayedInit;
+                ShowHelpMarker("Delay some DX11-on-DX12 operations during feature creation. Startup-only; save and restart the game after changing it.");
+
                 if (bool dontUseNTShared = config->DontUseNTShared.value_or_default();
                     ImGui::Checkbox("Don't Use NTShared", &dontUseNTShared))
                     config->DontUseNTShared = dontUseNTShared;
@@ -3707,6 +3713,31 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 ScopedIndent indent {};
                 ImGui::Spacing();
 
+                if (ImGui::TreeNode(MENU_TEXT("Swapchain behavior", u8"\u4EA4\u6362\u94FE\u884C\u4E3A")))
+                {
+                    bool preserveSwapchain = config->FGPreserveSwapChain.value_or_default();
+                    if (ImGui::Checkbox(MENU_TEXT("Preserve swapchain", u8"\u4FDD\u7559\u4EA4\u6362\u94FE"),
+                                        &preserveSwapchain))
+                        config->FGPreserveSwapChain = preserveSwapchain;
+
+                    bool skipResize = config->FGSkipResizeBuffers.value_or_default();
+                    if (ImGui::Checkbox(MENU_TEXT("Skip ResizeBuffers", u8"\u8DF3\u8FC7 ResizeBuffers"), &skipResize))
+                        config->FGSkipResizeBuffers = skipResize;
+
+                    bool modifyBufferState = config->FGModifyBufferState.value_or_default();
+                    if (ImGui::Checkbox(MENU_TEXT("Modify buffer state", u8"\u4FEE\u6539\u7F13\u51B2\u533A\u72B6\u6001"),
+                                        &modifyBufferState))
+                        config->FGModifyBufferState = modifyBufferState;
+
+                    bool modifyScIndex = config->FGModifySCIndex.value_or_default();
+                    if (ImGui::Checkbox(MENU_TEXT("Modify swapchain index", u8"\u4FEE\u6539\u4EA4\u6362\u94FE\u7D22\u5F15"),
+                                        &modifyScIndex))
+                        config->FGModifySCIndex = modifyScIndex;
+
+                    ImGui::TextDisabled("Save settings and restart the game after changing these hooks.");
+                    ImGui::TreePop();
+                }
+
                 if (showOutputSpecificFGSettings)
                 {
                     auto fgOutput = reinterpret_cast<IFGFeature_Dx12*>(state.currentFG);
@@ -4644,6 +4675,12 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             if (ImGui::Checkbox("Flip Use Offset", &resourceFlipOffset))
                 config->FGResourceFlipOffset = resourceFlipOffset;
             ShowHelpMarker("Use height difference as offset");
+
+            bool alwaysCaptureSwapchain = config->FGAlwaysCaptureFSRFGSwapchain.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Always capture FSR-FG swapchain", u8"\u59CB\u7EC8\u6355\u83B7\u0020FSR-FG\u4EA4\u6362\u94FE"),
+                                &alwaysCaptureSwapchain))
+                config->FGAlwaysCaptureFSRFGSwapchain = alwaysCaptureSwapchain;
+            ShowHelpMarker("Always capture and swap the FSR-FG swapchain with the selected output. This can fix a double-Present path, but may reduce compatibility.");
 
             ImGui::Spacing();
 
@@ -6056,8 +6093,27 @@ void MenuCommon::RenderAdvancedSettings(RenderMenuContext& ctx)
             MARK_ALL_BACKENDS_CHANGED();
         }
 
+        ImGui::SeparatorText(MENU_TEXT("HDR overrides", u8"HDR \u8986\u76D6"));
+        bool forceHdr = config->ForceHDR.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Force HDR", u8"\u5F3A\u5236 HDR"), &forceHdr))
+            config->ForceHDR = forceHdr;
+        ShowHelpMarker("Startup override for games that do not expose HDR correctly. Restart the game after changing it.");
+
+        bool useHdr10 = config->UseHDR10.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Prefer HDR10", u8"\u4F18\u5148\u4F7F\u7528 HDR10"), &useHdr10))
+            config->UseHDR10 = useHdr10;
+        ShowHelpMarker("Prefer an HDR10 output path when the game and swapchain support it. Startup setting.");
+
+        bool skipColorSpace = config->SkipColorSpace.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Skip color-space override", u8"\u8DF3\u8FC7\u8272\u57DF\u8986\u76D6"),
+                            &skipColorSpace))
+            config->SkipColorSpace = skipColorSpace;
+        ShowHelpMarker("Do not override the game's color-space selection. Useful for games with their own HDR transition logic.");
+        ImGui::TextDisabled(MENU_TEXT("HDR options are applied at startup; restart the game after changing them.",
+                                      u8"HDR \u9009\u9879\u5728\u542F\u52A8\u65F6\u751F\u6548\uFF1B\u4FEE\u6539\u540E\u8BF7\u91CD\u542F\u6E38\u620F\u3002"));
+
         // DRS
-        ImGui::SeparatorText("DRS (Dynamic Resolution Scaling)");
+        ImGui::SeparatorText(MENU_TEXT("DRS (Dynamic Resolution Scaling)", u8"DRS\uFF08\u52A8\u6001\u5206\u8FA8\u7387\u7F29\u653E\uFF09"));
         if (ImGui::BeginTable("drs", 2, ImGuiTableFlags_SizingStretchProp))
         {
             ImGui::TableNextColumn();
@@ -6121,34 +6177,53 @@ void MenuCommon::RenderLoggingSettings(RenderMenuContext& ctx)
 
     // LOGGING -----------------------------
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader("Logging"); ch.IsHeaderOpen())
+    if (auto ch = ScopedCollapsingHeader(MENU_TEXT("Logging", u8"\u65E5\u5FD7")); ch.IsHeaderOpen())
     {
         ScopedIndent indent {};
         ImGui::Spacing();
 
         if (config->LogToConsole.value_or_default() || config->LogToFile.value_or_default() ||
-            config->LogToNGX.value_or_default())
-            spdlog::default_logger()->set_level((spdlog::level::level_enum) config->LogLevel.value_or_default());
+            config->LogToDebug.value_or_default() || config->LogToNGX.value_or_default())
+            spdlog::default_logger()->set_level(
+                (spdlog::level::level_enum) std::clamp(config->LogLevel.value_or_default(), 0, 4));
         else
             spdlog::default_logger()->set_level(spdlog::level::off);
 
-        if (bool toFile = config->LogToFile.value_or_default(); ImGui::Checkbox("To File", &toFile))
+        if (bool toFile = config->LogToFile.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("To File", u8"\u8F93\u51FA\u5230\u6587\u4EF6"), &toFile))
         {
             config->LogToFile = toFile;
             PrepareLogger();
         }
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (bool toConsole = config->LogToConsole.value_or_default(); ImGui::Checkbox("To Console", &toConsole))
+        if (bool toConsole = config->LogToConsole.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("To Console", u8"\u8F93\u51FA\u5230\u63A7\u5236\u53F0"), &toConsole))
         {
             config->LogToConsole = toConsole;
             PrepareLogger();
         }
 
-        const char* logLevels[] = { "Trace", "Debug", "Information", "Warning", "Error" };
-        const char* selectedLevel = logLevels[config->LogLevel.value_or_default()];
+        if (bool toDebug = config->LogToDebug.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("To Debugger", u8"\u8F93\u51FA\u5230\u8C03\u8BD5\u5668"), &toDebug))
+        {
+            config->LogToDebug = toDebug;
+            PrepareLogger();
+        }
 
-        if (ImGui::BeginCombo("Log Level", selectedLevel))
+        ImGui::SameLine(0.0f, 6.0f);
+        if (bool toNgx = config->LogToNGX.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("To NGX", u8"\u8F93\u51FA\u5230\u0020NGX"), &toNgx))
+        {
+            config->LogToNGX = toNgx;
+            PrepareLogger();
+        }
+
+        const char* logLevels[] = { "Trace", "Debug", "Information", "Warning", "Error" };
+        const int logLevel = std::clamp(config->LogLevel.value_or_default(), 0, 4);
+        const char* selectedLevel = logLevels[logLevel];
+
+        if (ImGui::BeginCombo(MENU_TEXT("Log Level", u8"\u65E5\u5FD7\u7EA7\u522B"), selectedLevel))
         {
             for (int n = 0; n < 5; n++)
             {
@@ -6162,6 +6237,45 @@ void MenuCommon::RenderLoggingSettings(RenderMenuContext& ctx)
 
             ImGui::EndCombo();
         }
+
+        if (bool openConsole = config->OpenConsole.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("Open log console", u8"\u6253\u5F00\u65E5\u5FD7\u63A7\u5236\u53F0"), &openConsole))
+        {
+            config->OpenConsole = openConsole;
+            PrepareLogger();
+        }
+
+        ImGui::SameLine(0.0f, 6.0f);
+        if (bool singleFile = config->LogSingleFile.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("Single file", u8"\u5355\u6587\u4EF6\u65E5\u5FD7"), &singleFile))
+        {
+            config->LogSingleFile = singleFile;
+            PrepareLogger();
+        }
+
+        if (bool async = config->LogAsync.value_or_default();
+            ImGui::Checkbox(MENU_TEXT("Async logging", u8"\u5F02\u6B65\u65E5\u5FD7"), &async))
+        {
+            config->LogAsync = async;
+            PrepareLogger();
+        }
+
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(!config->LogAsync.value_or_default());
+        int asyncThreads = std::clamp(config->LogAsyncThreads.value_or_default(), 1, 8);
+        if (ImGui::SliderInt(MENU_TEXT("Async threads", u8"\u5F02\u6B65\u7EBF\u7A0B\u6570"), &asyncThreads, 1, 8))
+        {
+            config->LogAsyncThreads = asyncThreads;
+            PrepareLogger();
+        }
+        ImGui::EndDisabled();
+
+        bool debugWait = config->DebugWait.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Wait for debugger", u8"\u7B49\u5F85\u8C03\u8BD5\u5668"), &debugWait))
+            config->DebugWait = debugWait;
+        ShowHelpMarker("Pause logger startup until a debugger attaches. Startup-only; restart the game after changing it.");
+
+        ImGui::TextDisabled("Log filename/path is controlled by LogFileName in OptiScaler.ini.");
     }
 }
 
@@ -6700,6 +6814,48 @@ void MenuCommon::RenderUpscalerInputsSettings(RenderMenuContext& ctx)
     {
         ScopedIndent indent {};
         ImGui::Spacing();
+
+        ImGui::SeparatorText(MENU_TEXT("Input providers", u8"\u8F93\u5165\u63D0\u4F9B\u5668"));
+
+        bool enableDlss = config->EnableDlssInputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable DLSS inputs", u8"\u542F\u7528\u0020DLSS\u8F93\u5165"), &enableDlss))
+            config->EnableDlssInputs = enableDlss;
+
+        ImGui::SameLine(0.0f, 8.0f);
+        bool enableXeS = config->EnableXeSSInputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable XeSS inputs", u8"\u542F\u7528\u0020XeSS\u8F93\u5165"), &enableXeS))
+            config->EnableXeSSInputs = enableXeS;
+
+        bool enableFsr2 = config->EnableFsr2Inputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable FSR2 inputs", u8"\u542F\u7528\u0020FSR2\u8F93\u5165"), &enableFsr2))
+            config->EnableFsr2Inputs = enableFsr2;
+
+        ImGui::SameLine(0.0f, 8.0f);
+        bool enableFsr3 = config->EnableFsr3Inputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable FSR3 inputs", u8"\u542F\u7528\u0020FSR3\u8F93\u5165"), &enableFsr3))
+            config->EnableFsr3Inputs = enableFsr3;
+
+        bool enableFfx = config->EnableFfxInputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable FFX inputs", u8"\u542F\u7528\u0020FFX\u8F93\u5165"), &enableFfx))
+            config->EnableFfxInputs = enableFfx;
+
+        ImGui::SameLine(0.0f, 8.0f);
+        bool hotSwap = config->EnableHotSwapping.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Enable hot swapping", u8"\u542F\u7528\u70ED\u5207\u6362"), &hotSwap))
+            config->EnableHotSwapping = hotSwap;
+
+        ShowTooltip("Provider enable switches and hot swapping are startup settings; save and restart the game after changing them.");
+
+        ImGui::SeparatorText(MENU_TEXT("Bridge input sources", u8"\u6865\u63A5\u8F93\u5165\u6765\u6E90"));
+        bool fsr2Dx11Inputs = config->UseFsr2Dx11Inputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Use FSR2 DX11 inputs", u8"\u4F7F\u7528\u0020FSR2\u0020DX11\u8F93\u5165"), &fsr2Dx11Inputs))
+            config->UseFsr2Dx11Inputs = fsr2Dx11Inputs;
+
+        ImGui::SameLine(0.0f, 8.0f);
+        bool fsr2VulkanInputs = config->UseFsr2VulkanInputs.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Use FSR2 Vulkan inputs", u8"\u4F7F\u7528\u0020FSR2\u0020Vulkan\u8F93\u5165"), &fsr2VulkanInputs))
+            config->UseFsr2VulkanInputs = fsr2VulkanInputs;
+        ShowTooltip("These bridge-specific paths are startup settings; save and restart the game after changing them.");
 
         if (config->EnableFsr2Inputs.value_or_default())
         {
@@ -7259,14 +7415,71 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 
     ImGui::PopItemWidth();
 
+    int language = (int) config->MenuLanguageSetting.value_or_default();
+    language = std::clamp(language, 0, (int) MenuLanguage::Count - 1);
+    const char* languageNames[] = { MENU_TEXT("English", u8"\u82F1\u6587"),
+                                    MENU_TEXT("Simplified Chinese", u8"\u7B80\u4F53\u4E2D\u6587") };
+    if (ImGui::BeginCombo(MENU_TEXT("Language", u8"\u8BED\u8A00"), languageNames[language]))
+    {
+        for (int n = 0; n < IM_ARRAYSIZE(languageNames); ++n)
+        {
+            if (ImGui::Selectable(languageNames[n], language == n))
+            {
+                language = n;
+                config->MenuLanguageSetting = (MenuLanguage) n;
+
+                ImGuiToast languageNotice { ImGuiToastType::Info, 5000 };
+                languageNotice.setTitle(MENU_TEXT("Language", u8"\u8BED\u8A00"));
+                languageNotice.setContent(MENU_TEXT("Restart the menu/game to load the selected font.",
+                                                     u8"\u8BF7\u91CD\u542F\u83DC\u5355\u6216\u6E38\u620F\u4EE5\u52A0\u8F7D\u6240\u9009\u5B57\u4F53\u3002"));
+                ImGui::InsertNotification(languageNotice);
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::SameLine(0.0f, 8.0f);
+    if (ImGui::Button(MENU_TEXT("Reset all settings", u8"\u91CD\u7F6E\u5168\u90E8\u8BBE\u7F6E")))
+        ImGui::OpenPopup("ResetAllSettingsPopup");
+
+    if (ImGui::BeginPopupModal(MENU_TEXT("Reset all settings##ResetAllSettingsPopup",
+                                         u8"\u91CD\u7F6E\u5168\u90E8\u8BBE\u7F6E##ResetAllSettingsPopup"),
+                               nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextWrapped("%s", MENU_TEXT("This removes custom values from the current configuration and restores defaults. Restart the game for startup settings to take effect.",
+                                            u8"\u8FD9\u4F1A\u5220\u9664\u5F53\u524D\u914D\u7F6E\u4E2D\u7684\u81EA\u5B9A\u4E49\u503C\u5E76\u6062\u590D\u9ED8\u8BA4\u503C\u3002\u8BF7\u91CD\u542F\u6E38\u620F\u4EE5\u4F7F\u542F\u52A8\u8BBE\u7F6E\u5B8C\u5168\u751F\u6548\u3002"));
+
+        if (ImGui::Button(MENU_TEXT("Confirm reset", u8"\u786E\u5B9A\u91CD\u7F6E")))
+        {
+            const bool saved = config->ResetAllSettings();
+            _selectedScale = 0;
+            ApplyThemeStyle();
+
+            ImGuiToast resetNotice { saved ? ImGuiToastType::Info : ImGuiToastType::Error, 5000 };
+            resetNotice.setTitle(MENU_TEXT("Settings", u8"\u8BBE\u7F6E"));
+            resetNotice.setContent(saved ? MENU_TEXT("Settings reset. Restart the game.",
+                                                       u8"\u8BBE\u7F6E\u5DF2\u91CD\u7F6E\uFF0C\u8BF7\u91CD\u542F\u6E38\u620F\u3002")
+                                         : MENU_TEXT("Could not save the reset configuration.",
+                                                      u8"\u65E0\u6CD5\u4FDD\u5B58\u91CD\u7F6E\u540E\u7684\u914D\u7F6E\u3002"));
+            ImGui::InsertNotification(resetNotice);
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button(MENU_TEXT("Cancel", u8"\u53D6\u6D88")))
+            ImGui::CloseCurrentPopup();
+
+        ImGui::EndPopup();
+    }
+
     ImGui::SameLine(0.0f, 15.0f);
 
-    if (ImGui::Button("Save Settings"))
+    if (ImGui::Button(MENU_TEXT("Save Settings", u8"\u4FDD\u5B58\u8BBE\u7F6E")))
         config->SaveIni();
 
     ImGui::SameLine(0.0f, 6.0f);
 
-    if (ImGui::Button("Close"))
+    if (ImGui::Button(MENU_TEXT("Close", u8"\u5173\u95ED")))
     {
         _isVisible = false;
         hasGamepad = (io.BackendFlags | ImGuiBackendFlags_HasGamepad) > 0;
@@ -7285,7 +7498,7 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 
     ImGui::SameLine();
 
-    auto textSize = ImGui::CalcTextSize("Open Wiki (?)");
+    auto textSize = ImGui::CalcTextSize(MENU_TEXT("Open Wiki (?)", u8"\u6253\u5F00 Wiki (?)"));
     auto& style = ImGui::GetStyle();
     textSize.x += style.FramePadding.x * 2.0f;
     textSize.x += style.ItemSpacing.x;
@@ -7294,7 +7507,7 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - textSize.x);
 
     // Make button text underline
-    if (ImGui::Button("Open Wiki"))
+    if (ImGui::Button(MENU_TEXT("Open Wiki", u8"\u6253\u5F00 Wiki")))
     {
         auto pIO = &ImGui::GetPlatformIO();
         auto ctx = ImGui::GetCurrentContext();
@@ -7870,7 +8083,8 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         }
     }
 
-    if (io.Fonts->Fonts.empty() && Config::Instance()->UseHQFont.value_or_default())
+    const bool chineseMenu = Config::Instance()->MenuLanguageSetting.value_or_default() == MenuLanguage::Chinese;
+    if (io.Fonts->Fonts.empty() && (Config::Instance()->UseHQFont.value_or_default() || chineseMenu))
     {
         ImFontAtlas* atlas = io.Fonts;
         atlas->Clear();
@@ -7881,16 +8095,51 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         if (Config::Instance()->FontSize.has_value())
             fontSize = Config::Instance()->FontSize.value();
 
+        const ImWchar* glyphRanges = chineseMenu ? atlas->GetGlyphRangesChineseSimplifiedCommon()
+                                                  : atlas->GetGlyphRangesDefault();
+        bool fontLoaded = false;
+
         if (Config::Instance()->TTFFontPath.has_value())
         {
             io.FontDefault =
                 atlas->AddFontFromFileTTF(wstring_to_string(Config::Instance()->TTFFontPath.value()).c_str(), fontSize,
-                                          &fontConfig, io.Fonts->GetGlyphRangesDefault());
+                                          &fontConfig, glyphRanges);
+            fontLoaded = io.FontDefault != nullptr;
         }
-        else
+
+        if (!fontLoaded && chineseMenu)
+        {
+            // Keep the language switch self-contained: Windows ships a usable Simplified Chinese
+            // font on normal desktop installations, while the bundled Hack font intentionally has
+            // no CJK glyphs. Load one only for the Chinese UI so English builds keep the old path.
+            const wchar_t* chineseFonts[] = { L"C:\\Windows\\Fonts\\msyh.ttf",
+                                              L"C:\\Windows\\Fonts\\simhei.ttf",
+                                              L"C:\\Windows\\Fonts\\Deng.ttf",
+                                              L"C:\\Windows\\Fonts\\NotoSansSC-VF.ttf" };
+            for (const auto* fontPath : chineseFonts)
+            {
+                std::error_code ec;
+                if (!std::filesystem::exists(fontPath, ec))
+                    continue;
+
+                const auto fontPathUtf8 = wstring_to_string(std::wstring(fontPath));
+                io.FontDefault = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), fontSize, &fontConfig,
+                                                           atlas->GetGlyphRangesChineseSimplifiedCommon());
+                if (io.FontDefault != nullptr)
+                {
+                    fontLoaded = true;
+                    break;
+                }
+            }
+
+            if (!fontLoaded)
+                LOG_WARN("Chinese menu selected, but no supported Windows CJK font could be loaded");
+        }
+
+        if (!fontLoaded)
         {
             io.FontDefault = atlas->AddFontFromMemoryCompressedBase85TTF(hack_compressed_compressed_data_base85,
-                                                                         fontSize, &fontConfig);
+                                                                          fontSize, &fontConfig);
         }
     }
 

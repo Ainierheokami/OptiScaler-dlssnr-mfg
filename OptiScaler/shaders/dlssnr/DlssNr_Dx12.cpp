@@ -2571,6 +2571,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // 1.8 and 185 have all been seen in this one game.
     ++g_frames;
     TickNrRetired();
+
+    if (cfg.DlssNrAutoCapture.value_or_default() && !g_autoCaptureDone &&
+        g_frames >= kAutoCaptureAfterFrames)
+    {
+        g_autoCaptureDone = true;
+        RequestCapture(capture::kMaxFrames);
+        LOG_INFO("DLSS-NR automatic capture requested after {} settled frames", kAutoCaptureAfterFrames);
+    }
+
     CheckCaptureTrigger();
 
     if (g_captureWriteAtFrame != 0 && g_frames >= g_captureWriteAtFrame)
@@ -3469,6 +3478,59 @@ namespace DlssNr
 namespace Late { bool CaptureResidual(ID3D12GraphicsCommandList*, ID3D12Resource*, ID3D12Resource*, float, bool); }
 #include "DlssNr_DeferredSr.inl"
 
+namespace
+{
+DlssNrStagePlacement SrPlacement()
+{
+    const auto& cfg = *Config::Instance();
+
+    // This fallback is useful while an older live configuration is being edited by a caller that
+    // still writes the compatibility field directly. Normal file loading migrates the value into
+    // DlssNrSrPlacement before the first frame.
+    if (!cfg.DlssNrSrPlacement.has_value() && cfg.DlssNrRunBeforeSr.has_value())
+        return cfg.DlssNrRunBeforeSr.value() ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
+
+    return cfg.DlssNrSrPlacement.value_or_default();
+}
+
+DlssNrStagePlacement FgPlacement()
+{
+    return Config::Instance()->DlssNrFgPlacement.value_or_default();
+}
+} // namespace
+
+bool ShouldRunBeforeSR() { return SrPlacement() == DlssNrStagePlacement::Before; }
+
+bool IsAfterFGConfigured() { return FgPlacement() == DlssNrStagePlacement::After; }
+
+bool ShouldRunAfterFG()
+{
+    if (!IsAfterFGConfigured())
+        return false;
+
+    // The late pass runs on the native DX12 graphics queue. A D3D11/Vulkan bridge or a native
+    // Vulkan upscaler cannot expose the generated swapchain image at this common Present seam, so
+    // the configured request safely falls back to the normal pre-FG placement once the API is known.
+    const auto& state = State::Instance();
+    return (state.api == API::NotSelected || state.api == API::DX12) &&
+           state.swapchainInteropApi == SwapchainInteropApi::None;
+}
+
+bool ShouldRunAfterSRBeforeFG() { return !ShouldRunBeforeSR() && !ShouldRunAfterFG(); }
+
+bool UsesTwoNrPasses() { return ShouldRunBeforeSR() && ShouldRunAfterFG(); }
+
+const char* PipelineOrderDescription()
+{
+    if (UsesTwoNrPasses())
+        return "Original -> NR -> SR/RR -> FG -> NR";
+    if (ShouldRunBeforeSR())
+        return "Original -> NR -> SR/RR -> FG";
+    if (ShouldRunAfterFG())
+        return "Original -> SR/RR -> FG -> NR";
+    return "Original -> SR/RR -> NR -> FG";
+}
+
 std::string DeferredDlssStatus() { return SynchronousDeferredDlssStatus(); }
 
 void RetryAfterFailure()
@@ -3568,10 +3630,16 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         lastPrecision = precision;
     }
     DlssNrNative::SetPrecision(precision);
-    const unsigned finishedMode = !cfg.DlssNrFinishedPicture.value_or_default() ? 0u :
-        (cfg.DlssNrRunBeforeSr.value_or_default() || cfg.DlssNrDeferredDlss.value_or_default()) ? 2u : 1u;
+    const bool runBeforeSr = ShouldRunBeforeSR();
+    const bool runAfterFg = ShouldRunAfterFG();
+    // After-FG placement owns the late queue itself. Do not let the older FinishedPicture switch
+    // arm a second, pre-FG late pass when both settings happen to be enabled in an existing profile.
+    const bool legacyFinishedPicture = cfg.DlssNrFinishedPicture.value_or_default() && !runAfterFg;
+    const unsigned finishedMode = !legacyFinishedPicture ? 0u :
+        (runBeforeSr || cfg.DlssNrDeferredDlss.value_or_default()) ? 2u : 1u;
+    const unsigned effectiveLateMode = runAfterFg ? 4u : finishedMode;
     static unsigned lastFinishedMode = 0;
-    if (lastFinishedMode != finishedMode)
+    if (lastFinishedMode != effectiveLateMode)
     {
         g_nr.reset = true;
         if (g_gpuTime) g_gpuTime->ClearLast();
@@ -3580,7 +3648,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_lastNgxTime.reset();
         Late::Cancel();
         DeferredSr::Cancel();
-        lastFinishedMode = finishedMode;
+        lastFinishedMode = effectiveLateMode;
     }
     if (finishedMode)
     {
@@ -3610,6 +3678,52 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         }
         return;
     }
+
+    if (runAfterFg)
+    {
+        if (cfg.DlssNrFinishedPicture.value_or_default())
+        {
+            static bool warnedFinishedPictureConflict = false;
+            if (!warnedFinishedPictureConflict)
+            {
+                warnedFinishedPictureConflict = true;
+                LOG_WARN("DLSS-NR: FG placement is after FG; FinishedPicture is ignored so the late pass is not duplicated");
+            }
+        }
+
+        if (!cfg.DlssNrEnabled.value_or_default())
+        {
+            Late::Cancel();
+            return;
+        }
+
+        if (timingQueue || State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
+        {
+            Late::Cancel();
+            Late::Say("NR after FG needs a native DirectX 12 game.");
+            return;
+        }
+
+        if (!beforeUpscale)
+        {
+            // Capture the final SR/RR guides and consume them from the Present hook after the FG
+            // provider has queued its work. This is the only common seam shared by DLSSG, FSR-FG,
+            // XeFG and the MFG variants without guessing at provider-private output resources.
+            DeferredSr::Cancel();
+            if (cmdList != nullptr && params != nullptr)
+                Late::Capture(cmdList, params, rayReconstruction);
+            return;
+        }
+
+        // A pre-SR + after-FG selection is intentionally a two-pass chain. When pre-SR is off there
+        // is no work at this seam and the after-FG capture above is the only NR pass.
+        if (!runBeforeSr)
+        {
+            DeferredSr::Cancel();
+            return;
+        }
+    }
+
     Late::Cancel();
     if (beforeUpscale)
     {
@@ -3620,7 +3734,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.residualStoreValid = false;
     }
     const bool residualMode = cfg.DlssNrEnabled.value_or_default() &&
-        cfg.DlssNrRunBeforeSr.value_or_default() && cfg.DlssNrResidualAcrossRr.value_or_default() && rayReconstruction;
+        runBeforeSr && cfg.DlssNrResidualAcrossRr.value_or_default() && rayReconstruction;
     if (residualMode != g_nr.residualModeActive)
     {
         g_nr.residualPair.Cancel();
@@ -3628,7 +3742,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.residualStoreValid = false;
         g_nr.residualModeActive = residualMode;
     }
-    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrDeferredDlss.value_or_default() || rayReconstruction)
+    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrDeferredDlss.value_or_default() ||
+        rayReconstruction || runAfterFg)
     {
         DeferredSr::Cancel();
         if (rayReconstruction && cfg.DlssNrEnabled.value_or_default() && cfg.DlssNrDeferredDlss.value_or_default())
@@ -3672,7 +3787,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     // malformed or unsupported allocations still stay post. Rechecking on the post call makes this
     // a real fallback rather than dropping NR.
     bool preSrCompatible = true;
-    if (cfg.DlssNrRunBeforeSr.value_or_default() && !forcePost)
+    if (runBeforeSr && !forcePost)
     {
         ID3D12Resource* preColor = GetResource(params, NVSDK_NGX_Parameter_Color, "DLSSD.Color");
         unsigned int renderWidth = 0, renderHeight = 0, colorBaseX = 0, colorBaseY = 0;
@@ -3721,7 +3836,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         }
     }
 
-    const bool configuredBefore = cfg.DlssNrRunBeforeSr.value_or_default() && !forcePost &&
+    const bool configuredBefore = runBeforeSr && !forcePost &&
                                   preSrCompatible;
     const bool residualAcrossRr = cfg.DlssNrResidualAcrossRr.value_or_default() &&
                                   configuredBefore && forcePost;

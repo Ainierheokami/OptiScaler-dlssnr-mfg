@@ -23,6 +23,16 @@ namespace DlssNr
 {
 inline constexpr unsigned int MaxPassCount = 3;
 
+// The SR/FG placement switches are resolved here so every bridge and every present hook agrees on
+// the same chain. In particular, the historical RunBeforeSR flag is treated as an alias rather than
+// being allowed to create a second, contradictory source of truth.
+bool ShouldRunBeforeSR();
+bool ShouldRunAfterSRBeforeFG();
+bool IsAfterFGConfigured();
+bool ShouldRunAfterFG();
+bool UsesTwoNrPasses();
+const char* PipelineOrderDescription();
+
 // The model runs immediately after the game's upscaler, before the interface is drawn. It is shown a
 // display-referred proxy of that frame -- the sort of picture it was trained on -- and its answer is
 // composed back over the untouched original.

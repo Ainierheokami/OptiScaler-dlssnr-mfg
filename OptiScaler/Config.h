@@ -207,7 +207,8 @@ enum class LowLatencyInput : uint32_t
     Reflex,
     XeLL,
     UeLowLatency,
-    _
+    _,
+    Count = _
 };
 
 enum class LowLatencyMode : uint32_t
@@ -218,11 +219,39 @@ enum class LowLatencyMode : uint32_t
     AntiLag2,
     XeLL,
     AntiLagVk,
-    Reflex
+    Reflex,
+    Count
+};
+
+// DLSS-NR can be placed on either side of the two temporal stages that matter to it.
+// The pair is deliberately explicit instead of a single opaque pipeline number: it makes
+// configurations readable and lets the UI explain when selecting both "before" options means
+// one pass, while selecting NR after FG adds a second pass.
+enum class DlssNrStagePlacement : uint32_t
+{
+    Before = 0,
+    After = 1,
+    Count
+};
+
+enum class MenuLanguage : uint32_t
+{
+    English = 0,
+    Chinese = 1,
+    Count
 };
 
 class Config
 {
+  private:
+    enum class Initialization
+    {
+        Load,
+        Defaults
+    };
+
+    explicit Config(Initialization initialization);
+
   public:
     Config();
 
@@ -257,8 +286,12 @@ class Config
     // DLSS Neural Rendering: a detail-synthesis pass over the upscaler's output. Off by default -- it is
     // an undocumented feature driven directly through its snippet, not something NVIDIA exposes.
     CustomOptional<bool> DlssNrEnabled { false };
+    // Explicit placement controls. Defaults preserve the established path:
+    // original -> SR -> NR -> FG.
+    CustomOptional<DlssNrStagePlacement> DlssNrSrPlacement { DlssNrStagePlacement::After };
+    CustomOptional<DlssNrStagePlacement> DlssNrFgPlacement { DlssNrStagePlacement::Before };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
-    // Off preserves the v0.2.0 post-upscale placement.
+    // Legacy alias for DlssNrSrPlacement. It remains readable/writable for old profiles.
     CustomOptional<bool> DlssNrRunBeforeSr { false };
     CustomOptional<bool> DlssNrFinishedPicture { false };
     // Generate NR before SR, upscale its signed contribution with a private DLSS feature,
@@ -625,6 +658,7 @@ class Config
 
     // Menu
     CustomOptional<float, NoDefault> MenuScale;
+    CustomOptional<MenuLanguage> MenuLanguageSetting { MenuLanguage::English };
     CustomOptional<bool> OverlayMenu { true };
     CustomOptional<int> ShortcutKey { VK_INSERT };
     CustomOptional<bool> ExtendedLimits { false };
@@ -921,7 +955,7 @@ class Config
     CustomOptional<bool> FN_ForceLatencyFlex { false };
     CustomOptional<LFXMode> FN_LatencyFlexMode { LFXMode::Conservative };
     CustomOptional<ForceReflex> FN_ForceReflex { ForceReflex::InGame };
-    CustomOptional<LowLatencyInput> LowLatencyInput { LowLatencyInput::Auto }; // TODO: no reading/saving to config
+    CustomOptional<LowLatencyInput> LowLatencyInput { LowLatencyInput::Auto };
     CustomOptional<LowLatencyMode> LowLatencyOutput { LowLatencyMode::Auto };
 
     // Inputs
@@ -958,6 +992,11 @@ class Config
     bool LoadFromPath(const wchar_t* InPath);
     bool SaveIni();
     bool SaveXeFG();
+
+    // Restore every persisted setting to the member defaults, discard unknown keys from the
+    // current INI, and write a clean configuration. Runtime hooks are not torn down; callers
+    // should restart the game after using this action.
+    bool ResetAllSettings();
 
     void CheckUpscalerFiles();
 

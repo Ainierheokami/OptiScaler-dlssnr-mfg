@@ -108,6 +108,22 @@ These can be changed from the in-game menu with real-time results (except `UseDe
 
 ![dx11 sync setings](images/dx11wdx12menu.png)
 
+### Vulkan with Dx12 copy settings
+
+Vulkan games using a D3D12 bridge can use explicit image copies when the Vulkan image layout or
+ownership is not accepted by the bridge. This costs an extra transfer but can recover compatibility
+for a game that otherwise stays on a waiting/error path.
+
+```ini
+[VulkanwithDx12]
+; true or false - Default (auto) is false
+UseCopyForInputs=auto
+UseCopyForOutput=auto
+```
+
+The same switches are available in the active upscaler menu when the Vulkan-with-Dx12 bridge is
+active. They are read at startup; save and restart the game after changing them.
+
 ### XeSS Settings
 
 ```ini

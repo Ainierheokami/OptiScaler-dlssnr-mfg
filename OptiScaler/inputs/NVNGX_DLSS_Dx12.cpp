@@ -1102,7 +1102,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p)
         {
             const Config& cfg = *Config::Instance();
-            if (!cfg.DlssNrRunBeforeSr.value_or_default() ||
+            if (!DlssNr::ShouldRunBeforeSR() ||
                 !cfg.DlssNrEnabled.value_or_default() || cmdList == nullptr || p == nullptr)
                 return;
 
@@ -1181,7 +1181,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // rendered frame. The feature check is the point: frame generation is handed depth and
             // motion vectors too, and its handle can reach here because the branch above does not
             // return, so filtering on the parameter block alone would run the model twice a frame.
-            if (result == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
+            if (result == NVSDK_NGX_Result_Success && nrUpscale &&
+                (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                              rayReconstruction);
 
@@ -1206,7 +1207,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
 
     // Same pass, for OptiScaler's own upscalers rather than native DLSS.
-    if (optiResult == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
+    if (optiResult == NVSDK_NGX_Result_Success && nrUpscale &&
+        (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                      rayReconstruction);
 

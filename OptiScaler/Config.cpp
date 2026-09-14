@@ -40,10 +40,13 @@ static inline bool isFloat(const std::string& str, float& value)
     return (iss >> value) && iss.eof();
 }
 
-Config::Config()
+Config::Config() : Config(Initialization::Load) {}
+
+Config::Config(Initialization initialization)
 {
     absoluteFileName = Util::DllPath().parent_path() / fileName;
-    Reload(absoluteFileName);
+    if (initialization == Initialization::Load)
+        Reload(absoluteFileName);
 }
 
 bool Config::Reload(std::filesystem::path iniPath)
@@ -330,6 +333,19 @@ bool Config::Reload(std::filesystem::path iniPath)
                 }
             }
             DlssNrRunBeforeSr.set_from_config(runBeforeSr);
+
+            // The two placement keys are the source of truth for new profiles. If they are absent,
+            // migrate the historical RunBeforeSR switch so the old configuration keeps exactly the
+            // same behaviour. "auto" intentionally leaves the new option unset and therefore uses
+            // its safe member default (after SR, before FG).
+            if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "SRPlacement"))
+                DlssNrSrPlacement.set_from_config(*placement);
+            else if (runBeforeSr.has_value())
+                DlssNrSrPlacement.set_from_config(*runBeforeSr ? DlssNrStagePlacement::Before
+                                                               : DlssNrStagePlacement::After);
+
+            if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "FGPlacement"))
+                DlssNrFgPlacement.set_from_config(*placement);
             DlssNrFinishedPicture.set_from_config(readBool("DlssNr", "FinishedPicture"));
             DlssNrDeferredDlss.set_from_config(readBool("DlssNr", "DeferredDLSS"));
             DlssNrResidualAcrossRr.set_from_config(readBool("DlssNr", "ResidualAcrossRR"));
@@ -539,6 +555,9 @@ bool Config::Reload(std::filesystem::path iniPath)
 
         // Menu
         {
+            if (auto language = readEnum<MenuLanguage>("Menu", "Language"))
+                MenuLanguageSetting.set_from_config(*language);
+
             if (auto setting = readFloat("Menu", "Scale"); setting.has_value())
                 MenuScale.set_from_config(std::clamp(setting.value(), 0.5f, 2.0f));
 
@@ -701,8 +720,20 @@ bool Config::Reload(std::filesystem::path iniPath)
                 AnisotropyOverride.reset();
 
             AnisotropySkipPointFilter.set_from_config(readBool("Anisotropy", "SkipPointFilter"));
-            AnisotropyModifyComp.set_from_config(readBool("Anisotropy", "AFModifyComparison"));
-            AnisotropyModifyMinMax.set_from_config(readBool("Anisotropy", "AFModifyMinMax"));
+
+            // The public template and SaveIni use the short names. Older builds briefly used the
+            // AF-prefixed spellings, so keep them as a read-only compatibility fallback instead of
+            // making a setting appear to save while the next reload silently drops it.
+            auto modifyComparison = readBool("Anisotropy", "ModifyComparison");
+            if (!modifyComparison.has_value())
+                modifyComparison = readBool("Anisotropy", "AFModifyComparison");
+            AnisotropyModifyComp.set_from_config(modifyComparison);
+
+            auto modifyMinMax = readBool("Anisotropy", "ModifyMinMax");
+            if (!modifyMinMax.has_value())
+                modifyMinMax = readBool("Anisotropy", "AFModifyMinMax");
+            AnisotropyModifyMinMax.set_from_config(modifyMinMax);
+            OverrideShaderSampler.set_from_config(readBool("Anisotropy", "OverrideShaderSampler"));
         }
 
         // Mipmap
@@ -755,8 +786,14 @@ bool Config::Reload(std::filesystem::path iniPath)
 
         // Dx11 with Dx12
         {
-            Dx11DelayedInit.set_from_config(readInt("Dx11withDx12", "UseDelayedInit"));
+            Dx11DelayedInit.set_from_config(readBool("Dx11withDx12", "UseDelayedInit"));
             DontUseNTShared.set_from_config(readBool("Dx11withDx12", "DontUseNTShared"));
+        }
+
+        // Vulkan with Dx12
+        {
+            VulkanUseCopyForInputs.set_from_config(readBool("VulkanwithDx12", "UseCopyForInputs"));
+            VulkanUseCopyForOutput.set_from_config(readBool("VulkanwithDx12", "UseCopyForOutput"));
         }
 
         // NvApi
@@ -798,6 +835,12 @@ bool Config::Reload(std::filesystem::path iniPath)
             UseFakenvapi.set_from_config(readBool("fakenvapi", "UseFakenvapi"));
             ForceXeLL.set_from_config(readBool("fakenvapi", "ForceXeLL"));
             FN_ForceLatencyFlex.set_from_config(readBool("fakenvapi", "ForceLatencyFlex"));
+
+            if (auto v = readEnum<LowLatencyInput>("fakenvapi", "LowLatencyInput"))
+                LowLatencyInput.set_from_config(*v);
+
+            if (auto v = readEnum<LowLatencyMode>("fakenvapi", "LowLatencyOutput"))
+                LowLatencyOutput.set_from_config(*v);
 
             if (auto v = readEnum<LFXMode>("fakenvapi", "LatencyFlexMode"))
                 FN_LatencyFlexMode.set_from_config(*v);
@@ -875,8 +918,8 @@ bool Config::Reload(std::filesystem::path iniPath)
             FfxVkPath.set_from_config(readWString("Libraries", "FfxVkPath"));
 
             XeSSLibrary.set_from_config(readWString("Libraries", "XeSSPath"));
-            XeSSLibrary.set_from_config(readWString("Libraries", "XeFGPath"));
-            XeSSLibrary.set_from_config(readWString("Libraries", "XeLLPath"));
+            XeFGLibrary.set_from_config(readWString("Libraries", "XeFGPath"));
+            XeLLLibrary.set_from_config(readWString("Libraries", "XeLLPath"));
             XeSSDx11Library.set_from_config(readWString("Libraries", "XeSSDx11Path"));
         }
 
@@ -1229,11 +1272,22 @@ bool Config::SaveIni()
     {
         ini.SetValue("DLSS", "Enabled", GetBoolValue(Instance()->DLSSEnabled.value_for_config()).c_str());
 
-    // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
-    ini.SetValue("DlssNr", "Enabled", GetBoolValue(Instance()->DlssNrEnabled.value_for_config()).c_str());
-    ini.SetValue("DlssNr", "FinishedPicture", GetBoolValue(Instance()->DlssNrFinishedPicture.value_for_config()).c_str());
-    ini.SetValue("DlssNr", "RunBeforeSR",
-                 GetBoolValue(Instance()->DlssNrRunBeforeSr.value_for_config()).c_str());
+        // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
+        ini.SetValue("DlssNr", "Enabled", GetBoolValue(Instance()->DlssNrEnabled.value_for_config()).c_str());
+        const auto savedSrPlacement = Instance()->DlssNrSrPlacement.has_value()
+            ? Instance()->DlssNrSrPlacement.value()
+            : (Instance()->DlssNrRunBeforeSr.value_or_default() ? DlssNrStagePlacement::Before
+                                                                  : DlssNrStagePlacement::After);
+        ini.SetValue("DlssNr", "SRPlacement",
+                     GetIntValue(std::optional<uint32_t> { (uint32_t) savedSrPlacement }).c_str());
+        ini.SetValue("DlssNr", "FGPlacement",
+                     GetIntValue(Instance()->DlssNrFgPlacement.value_for_config()).c_str());
+        // Keep the old keys in sync for profiles and tools that still understand only the legacy names.
+        ini.SetValue("DlssNr", "RunBeforeSR",
+                     GetBoolValue(std::optional<bool> { savedSrPlacement == DlssNrStagePlacement::Before }).c_str());
+        ini.SetValue("DlssNr", "PreUpscale",
+                     GetBoolValue(std::optional<bool> { savedSrPlacement == DlssNrStagePlacement::Before }).c_str());
+        ini.SetValue("DlssNr", "FinishedPicture", GetBoolValue(Instance()->DlssNrFinishedPicture.value_for_config()).c_str());
     ini.SetValue("DlssNr", "DeferredDLSS",
                  GetBoolValue(Instance()->DlssNrDeferredDlss.value_for_config()).c_str());
     ini.SetValue("DlssNr", "ResidualAcrossRR",
@@ -1433,6 +1487,7 @@ bool Config::SaveIni()
 
     // Menu
     {
+        ini.SetValue("Menu", "Language", GetIntValue(Instance()->MenuLanguageSetting.value_for_config()).c_str());
         ini.SetValue("Menu", "Scale", GetFloatValue(Instance()->MenuScale).c_str());
         ini.SetValue("Menu", "OverlayMenu", GetBoolValue(Instance()->OverlayMenu.value_for_config()).c_str());
 
@@ -1529,6 +1584,8 @@ bool Config::SaveIni()
     {
         ini.SetValue("Anisotropy", "AnisotropyOverride",
                      GetIntValue(Instance()->AnisotropyOverride.value_for_config()).c_str());
+        ini.SetValue("Anisotropy", "OverrideShaderSampler",
+                     GetBoolValue(Instance()->OverrideShaderSampler.value_for_config()).c_str());
         ini.SetValue("Anisotropy", "ModifyComparison",
                      GetBoolValue(Instance()->AnisotropyModifyComp.value_for_config()).c_str());
         ini.SetValue("Anisotropy", "ModifyMinMax",
@@ -1600,8 +1657,25 @@ bool Config::SaveIni()
 
     // Dx11 with Dx12
     {
+        ini.SetValue("Dx11withDx12", "UseDelayedInit",
+                     GetBoolValue(Instance()->Dx11DelayedInit.value_for_config()).c_str());
         ini.SetValue("Dx11withDx12", "DontUseNTShared",
                      GetBoolValue(Instance()->DontUseNTShared.value_for_config()).c_str());
+    }
+
+    // Vulkan with Dx12
+    {
+        ini.SetValue("VulkanwithDx12", "UseCopyForInputs",
+                     GetBoolValue(Instance()->VulkanUseCopyForInputs.value_for_config()).c_str());
+        ini.SetValue("VulkanwithDx12", "UseCopyForOutput",
+                     GetBoolValue(Instance()->VulkanUseCopyForOutput.value_for_config()).c_str());
+    }
+
+    // HDR
+    {
+        ini.SetValue("HDR", "ForceHDR", GetBoolValue(Instance()->ForceHDR.value_for_config()).c_str());
+        ini.SetValue("HDR", "UseHDR10", GetBoolValue(Instance()->UseHDR10.value_for_config()).c_str());
+        ini.SetValue("HDR", "SkipColorSpace", GetBoolValue(Instance()->SkipColorSpace.value_for_config()).c_str());
     }
 
     // Logging
@@ -1612,6 +1686,7 @@ bool Config::SaveIni()
         ini.SetValue("Log", "LogToDebug", GetBoolValue(Instance()->LogToDebug.value_for_config()).c_str());
         ini.SetValue("Log", "LogToNGX", GetBoolValue(Instance()->LogToNGX.value_for_config()).c_str());
         ini.SetValue("Log", "OpenConsole", GetBoolValue(Instance()->OpenConsole.value_for_config()).c_str());
+        ini.SetValue("Log", "DebugWait", GetBoolValue(Instance()->DebugWait.value_for_config()).c_str());
         ini.SetValue("Log", "SingleFile", GetBoolValue(Instance()->LogSingleFile.value_for_config()).c_str());
         ini.SetValue("Log", "LogFileName",
                      wstring_to_string(Instance()->LogFileName.value_for_config_or(L"auto")).c_str());
@@ -1686,6 +1761,10 @@ bool Config::SaveIni()
         ini.SetValue("fakenvapi", "ForceXeLL", GetBoolValue(Instance()->ForceXeLL.value_for_config()).c_str());
         ini.SetValue("fakenvapi", "ForceLatencyFlex",
                      GetBoolValue(Instance()->FN_ForceLatencyFlex.value_for_config()).c_str());
+        ini.SetValue("fakenvapi", "LowLatencyInput",
+                     GetIntValue(Instance()->LowLatencyInput.value_for_config()).c_str());
+        ini.SetValue("fakenvapi", "LowLatencyOutput",
+                     GetIntValue(Instance()->LowLatencyOutput.value_for_config()).c_str());
         ini.SetValue("fakenvapi", "LatencyFlexMode",
                      GetIntValue(Instance()->FN_LatencyFlexMode.value_for_config()).c_str());
         ini.SetValue("fakenvapi", "ForceReflex", GetIntValue(Instance()->FN_ForceReflex.value_for_config()).c_str());
@@ -1776,6 +1855,34 @@ bool Config::SaveIni()
     LOG_INFO("Trying to save ini to: {0}", wstring_to_string(pathWStr));
 
     return ini.SaveFile(absoluteFileName.wstring().c_str()) >= 0;
+}
+
+bool Config::ResetAllSettings()
+{
+    const auto path = absoluteFileName;
+    const auto name = fileName;
+
+    // Constructing with Defaults skips Reload, so every CustomOptional returns to the member
+    // initializer that documents its runtime default. Assignment also clears volatile values that
+    // may have been injected after startup (for example, a forced backend).
+    Config defaults(Initialization::Defaults);
+    defaults.absoluteFileName = path;
+    defaults.fileName = name;
+    *this = std::move(defaults);
+
+    // SaveIni normally preserves comments and unknown keys from the loaded file. A full reset is
+    // the one operation where retaining either would be surprising, so start with a new document.
+    ini.Reset();
+    _log.clear();
+
+    // Hook ownership is startup state. Mark the live frame-generation state for a safe re-evaluation,
+    // but do not unload a provider or destroy a game-owned device from an ImGui callback.
+    State::Instance().fgChanged = true;
+    State::Instance().scChanged = true;
+
+    const bool saved = SaveIni();
+    LOG_INFO("All OptiScaler settings were reset to defaults; restart the game to apply startup settings");
+    return saved;
 }
 
 bool Config::SaveXeFG()

@@ -260,7 +260,8 @@ void FinishedPictureColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE 
 void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
 {
     std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
-    if (!Config::Instance()->DlssNrFinishedPicture.value_or_default() ||
+    const bool afterFg = DlssNr::ShouldRunAfterFG();
+    if ((!Config::Instance()->DlssNrFinishedPicture.value_or_default() && !afterFg) ||
         !Config::Instance()->DlssNrEnabled.value_or_default())
     {
         Late::Cancel();
@@ -293,8 +294,11 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
     }
     Late::Slot* latest = nullptr;
     const auto epoch = State::Instance().frameCount;
-    const bool residualOnly = Config::Instance()->DlssNrRunBeforeSr.value_or_default() ||
-                              Config::Instance()->DlssNrDeferredDlss.value_or_default();
+    // A post-FG capture contains the complete post-SR guides, so it is a full NR pass rather than
+    // the residual-only path used by the legacy finished-picture + pre-SR combination.
+    const bool residualOnly = !afterFg &&
+                              (DlssNr::ShouldRunBeforeSR() ||
+                               Config::Instance()->DlssNrDeferredDlss.value_or_default());
     for (auto& slot : Late::slots)
     {
         if (!slot.pending || !slot.submitted)
@@ -435,10 +439,13 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
     const bool ran = slot.residualOnly ? appliedResidual : g_nr.successfulDispatches > before;
     Late::reset = !ran;
     Late::Say(!Config::Instance()->DlssNrApplyModel.value_or_default() ? "NR changes are hidden." :
-        ran ? (slot.residualOnly ? "Applying the pre-SR changes to the finished picture." :
-        "Applying NR to the finished picture.") : "Preparing NR for the finished picture.");
+        ran ? (afterFg ? "Applying NR after frame generation." :
+               slot.residualOnly ? "Applying the pre-SR changes to the finished picture." :
+               "Applying NR to the finished picture.") :
+        (afterFg ? "Preparing NR after frame generation." : "Preparing NR for the finished picture."));
     if (ran && (++Late::successes == 1 || Late::successes % 300 == 0))
-        LOG_INFO("DLSS-NR finished picture: {} frames, {}x{}, FG {}", Late::successes,
+        LOG_INFO("DLSS-NR {}: {} frames, {}x{}, FG {}", afterFg ? "after frame generation" : "finished picture",
+                 Late::successes,
                  desc.Width, desc.Height, State::Instance().currentFG &&
                  State::Instance().currentFG->IsActive() && !State::Instance().currentFG->IsPaused());
 }

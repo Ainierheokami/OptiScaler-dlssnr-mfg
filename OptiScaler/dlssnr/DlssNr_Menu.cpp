@@ -8,6 +8,7 @@
 
 #include <Config.h>
 #include <menu/menu_common.h>
+#include <menu/Localization.h>
 
 #include <imgui/imgui.h>
 
@@ -107,6 +108,17 @@ static bool InheritedProfileCombo(const char* label, CustomOptional<uint32_t, No
     return true;
 }
 
+static const char* PipelineOrderChinese(bool beforeSr, bool afterFg)
+{
+    if (beforeSr && afterFg)
+        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047\u0020\u2192\u0020\u004E\u0052");
+    if (beforeSr)
+        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047");
+    if (afterFg)
+        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047\u0020\u2192\u0020\u004E\u0052");
+    return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0046\u0047");
+}
+
 void RenderMenu(Config* config, float menuResScale)
 {
 
@@ -118,7 +130,7 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::Spacing();
 
         bool enabled = config->DlssNrEnabled.value_or_default();
-        if (ImGui::Checkbox("Enable Neural Rendering", &enabled))
+        if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
             config->DlssNrEnabled = enabled;
 
         HelpMarker("Synthesises detail in the upscaler's frame, before frame generation sees it."
@@ -127,40 +139,79 @@ void RenderMenu(Config* config, float menuResScale)
                    "\n  nvngx.dll_dlssnr.dll   the forwarder (~13 KB) -- ships in this package"
                    "\nUndocumented and driven directly, so none of this is officially supported.");
 
+        const auto activeFeature = State::Instance().currentFeature;
+        const bool nativeDx12 = activeFeature == nullptr ||
+                                (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
+        const bool afterFgConfigured = config->DlssNrFgPlacement.value_or_default() ==
+                                       DlssNrStagePlacement::After;
+
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
-        if (ImGui::Checkbox("Apply NR to the finished picture", &finishedPicture))
+        ImGui::BeginDisabled(afterFgConfigured);
+        if (ImGui::Checkbox(MENU_TEXT("Apply NR to the finished picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
+                            &finishedPicture))
         {
             config->DlssNrFinishedPicture = finishedPicture;
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
+        ImGui::EndDisabled();
         HelpMarker("Apply NR after the game has finished its lighting and effects. This may help with green noise.\nWorks with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\nIt can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.");
         if (finishedPicture && enabled)
         {
-            const auto feature = State::Instance().currentFeature;
-            if (feature && (feature->Api() != API::DX12 || feature->IsWithDx12()))
+            if (!nativeDx12)
                 ImGui::TextWrapped("This option needs a native DirectX 12 game.");
             else
                 ImGui::TextWrapped("%s", DlssNr::FinishedPictureStatus().c_str());
         }
 
-        bool beforeSr = config->DlssNrRunBeforeSr.value_or_default() ||
-                        (finishedPicture && config->DlssNrDeferredDlss.value_or_default());
-        const auto activeFeature = State::Instance().currentFeature;
-        const bool rayReconstruction = activeFeature && activeFeature->GetUpscalerType() == Upscaler::DLSSD;
-        const bool deferredActive = !finishedPicture && config->DlssNrDeferredDlss.value_or_default() && !rayReconstruction;
-        if (deferredActive)
-            ImGui::BeginDisabled();
-        if (ImGui::Checkbox(finishedPicture ? "Run the model before Super Resolution" : "Apply before Super Resolution", &beforeSr))
+        int srPlacement = ShouldRunBeforeSR() ? 0 : 1;
+        const char* srPlacements[] = {
+            MENU_TEXT("Before SR/RR (Original -> NR -> SR/RR)",
+                      u8"\u0053\u0052\u002F\u0052\u0052\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\uFF09"),
+            MENU_TEXT("After SR/RR (Original -> SR/RR -> NR)",
+                      u8"\u0053\u0052\u002F\u0052\u0052\u540E\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\uFF09")
+        };
+        if (ImGui::Combo(MENU_TEXT("NR placement relative to SR/RR", u8"\u76F8\u5BF9\u4E8E\u0020\u0053\u0052\u002F\u0052\u0052\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
+                         &srPlacement, srPlacements, IM_ARRAYSIZE(srPlacements)))
         {
-            config->DlssNrRunBeforeSr = beforeSr;
-            if (finishedPicture) config->DlssNrDeferredDlss = false;
+            const auto placement = srPlacement == 0 ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
+            config->DlssNrSrPlacement = placement;
+            config->DlssNrRunBeforeSr = placement == DlssNrStagePlacement::Before;
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
         }
-        if (deferredActive)
-            ImGui::EndDisabled();
+        HelpMarker("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and is the fallback for unsupported or padded input layouts.");
 
-        HelpMarker(finishedPicture ? "Run the model at the smaller input size, upscale its changes with DLSS, then apply them to the finished picture.\nExperimental: the colour transfer is approximate and may look different. Requires DLSS SR; does not support RR." :
-            "Runs Neural Rendering on the render-resolution colour input immediately before Super Resolution, so SR temporally accumulates and upscales the enhanced frame.\n\nRay Reconstruction is deliberately excluded: its input contract differs and uses the separate Apply after Ray Reconstruction option. Origin-zero padded inputs use their active render size; offset or invalid inputs fall back post-SR.");
+        int fgPlacement = afterFgConfigured ? 1 : 0;
+        const char* fgPlacements[] = {
+            MENU_TEXT("Before FG (Original -> SR/RR -> NR -> FG)",
+                      u8"\u0046\u0047\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0046\u0047\uFF09"),
+            MENU_TEXT("After FG (Original -> SR/RR -> FG -> NR)",
+                      u8"\u0046\u0047\u540E\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u0020\u004E\u0052\uFF09")
+        };
+        if (ImGui::Combo(MENU_TEXT("NR placement relative to Frame Generation", u8"\u76F8\u5BF9\u4E8E\u5E27\u751F\u6210\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
+                         &fgPlacement, fgPlacements, IM_ARRAYSIZE(fgPlacements)))
+        {
+            config->DlssNrFgPlacement = fgPlacement == 1 ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
+        }
+        HelpMarker("After FG is a late pass between the FG provider and the real swap-chain Present. It is currently supported only on native DirectX 12; other APIs use the before-FG fallback.");
+
+        const bool afterFgActive = ShouldRunAfterFG();
+        const char* order = PipelineOrderDescription();
+        ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
+                           MENU_TEXT(order, PipelineOrderChinese(ShouldRunBeforeSR(), afterFgActive)));
+        if (afterFgConfigured && !afterFgActive)
+            ImGui::TextWrapped("%s", MENU_TEXT("After-FG NR requires native DirectX 12; this API falls back to before FG.",
+                                                u8"\u0046\u0047\u540E\u0020\u004E\u0052\u4EC5\u652F\u6301\u539F\u751F\u0020\u0044\u0069\u0072\u0065\u0063\u0074\u0058\u0020\u0031\u0032\uFF1B\u5F53\u524D\u0041\u0050\u0049\u4F1A\u56DE\u9000\u5230\u0046\u0047\u524D\u3002"));
+        if (afterFgConfigured)
+            ImGui::TextWrapped("%s", MENU_TEXT("FinishedPicture is ignored while After FG is selected.",
+                                                u8"\u9009\u62E9\u0046\u0047\u540E\u0020\u004E\u0052\u65F6\uFF0C\u0046\u0069\u006E\u0069\u0073\u0068\u0065\u0064\u0050\u0069\u0063\u0074\u0075\u0072\u0065\u4F1A\u88AB\u5FFD\u7565\u3002"));
+
+        bool beforeSr = ShouldRunBeforeSR();
+        const bool rayReconstruction = activeFeature && activeFeature->GetUpscalerType() == Upscaler::DLSSD;
+        const bool deferredActive = !finishedPicture && config->DlssNrDeferredDlss.value_or_default() && !rayReconstruction && !afterFgConfigured;
 
         if (!finishedPicture)
         {
@@ -181,8 +232,10 @@ void RenderMenu(Config* config, float menuResScale)
         }
         bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 2 ? 1 : 0;
-        const char* precisions[] = { "FP8 (NVIDIA DLL)", "attempt at NVFP4 hybrid" };
-        if (ImGui::Combo("Model precision", &precisionChoice, precisions, IM_ARRAYSIZE(precisions)))
+        const char* precisions[] = { MENU_TEXT("FP8 (NVIDIA DLL)", u8"FP8\uFF08NVIDIA DLL\uFF09"),
+                                     MENU_TEXT("attempt at NVFP4 hybrid", u8"\u5C1D\u8BD5 NVFP4 \u6DF7\u5408\u7CBE\u5EA6") };
+        if (ImGui::Combo(MENU_TEXT("Model precision", "模型精度"), &precisionChoice, precisions,
+                         IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
         if (precisionChoice == 1)
             HelpMarker("VERY minor improvements on Blackwell.");
@@ -192,8 +245,12 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped("%s", hybridStatus.c_str());
         if (!finishedPicture)
         {
-            if (ImGui::Checkbox("Generate before SR, apply after SR (DLSS)", &deferredDlss))
+            ImGui::BeginDisabled(afterFgConfigured);
+            if (ImGui::Checkbox(MENU_TEXT("Generate before SR, apply after SR (DLSS)",
+                                           "SR 前生成，SR 后应用（DLSS）"),
+                                &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
+            ImGui::EndDisabled();
             HelpMarker("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
                        "\na private DLSS SR feature upscales its signed contribution for application after SR."
                        "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
@@ -202,10 +259,13 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
                        "\nDisable frame hold, debug views and comparison modes for this experiment.");
             if (deferredDlss)
-                ImGui::TextWrapped("Residual DLSS: %s", DlssNr::DeferredDlssStatus().c_str());
+                ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", "残差 DLSS："),
+                                   DlssNr::DeferredDlssStatus().c_str());
             ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
             bool residualFg = config->DlssNrResidualFg.value_or_default();
-            if (ImGui::Checkbox("NR every second frame (NVIDIA FG, experimental)", &residualFg))
+            if (ImGui::Checkbox(MENU_TEXT("NR every second frame (NVIDIA FG, experimental)",
+                                           "每隔一帧进行 NR（NVIDIA FG，实验性）"),
+                                &residualFg))
                 config->DlssNrResidualFg = residualFg;
             HelpMarker("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
                        "\nBuffers the matching clean SR image and residual by one rendered frame."
@@ -217,7 +277,9 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
                        "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.");
             bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
-            if (ImGui::Checkbox("Allow approximate FG camera guides (experimental)", &approxCamera))
+            if (ImGui::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
+                                           "允许近似 FG 相机引导（实验性）"),
+                                &approxCamera))
                 config->DlssNrResidualFgApproxCamera = approxCamera;
             HelpMarker("Explicit fallback for games/bridges without full camera transforms."
                        "\nUses real motion vectors, but approximate projection and camera transforms."
@@ -228,7 +290,9 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped("Pre-SR changes: %s", DlssNr::DeferredDlssStatus().c_str());
 
         bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
-        if (ImGui::Checkbox("Apply after Ray Reconstruction (DX12)", &afterRR))
+        if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
+                                       "在光线重建后应用（DX12）"),
+                            &afterRR))
             config->DlssNrApplyAfterRR = afterRR;
         HelpMarker("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
                    "\nfirst; NR then processes its output before frame generation."
@@ -236,10 +300,12 @@ void RenderMenu(Config* config, float menuResScale)
                    "\nIndependent controls below prevent inheriting the cost of the SR configuration."
                    "\nNative Vulkan does not use these DX12 controls.");
         int rrPasses = (int) config->DlssNrRRPasses.value_or_default();
-        if (ImGui::SliderInt("NR passes after RR", &rrPasses, 1, (int) MaxPassCount))
+        if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", "RR 后 NR 次数"), &rrPasses, 1,
+                             (int) MaxPassCount))
             config->DlssNrRRPasses = (unsigned int) rrPasses;
         float rrScale = config->DlssNrRRWorkingScale.value_or_default();
-        if (ImGui::SliderFloat("NR model scale after RR", &rrScale, 0.25f, 2.0f, "%.2fx"))
+        if (ImGui::SliderFloat(MENU_TEXT("NR model scale after RR", "RR 后 NR 模型比例"), &rrScale, 0.25f, 2.0f,
+                               "%.2fx"))
             config->DlssNrRRWorkingScale = rrScale;
         HelpMarker("Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
                    "\nRR itself remains full quality. The NR edit is resized for final composition."
@@ -247,16 +313,51 @@ void RenderMenu(Config* config, float menuResScale)
 
         // The toggle can be bound to a key, and nobody would think to look for it under Keybinds
         // unless told. Dimmed, because it is a note rather than a setting.
-        ImGui::TextDisabled("Can be toggled with a key -- bind it under Keybinds, \"Neural Rendering\".");
+        ImGui::TextDisabled(MENU_TEXT("Can be toggled with a key -- bind it under Keybinds, \"Neural Rendering\".",
+                                      u8"\u53EF\u901A\u8FC7\u6309\u952E\u5207\u6362\u2014\u2014\u8BF7\u5728\u201C\u6309\u952E\u7ED1\u5B9A\u201D\u7684\u201C\u795E\u7ECF\u6E32\u67D3\u201D\u4E2D\u8BBE\u7F6E\u3002"));
 
         bool applyModel = config->DlssNrApplyModel.value_or_default();
-        if (ImGui::Checkbox("Apply the model", &applyModel))
+        if (ImGui::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B"), &applyModel))
             config->DlssNrApplyModel = applyModel;
 
         HelpMarker("Whether the model's edit is applied. Off shows the clean upscaler frame while the"
                        "\npass keeps running -- so with Hold frame (under Compare) you can freeze a"
                        "\nframe and toggle this to see the same frozen frame with and without Neural"
                        "\nRendering. Leave it on for normal use.");
+
+        if (ImGui::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
+        {
+            bool autoCapture = config->DlssNrAutoCapture.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
+                config->DlssNrAutoCapture = autoCapture;
+            HelpMarker("After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.");
+
+            if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
+                RequestCapture(8);
+            if (CaptureInProgress())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("capturing...");
+            }
+
+            bool scanExposure = config->DlssNrScanExposure.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
+                config->DlssNrScanExposure = scanExposure;
+            HelpMarker("Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.");
+
+            bool useProxy = config->DlssNrUseProxy.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
+                config->DlssNrUseProxy = useProxy;
+            bool proxyProbe = config->DlssNrProxyProbe.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
+                config->DlssNrProxyProbe = proxyProbe;
+
+            bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
+                config->DlssNrProbeD3D11 = probeD3D11;
+            ImGui::TextDisabled("Restart required for proxy and D3D11 probes.");
+            ImGui::TreePop();
+        }
 
         // The two backends keep separate state. Vulkan also reports a transient "waiting" reason:
         // the native hook can be called during loading with an incomplete parameter block, most
