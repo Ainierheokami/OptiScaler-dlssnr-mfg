@@ -2148,6 +2148,7 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
     };
 
     bool dx12EvalResult = false;
+    bool preUpscaleSubstituted = false;
     bool interopPrepared = false;
     do
     {
@@ -2172,8 +2173,20 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
 
         LOG_DEBUG("Dispatch!!");
         if (dx12Feature->GetUpscalerType() != Upscaler::DLSSD)
+        {
             DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
+            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            {
+                InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                preUpscaleSubstituted = true;
+            }
+        }
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
+
+        // The private surface is only valid for the upscaler call itself. Keep the bridge resource in
+        // the parameter block for the remaining copy/fence work, then clear it in the existing cleanup.
+        if (preUpscaleSubstituted)
+            InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) vkColor.Dx12Resource);
 
         // The parameter block still holds the D3D12 resources written above -- the Vulkan handles are
         // not put back until after this -- so the pass reads exactly what the upscaler just wrote.
@@ -2186,7 +2199,8 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
                      dx12EvalResult, Config::Instance()->DlssNrEnabled.value_or_default());
         }
 
-        if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default())
+        if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
+            !preUpscaleSubstituted)
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD,
                                          _frameCount);

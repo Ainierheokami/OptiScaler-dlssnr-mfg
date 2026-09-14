@@ -412,6 +412,7 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
     bool dx12EvalResult = false;
     bool commandListRecording = false;
     bool commandListExecuted = false;
+    bool preUpscaleSubstituted = false;
     do
     {
         if (!ProcessDx11Textures(InParameters))
@@ -437,8 +438,20 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
 
         LOG_DEBUG("Dispatch!!");
         if (dx12Feature->GetUpscalerType() != Upscaler::DLSSD)
+        {
             DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
+            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            {
+                InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                preUpscaleSubstituted = true;
+            }
+        }
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
+
+        // The temporary surface is only for this upscaler evaluate. Keep the D3D12 bridge's original
+        // resource in the block for the post path and for the cleanup below.
+        if (preUpscaleSubstituted)
+            InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) dx11Color.Dx12Resource);
 
         // DLSS 5 Neural Rendering rides the bridge: at this moment the block carries the D3D12 copies
         // of every input, the list is still recording, and the model's edit lands on the D3D12 output
@@ -454,7 +467,8 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
 
         }
 
-        if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default())
+        if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
+            !preUpscaleSubstituted)
         {
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD,

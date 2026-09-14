@@ -249,6 +249,24 @@ struct NrState
     // hold and capture paths then see the real raster. UAV at rest, retired with the scratch set.
     ID3D12Resource* activeColor = nullptr;
 
+    // The pre-SR result is kept off the game's Color resource. Native DLSS and the API bridges can
+    // temporarily point their parameter block at this surface, so the game's original Color is still
+    // available to anything else that records work around the upscaler call.
+    ID3D12Resource* preOut = nullptr;
+    unsigned int preWidth = 0;
+    unsigned int preHeight = 0;
+    DXGI_FORMAT preFormat = DXGI_FORMAT_UNKNOWN;
+    bool wroteTarget = false;
+
+    // The in-place compatibility path can overwrite Color when that allocation has no UAV flag. Keep
+    // a compact copy of the untouched active rectangle until the caller has consumed preOut, so the
+    // game's resource is restored in both UAV and non-UAV cases.
+    ID3D12Resource* preOriginal = nullptr;
+    unsigned int preOriginalWidth = 0;
+    unsigned int preOriginalHeight = 0;
+    DXGI_FORMAT preOriginalFormat = DXGI_FORMAT_UNKNOWN;
+    bool preOriginalReady = false;
+
     // The frame shrunk for the model, when it is working below full resolution.
     ID3D12Resource* colorSmall = nullptr;
 
@@ -851,12 +869,21 @@ void ReleaseSurfacesIfFormatChanged(DXGI_FORMAT needed)
     for (ID3D12Resource** r :
          { &g_nr.output, &g_nr.passScratch, &g_nr.colorCopy, &g_nr.hdrCopy, &g_nr.colorSmall,
            &g_nr.outputNative, &g_nr.activeColor, &g_nr.residualEdited,
+           &g_nr.preOut, &g_nr.preOriginal,
            &g_nr.residualHistory[0], &g_nr.residualHistory[1],
            &g_nr.residualComposed })
         ParkNrResource(*r);
     g_nr.residualStoreValid = false;
     g_nr.residualHistoryPrimed = false;
     g_nr.residualHistoryIndex = 0;
+    g_nr.preWidth = 0;
+    g_nr.preHeight = 0;
+    g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
+    g_nr.wroteTarget = false;
+    g_nr.preOriginalWidth = 0;
+    g_nr.preOriginalHeight = 0;
+    g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
+    g_nr.preOriginalReady = false;
 
     g_nr.passScratchFailed = false;
 
@@ -1231,6 +1258,70 @@ void Barrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res, D3D12_RESO
     cmdList->ResourceBarrier(1, &b);
 }
 
+// The surface the pre-SR result is handed to. It deliberately matches the game's full Color
+// allocation, while the active rectangle is copied below. This lets native DLSS and both D3D12
+// bridges consume the same edited image without requiring the game's Color resource to be UAV-capable.
+ID3D12Resource* EnsurePreUpscaleSurface(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
+                                         ID3D12Resource* colour)
+{
+    if (device == nullptr || cmdList == nullptr || colour == nullptr)
+        return nullptr;
+
+    const D3D12_RESOURCE_DESC desc = colour->GetDesc();
+    const unsigned int width = (unsigned int) desc.Width;
+    const unsigned int height = desc.Height;
+
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
+        desc.DepthOrArraySize != 1 || desc.MipLevels != 1 || width == 0 || height == 0)
+        return nullptr;
+
+    if (g_nr.preOut != nullptr && g_nr.preWidth == width && g_nr.preHeight == height &&
+        g_nr.preFormat == desc.Format)
+        return g_nr.preOut;
+
+    ParkNrResource(g_nr.preOut);
+    g_nr.preOut = CreateScratch(device, desc.Format, width, height);
+    g_nr.preWidth = width;
+    g_nr.preHeight = height;
+    g_nr.preFormat = desc.Format;
+
+    if (g_nr.preOut != nullptr)
+    {
+        // CreateScratch starts in UAV. The upscaler reads its Color input as a shader resource.
+        Barrier(cmdList, g_nr.preOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        LOG_INFO("DLSS-NR pre-SR surface ready: {}x{} format {}", width, height, (int) desc.Format);
+    }
+
+    return g_nr.preOut;
+}
+
+ID3D12Resource* EnsurePreUpscaleOriginal(ID3D12Device* device, ID3D12Resource* colour)
+{
+    if (device == nullptr || colour == nullptr)
+        return nullptr;
+
+    const D3D12_RESOURCE_DESC desc = colour->GetDesc();
+    const unsigned int width = (unsigned int) desc.Width;
+    const unsigned int height = desc.Height;
+
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
+        desc.DepthOrArraySize != 1 || desc.MipLevels != 1 || width == 0 || height == 0)
+        return nullptr;
+
+    if (g_nr.preOriginal != nullptr && g_nr.preOriginalWidth == width &&
+        g_nr.preOriginalHeight == height && g_nr.preOriginalFormat == desc.Format)
+        return g_nr.preOriginal;
+
+    ParkNrResource(g_nr.preOriginal);
+    g_nr.preOriginal = CreateScratch(device, desc.Format, width, height);
+    g_nr.preOriginalWidth = width;
+    g_nr.preOriginalHeight = height;
+    g_nr.preOriginalFormat = desc.Format;
+    g_nr.preOriginalReady = false;
+    return g_nr.preOriginal;
+}
+
 // A typeless resource cannot be viewed, and NGX builds its own views with nothing to tell it which
 // format to use. Depth is very often declared typeless, so the typed member of the same family is
 // substituted; CopyResource accepts that as a destination for the typeless original.
@@ -1566,6 +1657,110 @@ void ReportSkipOnce(const char* reason)
 
     if (seen.insert(reason).second)
         LOG_INFO("DLSS-NR did not run: {}", reason);
+}
+
+// The composition pass currently edits Color in place because that is also the safe fallback for
+// callers that do not have a substitution seam. Before SR, however, y4's implementation gives the
+// upscaler an owned surface and restores the game's parameter resource immediately. Do the bridge
+// here after the existing, heavily guarded composition path has completed: the model result is copied
+// into the private surface and the untouched encode copy restores the active Color rectangle.
+bool StagePreUpscaleResult(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params)
+{
+    if (!g_nr.wroteTarget || cmdList == nullptr || params == nullptr)
+        return false;
+
+    const auto discardOriginal = [&]()
+    {
+        if (g_nr.preOriginalReady && g_nr.preOriginal != nullptr)
+        {
+            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            g_nr.preOriginalReady = false;
+        }
+    };
+
+    if (g_nr.preOriginal == nullptr || !g_nr.preOriginalReady)
+        return false;
+
+    ID3D12Resource* colour = GetResource(params, NVSDK_NGX_Parameter_Color, "DLSSD.Color");
+    if (colour == nullptr)
+    {
+        ReportSkipOnce("the pre-SR result could not find the Color resource to stage");
+        discardOriginal();
+        return false;
+    }
+
+    unsigned int renderWidth = 0;
+    unsigned int renderHeight = 0;
+    unsigned int colorBaseX = 0;
+    unsigned int colorBaseY = 0;
+    params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &renderWidth);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &renderHeight);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, &colorBaseX);
+    params->Get(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y, &colorBaseY);
+
+    const auto active = DlssNr::PreSrColorExtent(colour->GetDesc(), renderWidth, renderHeight,
+                                                 colorBaseX, colorBaseY);
+    const auto colourDesc = colour->GetDesc();
+    const auto originalDesc = g_nr.preOriginal->GetDesc();
+    if (!active || originalDesc.Width != colourDesc.Width || originalDesc.Height != colourDesc.Height ||
+        originalDesc.Format != colourDesc.Format)
+    {
+        ReportSkipOnce("the pre-SR result and the original Color rectangle do not match");
+        discardOriginal();
+        return false;
+    }
+
+    ID3D12Device* device = nullptr;
+    if (FAILED(colour->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr)
+    {
+        ReportSkipOnce("the pre-SR Color texture belongs to no D3D12 device");
+        discardOriginal();
+        return false;
+    }
+
+    ID3D12Resource* preOut = EnsurePreUpscaleSurface(device, cmdList, colour);
+    device->Release();
+
+    if (preOut == nullptr)
+    {
+        ReportSkipOnce("the pre-SR result surface could not be created");
+        discardOriginal();
+        return false;
+    }
+
+    const Config& cfg = *Config::Instance();
+    const D3D12_RESOURCE_STATES colourArrival =
+        cfg.ColorResourceBarrier.has_value()
+            ? (D3D12_RESOURCE_STATES) cfg.ColorResourceBarrier.value()
+            : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
+    // EvaluateInternal restores Color to this state and leaves hdrCopy in UAV. preOut rests in NPSR
+    // between frames, which is exactly the state the native and bridge upscalers expect for Color.
+    Barrier(cmdList, colour, colourArrival, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Barrier(cmdList, preOut, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COPY_DEST);
+    DlssNr::CopyActiveColor(cmdList, preOut, colour, *active);
+    Barrier(cmdList, preOut, D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    // Restore only the active rectangle. A dynamic-resolution Color allocation may contain stale
+    // padding, and CopyResource would either reject the size or overwrite data the game did not render.
+    Barrier(cmdList, colour, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    DlssNr::CopyActiveColor(cmdList, colour, g_nr.preOriginal, *active);
+    Barrier(cmdList, colour, D3D12_RESOURCE_STATE_COPY_DEST, colourArrival);
+    Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    g_nr.preOriginalReady = false;
+
+    static bool announced = false;
+    if (!announced)
+    {
+        announced = true;
+        LOG_INFO("DLSS-NR before SR: result staged into a private Color surface; original Color restored");
+    }
+
+    return true;
 }
 
 } // namespace
@@ -2022,6 +2217,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             ParkNrResource(g_nr.outputNative);
             ParkNrResource(g_nr.activeColor);
             ParkNrResource(g_nr.residualEdited);
+            ParkNrResource(g_nr.preOut);
+            ParkNrResource(g_nr.preOriginal);
             ParkNrResource(g_nr.residualHistory[0]);
             ParkNrResource(g_nr.residualHistory[1]);
             ParkNrResource(g_nr.residualComposed);
@@ -2029,6 +2226,13 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             g_nr.residualHistoryIndex = 0;
             g_nr.residualHistoryPrimed = false;
             g_nr.passScratchFailed = false;
+            g_nr.preWidth = 0;
+            g_nr.preHeight = 0;
+            g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
+            g_nr.preOriginalWidth = 0;
+            g_nr.preOriginalHeight = 0;
+            g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
+            g_nr.preOriginalReady = false;
         }
     }
 
@@ -2404,6 +2608,28 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // creation/pending-submission early returns, and inside the measured GPU interval. The compact
     // texture lets every existing codec/compare/hold/capture path use unmodified pixel coordinates.
     ID3D12Resource* const gameColor = target;
+    if (frame.BeforeUpscale)
+    {
+        // The resolve fallback for a Color texture without UAV support uses hdrCopy as its output and
+        // then copies that result back. Preserve the original separately; hdrCopy is no longer an
+        // untouched backup after that copy and cannot restore the game's input by itself.
+        if (auto* original = EnsurePreUpscaleOriginal(device, gameColor); original != nullptr)
+        {
+            Barrier(cmdList, gameColor, targetState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            Barrier(cmdList, original, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_COPY_DEST);
+            DlssNr::CopyActiveColor(cmdList, original, gameColor, *active);
+            Barrier(cmdList, original, D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE);
+            TransitionTarget(outputArrival);
+            g_nr.preOriginalReady = true;
+        }
+        else
+        {
+            ReportSkipOnce("the pre-SR original Color backup could not be created; using in-place fallback");
+        }
+    }
+
     if (cropColor)
     {
         TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -2695,6 +2921,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.reason = "the game's depth or motion vectors could not be made readable";
         LOG_ERROR("DLSS-NR unavailable: {}", g_nr.reason);
         FinishColor(false);
+        if (g_nr.preOriginalReady)
+        {
+            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            g_nr.preOriginalReady = false;
+        }
         device->Release();
         return;
     }
@@ -2750,6 +2982,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         restoreGuides();
         FinishColor(false);
+        if (g_nr.preOriginalReady)
+        {
+            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            g_nr.preOriginalReady = false;
+        }
         device->Release();
         return;
     }
@@ -3156,6 +3394,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     FinishColor(result == NVSDK_NGX_Result_Success && !residualAcrossRr);
     if (result == NVSDK_NGX_Result_Success)
         ++g_nr.successfulDispatches;
+    else if (g_nr.preOriginalReady)
+    {
+        Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        g_nr.preOriginalReady = false;
+    }
 
     if (g_gpuTime != nullptr)
     {
@@ -3232,6 +3476,8 @@ void RetryAfterFailure()
     g_nr.failed = false;
     g_nr.reason = "";
     g_nr.reset = true;
+    g_nr.wroteTarget = false;
+    g_nr.preOriginalReady = false;
 
 }
 
@@ -3757,8 +4003,21 @@ void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramete
 void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
                            ID3D12CommandQueue* timingQueue, unsigned long long submissionEpoch)
 {
+    std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+    g_nr.wroteTarget = false;
+    g_nr.preOriginalReady = false;
+    const auto dispatchesBefore = g_nr.successfulDispatches;
     EvaluateInternal(cmdList, params, true, timingQueue, false, submissionEpoch);
+
+    // EvaluateInternal's success counter is incremented only after the full model/resolve path has
+    // completed. That lets this wrapper distinguish a build-only or missing-input call from a result
+    // that is safe to hand to the game's upscaler.
+    g_nr.wroteTarget = g_nr.successfulDispatches != dispatchesBefore;
+    if (g_nr.wroteTarget)
+        g_nr.wroteTarget = StagePreUpscaleResult(cmdList, params);
 }
+
+ID3D12Resource* PreUpscaleResult() { return g_nr.wroteTarget ? g_nr.preOut : nullptr; }
 
 // The pass. Resources in, nothing read from anywhere the caller cannot see.
 
@@ -3990,6 +4249,26 @@ void Shutdown()
         g_nr.activeColor->Release();
         g_nr.activeColor = nullptr;
     }
+
+    if (g_nr.preOut != nullptr)
+    {
+        g_nr.preOut->Release();
+        g_nr.preOut = nullptr;
+    }
+    g_nr.preWidth = 0;
+    g_nr.preHeight = 0;
+    g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
+    g_nr.wroteTarget = false;
+
+    if (g_nr.preOriginal != nullptr)
+    {
+        g_nr.preOriginal->Release();
+        g_nr.preOriginal = nullptr;
+    }
+    g_nr.preOriginalWidth = 0;
+    g_nr.preOriginalHeight = 0;
+    g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
+    g_nr.preOriginalReady = false;
 
     if (g_nr.colorSmall != nullptr)
     {

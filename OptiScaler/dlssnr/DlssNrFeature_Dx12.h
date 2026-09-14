@@ -46,6 +46,10 @@ void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
                            ID3D12CommandQueue* timingQueue = nullptr,
                            unsigned long long submissionEpoch = 0);
 
+// The private Color surface produced by the most recent successful pre-SR evaluate, or null when
+// the pass did not run. Callers temporarily substitute it into their upscaler parameter block.
+ID3D12Resource* PreUpscaleResult();
+
 
 
 // Frame generation titles tag their UI layer through Streamline; a copy of it makes the HUD mask

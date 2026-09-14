@@ -64,6 +64,9 @@ Begin with one pass. RTX 20/30 use a much heavier FP16 path, so reduced model re
 necessary. With `RunBeforeSR=true`, DLSS Performance at 3840x2160 gives the model a 1920x1080 input
 before Super Resolution. `WorkingScale=0.5` lowers only the model's work resolution further.
 
+If you are reusing an INI from the y4my4my4m build, its `PreUpscale=true` key is also accepted when
+`RunBeforeSR` is left at `auto` or omitted. If both keys are present, `RunBeforeSR` wins.
+
 `ChromaGuard` is an optional colour-stability control ported from the multi-pass DLSS-NR work. `1.00`
 keeps the game's chroma exactly and lets only NR luminance/detail land; `1.01` is a conservative
 starting point, while larger values allow more hue/saturation travel. Values below `1.00` disable it.

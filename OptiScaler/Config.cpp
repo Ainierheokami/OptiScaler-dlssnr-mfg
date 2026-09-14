@@ -315,7 +315,21 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
             DlssNrEnabled.set_from_config(readBool("DlssNr", "Enabled"));
-            DlssNrRunBeforeSr.set_from_config(readBool("DlssNr", "RunBeforeSR"));
+            // y4my4my4m's branch called this option PreUpscale. Keep accepting that spelling so
+            // an existing merged-config file does not silently turn the feature off. An explicit
+            // RunBeforeSR value always wins; "auto" is deliberately treated as unset here.
+            auto runBeforeSr = readBool("DlssNr", "RunBeforeSR");
+            if (!runBeforeSr.has_value())
+            {
+                if (auto legacyPreUpscale = readBool("DlssNr", "PreUpscale"); legacyPreUpscale.has_value())
+                {
+                    runBeforeSr = legacyPreUpscale;
+                    LOG_INFO("DLSS-NR: using legacy DlssNr.PreUpscale={} for RunBeforeSR; "
+                             "prefer RunBeforeSR in the configuration",
+                             *legacyPreUpscale ? "true" : "false");
+                }
+            }
+            DlssNrRunBeforeSr.set_from_config(runBeforeSr);
             DlssNrFinishedPicture.set_from_config(readBool("DlssNr", "FinishedPicture"));
             DlssNrDeferredDlss.set_from_config(readBool("DlssNr", "DeferredDLSS"));
             DlssNrResidualAcrossRr.set_from_config(readBool("DlssNr", "ResidualAcrossRR"));

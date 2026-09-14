@@ -1088,6 +1088,47 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     static std::optional<float> lastDlssgCameraNear {};
     static std::optional<float> lastDlssgCameraFar {};
 
+    // y4's pre-upscale path does not leave the edited image in the game's Color resource. It stages
+    // the result in a private surface, points the upscaler at that surface for this evaluate, and
+    // restores the parameter block immediately afterwards. This is important for native DLSS as well
+    // as the internal bridges: the game's Color resource is often not UAV-capable and is reused by
+    // surrounding render work.
+    struct PreUpscaleNr
+    {
+        NVSDK_NGX_Parameter* params = nullptr;
+        ID3D12Resource* original = nullptr;
+        bool substituted = false;
+
+        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p)
+        {
+            const Config& cfg = *Config::Instance();
+            if (!cfg.DlssNrRunBeforeSr.value_or_default() ||
+                !cfg.DlssNrEnabled.value_or_default() || cmdList == nullptr || p == nullptr)
+                return;
+
+            params = p;
+
+            if (p->Get(NVSDK_NGX_Parameter_Color, (void**) &original) != NVSDK_NGX_Result_Success ||
+                original == nullptr)
+                return;
+
+            DlssNr::EvaluateBeforeUpscale(cmdList, p);
+
+            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            {
+                p->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                substituted = true;
+                LOG_DEBUG("DLSS-NR before SR: native upscaler received the private Color surface");
+            }
+        }
+
+        ~PreUpscaleNr()
+        {
+            if (substituted)
+                params->Set(NVSDK_NGX_Parameter_Color, (void*) original);
+        }
+    };
+
     if (feature == NVSDK_NGX_Feature_FrameGeneration)
     {
         evalWithoutFG = 0;
@@ -1123,12 +1164,13 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     {
         if (cfg.DLSSEnabled.value_or_default() && NVNGXProxy::D3D12_EvaluateFeature() != nullptr)
         {
+            PreUpscaleNr preNr;
             LOG_DEBUG("Passthrough to native DLSS EvaluateFeature for handle {}", handleId);
 
             // Pre-SR placement is valid only for Super Resolution. Ray Reconstruction carries a
             // different set of inputs and stays on the post-upscale path.
             if (feature == NVSDK_NGX_Feature_SuperSampling)
-                DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters);
+                preNr.run(InCmdList, InParameters);
 
             NVSDK_NGX_Result result =
                 NVNGXProxy::D3D12_EvaluateFeature()(InCmdList, InFeatureHandle, InParameters, InCallback);
@@ -1139,7 +1181,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // rendered frame. The feature check is the point: frame generation is handed depth and
             // motion vectors too, and its handle can reach here because the branch above does not
             // return, so filtering on the parameter block alone would run the model twice a frame.
-            if (result == NVSDK_NGX_Result_Success && nrUpscale)
+            if (result == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                              rayReconstruction);
 
@@ -1156,14 +1198,15 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     if (lastDlssgCameraFar.has_value())
         InParameters->Set("DLSSG.CameraFar", lastDlssgCameraFar.value());
 
+    PreUpscaleNr preNr;
     if (feature == NVSDK_NGX_Feature_SuperSampling)
-        DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters);
+        preNr.run(InCmdList, InParameters);
 
     // OptiScaler internal handling
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
 
     // Same pass, for OptiScaler's own upscalers rather than native DLSS.
-    if (optiResult == NVSDK_NGX_Result_Success && nrUpscale)
+    if (optiResult == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                      rayReconstruction);
 
