@@ -2576,7 +2576,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_frames >= kAutoCaptureAfterFrames)
     {
         g_autoCaptureDone = true;
-        RequestCapture(capture::kMaxFrames);
+        DlssNr::RequestCapture(capture::kMaxFrames);
         LOG_INFO("DLSS-NR automatic capture requested after {} settled frames", kAutoCaptureAfterFrames);
     }
 

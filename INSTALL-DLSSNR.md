@@ -53,7 +53,10 @@ Get-FileHash .\nvngx_dlssnr.dll -Algorithm SHA256
 ```ini
 [DlssNr]
 Enabled=true
-RunBeforeSR=true
+; 0 = NR before SR/RR, 1 = NR after SR/RR (default)
+SRPlacement=1
+; 0 = NR before FG (default), 1 = NR after FG (native DX12 only)
+FGPlacement=0
 Passes=1
 WorkingScale=1.0
 ; Optional: hold DLSS-NR colour close to the game's frame while keeping luminance/detail.
@@ -61,11 +64,29 @@ ChromaGuard=1.01
 ```
 
 Begin with one pass. RTX 20/30 use a much heavier FP16 path, so reduced model resolution may be
-necessary. With `RunBeforeSR=true`, DLSS Performance at 3840x2160 gives the model a 1920x1080 input
+necessary. With `SRPlacement=0`, DLSS Performance at 3840x2160 gives the model a 1920x1080 input
 before Super Resolution. `WorkingScale=0.5` lowers only the model's work resolution further.
 
+The two placement controls describe the effective temporal pipeline. Super Resolution/Ray
+Reconstruction must produce the image that Frame Generation consumes, so Frame Generation cannot
+run before Super Resolution. The supported chains are:
+
+| `SRPlacement` | `FGPlacement` | Effective chain |
+|---:|---:|---|
+| 0 | 0 | Original -> NR -> SR/RR -> FG |
+| 1 | 0 | Original -> SR/RR -> NR -> FG |
+| 0 | 1 | Original -> NR -> SR/RR -> FG -> NR |
+| 1 | 1 | Original -> SR/RR -> FG -> NR |
+
+`FGPlacement=1` is applied in the FG provider's swap-chain Present seam, after the provider has
+submitted its generated frame and before the real Present call. It currently works only for native
+DirectX 12. Native Vulkan and D3D11/Vulkan-to-D3D12 bridge paths automatically fall back to the
+before-FG position and show that fallback in the menu. Selecting both `SRPlacement=0` and
+`FGPlacement=1` intentionally runs two NR passes: one before SR and one after FG.
+
 If you are reusing an INI from the y4my4my4m build, its `PreUpscale=true` key is also accepted when
-`RunBeforeSR` is left at `auto` or omitted. If both keys are present, `RunBeforeSR` wins.
+`SRPlacement` is left at `auto` or omitted. The legacy `RunBeforeSR=true` key is still accepted and
+is migrated to `SRPlacement=0`; when both legacy keys are present, `RunBeforeSR` wins.
 
 `ChromaGuard` is an optional colour-stability control ported from the multi-pass DLSS-NR work. `1.00`
 keeps the game's chroma exactly and lets only NR luminance/detail land; `1.01` is a conservative
@@ -119,7 +140,8 @@ at model creation, but a changed hint is not proof of a changed model. They are 
 
 ## Padded DLSS input sizes
 
-With a build containing the padded pre-SR fix and `RunBeforeSR=true`, an origin-zero 2558x1439 image
+With a build containing the padded pre-SR fix and `SRPlacement=0` (or the legacy `RunBeforeSR=true`),
+an origin-zero 2558x1439 image
 inside a 2560x1440 colour texture runs NR at 2558x1439 when `WorkingScale=1`. The padding is not
 processed or overwritten. This does not change the game's DLSS preset ratios. Non-zero colour
 offsets and invalid rectangles still fall back after SR. The older release downloads do not gain
@@ -188,12 +210,17 @@ Turn on **Apply NR to the finished picture** in the Neural Rendering menu to app
 
 This option currently supports native DirectX 12 games using supported SDR, HDR10 or scRGB screen formats. HDR is detected automatically; no extra HDR setting is needed. It can also change the HUD and menus. Test the look and performance in your game.
 
-With this option on, **Run the model before Super Resolution** chooses whether NR generates its changes before upscaling or directly on the finished picture. The older residual placement controls are hidden. Model strength, colour, precision and resolution still work. If the game does not provide usable picture/depth/movement data, NR skips that picture; the status line explains known unsupported cases. It does not fall back to the earlier hook, which could bring the green noise back.
+With this option on, NR runs on the finished native-DX12 picture. The SR/FG placement controls are
+used by the normal upscaler path when **Apply NR to the finished picture** is off; they do not move
+this explicit finished-picture pass. Model strength, colour, precision and resolution still work.
+If the game does not provide usable picture/depth/movement data, NR skips that picture; the status
+line explains known unsupported cases. It does not fall back to the earlier hook, which could bring
+the green noise back.
 
 The INI setting is `[DlssNr] FinishedPicture=true`. Turn it off to return to your previous placement settings. Native Vulkan and the DirectX 11/Vulkan bridges are not supported by this option.
 
 
-To run the model before upscaling but apply its changes to the finished picture, enable **Apply NR to the finished picture** and **Run the model before Super Resolution**. This uses the existing private DLSS path to upscale the saved changes. The game's picture stays unchanged until the final application, and NR is not run a second time.
+To run the model before upscaling but apply its changes to the finished picture, enable **Apply NR to the finished picture** and select the pre-SR placement. This uses the existing private DLSS path to upscale the saved changes. The game's picture stays unchanged until the final application, and NR is not run a second time.
 
 This combination is experimental. It converts the saved changes into bounded relative colour adjustments because the game's final tone mapping is not available to the mod. It can look different from running the model directly on the finished picture. It supports the SDR, HDR10 and scRGB output paths in native DirectX 12, with normal frame generation on or off. Ray Reconstruction and the separate NR every second frame mode are not supported in this combination. A separate DLSS pass still has a GPU cost; a smaller NR input does not guarantee a faster overall frame.
 

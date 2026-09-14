@@ -62,6 +62,15 @@ static ImVec2 overlayPosition(-1000.0f, -1000.0f);
 static bool _hdrTonemapApplied = false;
 static ImVec4 SdrColors[ImGuiCol_COUNT];
 
+// This ImGui build disables the obsolete convenience range helpers. Keep the CJK range local and
+// explicit so the Chinese menu does not depend on the compiler's active code page or on an ImGui
+// API that is intentionally unavailable in this project.
+static const ImWchar* ChineseGlyphRanges()
+{
+    static constexpr ImWchar ranges[] = { 0x0020, 0x00FF, 0x2000, 0x206F, 0x3000, 0x303F, 0x4E00, 0x9FFF, 0 };
+    return ranges;
+}
+
 static bool inputMenu = false;
 static bool inputFG = false;
 static bool inputFps = false;
@@ -1178,11 +1187,11 @@ void MenuCommon::ApplyThemeStyle()
     {
         if (lightTheme)
         {
-            // Darken slightly for contrast on light bg — no channel floors
+            // Darken slightly for contrast on light bg - no channel floors
             return Mix(accent, ImVec4(0.00f, 0.00f, 0.00f, 1.00f), 0.20f, alpha);
         }
 
-        // Brighten slightly for visibility on dark bg — no channel floors
+        // Brighten slightly for visibility on dark bg - no channel floors
         return Mix(accent, ImVec4(1.00f, 1.00f, 1.00f, 1.00f), 0.35f, alpha);
     };
 
@@ -2603,7 +2612,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         if (state.api == DX11 && currentFeature->IsWithDx12())
         {
             ImGui::Spacing();
-            if (auto ch = ScopedCollapsingHeader("Dx11 with Dx12 Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_TEXT("Dx11 with Dx12 Settings",
+                                                             u8"DX11 \u2192 DX12 \u8BBE\u7F6E"));
+                ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
@@ -2614,7 +2625,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 ShowHelpMarker("Delay some DX11-on-DX12 operations during feature creation. Startup-only; save and restart the game after changing it.");
 
                 if (bool dontUseNTShared = config->DontUseNTShared.value_or_default();
-                    ImGui::Checkbox("Don't Use NTShared", &dontUseNTShared))
+                    ImGui::Checkbox(MENU_TEXT("Don't Use NTShared", u8"\u4E0D\u4F7F\u7528 NTShared"), &dontUseNTShared))
                     config->DontUseNTShared = dontUseNTShared;
 
                 ImGui::Spacing();
@@ -2625,17 +2636,23 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         if (state.api == Vulkan && currentFeature->IsWithDx12())
         {
             ImGui::Spacing();
-            if (auto ch = ScopedCollapsingHeader("Vulkan with Dx12 Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_TEXT("Vulkan with Dx12 Settings",
+                                                             u8"Vulkan \u2192 DX12 \u8BBE\u7F6E"));
+                ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
 
                 if (bool inputsUseCopy = config->VulkanUseCopyForInputs.value_or_default();
-                    ImGui::Checkbox("Use CopyResource for Inputs", &inputsUseCopy))
+                    ImGui::Checkbox(MENU_TEXT("Use CopyResource for Inputs",
+                                               u8"\u5BF9\u8F93\u5165\u4F7F\u7528 CopyResource"),
+                                    &inputsUseCopy))
                     config->VulkanUseCopyForInputs = inputsUseCopy;
 
                 if (bool outputUseCopy = config->VulkanUseCopyForOutput.value_or_default();
-                    ImGui::Checkbox("Use CopyResource for Output", &outputUseCopy))
+                    ImGui::Checkbox(MENU_TEXT("Use CopyResource for Output",
+                                               u8"\u5BF9\u8F93\u51FA\u4F7F\u7528 CopyResource"),
+                                    &outputUseCopy))
                     config->VulkanUseCopyForOutput = outputUseCopy;
 
                 ImGui::Spacing();
@@ -2649,10 +2666,24 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         if (currentBackend == Upscaler::XeSS && !usesDlssd)
         {
             ImGui::Spacing();
-            if (auto ch = ScopedCollapsingHeader("XeSS Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_TEXT("XeSS Settings", u8"XeSS \u8BBE\u7F6E")); ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
+
+                bool buildPipelines = config->BuildPipelines.value_or_default();
+                if (ImGui::Checkbox(MENU_TEXT("Build pipelines at startup",
+                                               u8"\u542F\u52A8\u65F6\u6784\u5EFA\u7BA1\u7EBF"),
+                                    &buildPipelines))
+                    config->BuildPipelines = buildPipelines;
+                ShowHelpMarker("Build XeSS pipelines while the context is created. This can reduce the first-use hitch, at the cost of startup time.");
+
+                bool createHeaps = config->CreateHeaps.value_or_default();
+                if (ImGui::Checkbox(MENU_TEXT("Create heaps at startup", u8"\u542F\u52A8\u65F6\u521B\u5EFA\u5806"), &createHeaps))
+                    config->CreateHeaps = createHeaps;
+                ShowHelpMarker("Create XeSS resource heaps during initialization. This is a startup-only compatibility/performance option.");
+                ImGui::TextDisabled("%s", MENU_TEXT("Save and restart after changing startup options.",
+                                                     u8"\u4FEE\u6539\u542F\u52A8\u9009\u9879\u540E\u8BF7\u4FDD\u5B58\u5E76\u91CD\u542F\u3002"));
 
                 const char* models[] = { "KPSS", "SPLAT", "MODEL_3", "MODEL_4", "MODEL_5", "MODEL_6" };
                 auto configModes = config->NetworkModel.value_or_default();
@@ -2662,7 +2693,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                 const char* selectedModel = models[configModes];
 
-                if (ImGui::BeginCombo("Network Models", selectedModel))
+                if (ImGui::BeginCombo(MENU_TEXT("Network Models", u8"\u7F51\u7EDC\u6A21\u578B"), selectedModel))
                 {
                     for (int n = 0; n < 6; n++)
                     {
@@ -2678,14 +2709,15 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 }
                 ShowHelpMarker("Likely doesn't do much");
 
-                if (bool dbg = state.xessDebug; ImGui::Checkbox("Dump (Shift+Del)", &dbg))
+                if (bool dbg = state.xessDebug;
+                    ImGui::Checkbox(MENU_TEXT("Dump (Shift+Del)", u8"\u5BFC\u51FA (Shift+Del)"), &dbg))
                     state.xessDebug = dbg;
 
                 ImGui::SameLine(0.0f, 6.0f);
                 int dbgCount = state.xessDebugFrames;
 
                 ImGui::PushItemWidth(95.0f * menuResScale);
-                if (ImGui::InputInt("frames", &dbgCount))
+                if (ImGui::InputInt(MENU_TEXT("frames", u8"\u5E27\u6570"), &dbgCount))
                 {
                     if (dbgCount < 4)
                         dbgCount = 4;
@@ -8095,8 +8127,7 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         if (Config::Instance()->FontSize.has_value())
             fontSize = Config::Instance()->FontSize.value();
 
-        const ImWchar* glyphRanges = chineseMenu ? atlas->GetGlyphRangesChineseSimplifiedCommon()
-                                                  : atlas->GetGlyphRangesDefault();
+        const ImWchar* glyphRanges = chineseMenu ? ChineseGlyphRanges() : atlas->GetGlyphRangesDefault();
         bool fontLoaded = false;
 
         if (Config::Instance()->TTFFontPath.has_value())
@@ -8124,7 +8155,7 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
 
                 const auto fontPathUtf8 = wstring_to_string(std::wstring(fontPath));
                 io.FontDefault = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), fontSize, &fontConfig,
-                                                           atlas->GetGlyphRangesChineseSimplifiedCommon());
+                                                           ChineseGlyphRanges());
                 if (io.FontDefault != nullptr)
                 {
                     fontLoaded = true;

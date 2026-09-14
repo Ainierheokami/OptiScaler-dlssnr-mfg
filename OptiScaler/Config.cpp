@@ -836,10 +836,10 @@ bool Config::Reload(std::filesystem::path iniPath)
             ForceXeLL.set_from_config(readBool("fakenvapi", "ForceXeLL"));
             FN_ForceLatencyFlex.set_from_config(readBool("fakenvapi", "ForceLatencyFlex"));
 
-            if (auto v = readEnum<LowLatencyInput>("fakenvapi", "LowLatencyInput"))
+            if (auto v = readEnum<::LowLatencyInput>("fakenvapi", "LowLatencyInput"))
                 LowLatencyInput.set_from_config(*v);
 
-            if (auto v = readEnum<LowLatencyMode>("fakenvapi", "LowLatencyOutput"))
+            if (auto v = readEnum<::LowLatencyMode>("fakenvapi", "LowLatencyOutput"))
                 LowLatencyOutput.set_from_config(*v);
 
             if (auto v = readEnum<LFXMode>("fakenvapi", "LatencyFlexMode"))

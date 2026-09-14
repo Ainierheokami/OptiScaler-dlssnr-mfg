@@ -234,7 +234,7 @@ void RenderMenu(Config* config, float menuResScale)
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 2 ? 1 : 0;
         const char* precisions[] = { MENU_TEXT("FP8 (NVIDIA DLL)", u8"FP8\uFF08NVIDIA DLL\uFF09"),
                                      MENU_TEXT("attempt at NVFP4 hybrid", u8"\u5C1D\u8BD5 NVFP4 \u6DF7\u5408\u7CBE\u5EA6") };
-        if (ImGui::Combo(MENU_TEXT("Model precision", "模型精度"), &precisionChoice, precisions,
+        if (ImGui::Combo(MENU_TEXT("Model precision", u8"\u6A21\u578B\u7CBE\u5EA6"), &precisionChoice, precisions,
                          IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
         if (precisionChoice == 1)
@@ -247,7 +247,7 @@ void RenderMenu(Config* config, float menuResScale)
         {
             ImGui::BeginDisabled(afterFgConfigured);
             if (ImGui::Checkbox(MENU_TEXT("Generate before SR, apply after SR (DLSS)",
-                                           "SR 前生成，SR 后应用（DLSS）"),
+                                           u8"SR \u524D\u751F\u6210\uFF0CSR \u540E\u5E94\u7528\uFF08DLSS\uFF09"),
                                 &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
             ImGui::EndDisabled();
@@ -259,12 +259,12 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
                        "\nDisable frame hold, debug views and comparison modes for this experiment.");
             if (deferredDlss)
-                ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", "残差 DLSS："),
+                ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", u8"\u6B8B\u5DEE DLSS\uFF1A"),
                                    DlssNr::DeferredDlssStatus().c_str());
             ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
             bool residualFg = config->DlssNrResidualFg.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("NR every second frame (NVIDIA FG, experimental)",
-                                           "每隔一帧进行 NR（NVIDIA FG，实验性）"),
+                                           u8"\u6BCF\u9694\u4E00\u5E27\u8FDB\u884C NR\uFF08NVIDIA FG\uFF0C\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualFg))
                 config->DlssNrResidualFg = residualFg;
             HelpMarker("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
@@ -278,7 +278,7 @@ void RenderMenu(Config* config, float menuResScale)
                        "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.");
             bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
-                                           "允许近似 FG 相机引导（实验性）"),
+                                           u8"\u5141\u8BB8\u8FD1\u4F3C FG \u76F8\u673A\u5F15\u5BFC\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &approxCamera))
                 config->DlssNrResidualFgApproxCamera = approxCamera;
             HelpMarker("Explicit fallback for games/bridges without full camera transforms."
@@ -291,7 +291,7 @@ void RenderMenu(Config* config, float menuResScale)
 
         bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
-                                       "在光线重建后应用（DX12）"),
+                                       u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
                             &afterRR))
             config->DlssNrApplyAfterRR = afterRR;
         HelpMarker("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
@@ -300,11 +300,11 @@ void RenderMenu(Config* config, float menuResScale)
                    "\nIndependent controls below prevent inheriting the cost of the SR configuration."
                    "\nNative Vulkan does not use these DX12 controls.");
         int rrPasses = (int) config->DlssNrRRPasses.value_or_default();
-        if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", "RR 后 NR 次数"), &rrPasses, 1,
+        if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", u8"RR \u540E NR \u6B21\u6570"), &rrPasses, 1,
                              (int) MaxPassCount))
             config->DlssNrRRPasses = (unsigned int) rrPasses;
         float rrScale = config->DlssNrRRWorkingScale.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("NR model scale after RR", "RR 后 NR 模型比例"), &rrScale, 0.25f, 2.0f,
+        if (ImGui::SliderFloat(MENU_TEXT("NR model scale after RR", u8"RR \u540E NR \u6A21\u578B\u6BD4\u4F8B"), &rrScale, 0.25f, 2.0f,
                                "%.2fx"))
             config->DlssNrRRWorkingScale = rrScale;
         HelpMarker("Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
