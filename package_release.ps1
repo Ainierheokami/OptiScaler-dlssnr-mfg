@@ -10,7 +10,8 @@
 
 param(
     [string]$Version = "v0.1.0-dlssnr-mfg",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,20 +20,48 @@ $ErrorActionPreference = "Stop"
 # than one now -- the experiment runs in a git worktree beside the main tree, and a hardcoded root
 # silently packages the other one's build output while reporting success.
 $root = Split-Path -Parent $PSCommandPath
-$msb = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
+if ($Version -notmatch '^[A-Za-z0-9._-]+$') {
+    throw "Version must contain only letters, numbers, dots, underscores or hyphens."
+}
+
+$msbuildCandidates = @(
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\MSBuild.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe",
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+)
+$msb = $msbuildCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $msb) {
+    $msbuildCommand = Get-Command MSBuild.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($msbuildCommand) { $msb = $msbuildCommand.Source }
+}
+if (-not $msb) {
+    throw "MSBuild.exe was not found. Install Visual Studio Build Tools or add MSBuild to PATH."
+}
+
 $stage = "$root\release\$Version"
 $zip = "$root\release\OptiScaler-dlssnr-mfg-$Version.zip"
 
+if ((Test-Path -LiteralPath $stage) -or (Test-Path -LiteralPath $zip)) {
+    if (-not $Force) {
+        throw "Package output already exists. Choose a new -Version or pass -Force to replace only this version's stage and zip."
+    }
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+}
+
 if (-not $SkipBuild) {
     foreach ($proj in @("$root\OptiScaler\dlssnr\forwarder\dlssnr_forwarder.vcxproj", "$root\OptiScaler.sln")) {
-        $out = & $msb $proj /p:Configuration=Release /p:Platform=x64 /v:minimal /m 2>&1
-        $err = $out | Select-String "error "
-        if ($err) { Write-Host "FAILED: $proj"; $err | Select-Object -First 6; exit 1 }
+        if (-not (Test-Path -LiteralPath $proj)) { throw "Build project was not found: $proj" }
+        $buildOutput = & $msb $proj /p:Configuration=Release /p:Platform=x64 /v:minimal /m 2>&1
+        $buildExitCode = $LASTEXITCODE
+        $buildOutput | ForEach-Object { Write-Host $_ }
+        if ($buildExitCode -ne 0) { throw "Build failed for $proj (exit code $buildExitCode)." }
     }
     Write-Host "built"
 }
 
 $src = "$root\x64\Release\a"
+if (-not (Test-Path -LiteralPath $src)) { throw "Build staging directory was not found: $src" }
 
 # The forwarder is taken from its own build output, not from the shared folder. The solution build
 # does not reliably rebuild it, and a stale one here would ship silently.
@@ -47,6 +76,8 @@ if (-not (Test-Path $forwarder)) {
     Write-Host "forwarder: using the shared build output ($forwarder)"
 }
 
+if (-not (Test-Path -LiteralPath $forwarder)) { throw "DLSS-NR forwarder was not found: $forwarder" }
+
 $exports = @("dlssnr_call_create", "dlssnr_call_evaluate", "dlssnr_call_set_extras", "dlssnr_vk_evaluate_v2")
 $bytes = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($forwarder))
 $missing = @($exports | Where-Object { $bytes.IndexOf($_) -lt 0 })
@@ -56,7 +87,6 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 # Files, then folders. Anything not named here does not ship.
@@ -64,18 +94,22 @@ $files = @(
     "OptiScaler.dll",
     "OptiScaler.ini",
     "setup_windows.bat",
+    "Remove_OptiScaler.bat",
+    "set_menu_language.ps1",
     "setup_linux.sh",
     "!! EXTRACT ALL FILES TO GAME FOLDER !!",
     "READ ME - DLSS Neural Rendering.txt"
 )
 
 foreach ($f in $files) {
-    if (Test-Path "$src\$f") { Copy-Item "$src\$f" "$stage\$f" -Force }
-    else { Write-Host "missing from build output: $f" }
+    $fileSource = if ($f -in @("Remove_OptiScaler.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
+    if (-not (Test-Path -LiteralPath $fileSource)) { throw "Required package file is missing: $fileSource" }
+    Copy-Item -LiteralPath $fileSource -Destination "$stage\$f" -Force
 }
 
 foreach ($d in @("Licenses", "OptiScaler")) {
-    Copy-Item "$src\$d" "$stage\$d" -Recurse -Force
+    if (-not (Test-Path -LiteralPath "$src\$d")) { throw "Required package folder is missing: $src\$d" }
+    Copy-Item -LiteralPath "$src\$d" -Destination "$stage\$d" -Recurse -Force
 }
 
 Copy-Item $forwarder "$stage\nvngx.dll_dlssnr.dll" -Force
@@ -126,7 +160,6 @@ foreach ($key in @('FinishedPicture', 'DeferredDLSS', 'ResidualFG', 'ResidualFGA
     }
 }
 
-if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
 
 Write-Host ""
