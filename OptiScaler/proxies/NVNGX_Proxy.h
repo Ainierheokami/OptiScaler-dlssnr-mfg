@@ -12,7 +12,9 @@
 
 #include "detours/detours.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <vector>
 #include <vulkan/vulkan.hpp>
 
 inline const char* project_id_override = "24480451-f00d-face-1304-0308dabad187";
@@ -30,6 +32,60 @@ typedef NVSDK_NGX_Result (*PFN_NVSDK_NGX_VULKAN_GetFeatureRequirements)(
 inline static PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements Original_D3D11_GetFeatureRequirements = nullptr;
 inline static PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements Original_D3D12_GetFeatureRequirements = nullptr;
 inline static PFN_NVSDK_NGX_VULKAN_GetFeatureRequirements Original_Vulkan_GetFeatureRequirements = nullptr;
+
+// These entry points are present in the shipped OptiScaler shim but are not declared by every
+// revision of NVIDIA's public header. Declaring them here lets a preloaded vendor nvngx.dll be
+// redirected through the same implementation as the normal proxy-load path.
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_D3D11_Init_Ext(
+    unsigned long long, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo*);
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_D3D12_Init_Ext(
+    unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo*);
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_D3D11_Init_ProjectID(
+    const char*, NVSDK_NGX_EngineType, const char*, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version,
+    const NVSDK_NGX_FeatureCommonInfo*);
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_CONV NVSDK_NGX_D3D12_Init_ProjectID(
+    const char*, NVSDK_NGX_EngineType, const char*, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version,
+    const NVSDK_NGX_FeatureCommonInfo*);
+
+using PFN_Hook_D3D11_Init_Ext = NVSDK_NGX_Result (NVSDK_CONV *)(
+    unsigned long long, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo*);
+using PFN_Hook_D3D12_Init_Ext = NVSDK_NGX_Result (NVSDK_CONV *)(
+    unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo*);
+using PFN_Hook_D3D11_Init_ProjectID = NVSDK_NGX_Result (NVSDK_CONV *)(
+    const char*, NVSDK_NGX_EngineType, const char*, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version,
+    const NVSDK_NGX_FeatureCommonInfo*);
+using PFN_Hook_D3D12_Init_ProjectID = NVSDK_NGX_Result (NVSDK_CONV *)(
+    const char*, NVSDK_NGX_EngineType, const char*, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version,
+    const NVSDK_NGX_FeatureCommonInfo*);
+using PFN_D3D11_EvaluateFeature_C = NVSDK_NGX_Result (NVSDK_CONV *)(
+    ID3D11DeviceContext*, const NVSDK_NGX_Handle*, const NVSDK_NGX_Parameter*, PFN_NVSDK_NGX_ProgressCallback_C);
+using PFN_D3D12_EvaluateFeature_C = NVSDK_NGX_Result (NVSDK_CONV *)(
+    ID3D12GraphicsCommandList*, const NVSDK_NGX_Handle*, const NVSDK_NGX_Parameter*, PFN_NVSDK_NGX_ProgressCallback_C);
+
+inline static decltype(&NVSDK_NGX_D3D11_Init) Original_D3D11_Init = nullptr;
+inline static PFN_Hook_D3D11_Init_Ext Original_D3D11_Init_Ext = nullptr;
+inline static PFN_Hook_D3D11_Init_ProjectID Original_D3D11_Init_ProjectID = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_Init_with_ProjectID) Original_D3D11_Init_with_ProjectID = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_Shutdown) Original_D3D11_Shutdown = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_Shutdown1) Original_D3D11_Shutdown1 = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_CreateFeature) Original_D3D11_CreateFeature = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_ReleaseFeature) Original_D3D11_ReleaseFeature = nullptr;
+inline static decltype(&NVSDK_NGX_D3D11_EvaluateFeature) Original_D3D11_EvaluateFeature = nullptr;
+inline static PFN_D3D11_EvaluateFeature_C Original_D3D11_EvaluateFeature_C = nullptr;
+
+inline static decltype(&NVSDK_NGX_D3D12_Init) Original_D3D12_Init = nullptr;
+inline static PFN_Hook_D3D12_Init_Ext Original_D3D12_Init_Ext = nullptr;
+inline static PFN_Hook_D3D12_Init_ProjectID Original_D3D12_Init_ProjectID = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_Init_with_ProjectID) Original_D3D12_Init_with_ProjectID = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_Shutdown) Original_D3D12_Shutdown = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_Shutdown1) Original_D3D12_Shutdown1 = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_CreateFeature) Original_D3D12_CreateFeature = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_ReleaseFeature) Original_D3D12_ReleaseFeature = nullptr;
+inline static decltype(&NVSDK_NGX_D3D12_EvaluateFeature) Original_D3D12_EvaluateFeature = nullptr;
+inline static PFN_D3D12_EvaluateFeature_C Original_D3D12_EvaluateFeature_C = nullptr;
+
+inline static bool NgxApiHookAttempted = false;
+inline static bool NgxRoutingHooksInstalled = false;
 
 inline static NVSDK_NGX_Result __stdcall Hooked_Dx12_GetFeatureRequirements(
     IDXGIAdapter* Adapter, const NVSDK_NGX_FeatureDiscoveryInfo* FeatureDiscoveryInfo,
@@ -88,81 +144,157 @@ inline static NVSDK_NGX_Result __stdcall Hooked_Vulkan_GetFeatureRequirements(
     return result;
 }
 
+struct NgxApiDetour
+{
+    PVOID* original;
+    PVOID replacement;
+    const char* name;
+};
+
+inline static std::vector<NgxApiDetour> GetNgxApiDetours()
+{
+#define NGX_DETOUR(target, replacement, label) { (PVOID*) &target, (PVOID) replacement, label }
+    return {
+        NGX_DETOUR(Original_D3D11_GetFeatureRequirements, Hooked_Dx11_GetFeatureRequirements, "D3D11 requirements"),
+        NGX_DETOUR(Original_D3D12_GetFeatureRequirements, Hooked_Dx12_GetFeatureRequirements, "D3D12 requirements"),
+        NGX_DETOUR(Original_Vulkan_GetFeatureRequirements, Hooked_Vulkan_GetFeatureRequirements, "Vulkan requirements"),
+        NGX_DETOUR(Original_D3D11_Init, NVSDK_NGX_D3D11_Init, "D3D11 init"),
+        NGX_DETOUR(Original_D3D11_Init_Ext, NVSDK_NGX_D3D11_Init_Ext, "D3D11 init ext"),
+        NGX_DETOUR(Original_D3D11_Init_ProjectID, NVSDK_NGX_D3D11_Init_ProjectID, "D3D11 init project id"),
+        NGX_DETOUR(Original_D3D11_Init_with_ProjectID, NVSDK_NGX_D3D11_Init_with_ProjectID, "D3D11 init with project id"),
+        NGX_DETOUR(Original_D3D11_Shutdown, NVSDK_NGX_D3D11_Shutdown, "D3D11 shutdown"),
+        NGX_DETOUR(Original_D3D11_Shutdown1, NVSDK_NGX_D3D11_Shutdown1, "D3D11 shutdown1"),
+        NGX_DETOUR(Original_D3D11_CreateFeature, NVSDK_NGX_D3D11_CreateFeature, "D3D11 create feature"),
+        NGX_DETOUR(Original_D3D11_ReleaseFeature, NVSDK_NGX_D3D11_ReleaseFeature, "D3D11 release feature"),
+        NGX_DETOUR(Original_D3D11_EvaluateFeature, NVSDK_NGX_D3D11_EvaluateFeature, "D3D11 evaluate feature"),
+        NGX_DETOUR(Original_D3D11_EvaluateFeature_C, NVSDK_NGX_D3D11_EvaluateFeature_C, "D3D11 evaluate feature C"),
+        NGX_DETOUR(Original_D3D12_Init, NVSDK_NGX_D3D12_Init, "D3D12 init"),
+        NGX_DETOUR(Original_D3D12_Init_Ext, NVSDK_NGX_D3D12_Init_Ext, "D3D12 init ext"),
+        NGX_DETOUR(Original_D3D12_Init_ProjectID, NVSDK_NGX_D3D12_Init_ProjectID, "D3D12 init project id"),
+        NGX_DETOUR(Original_D3D12_Init_with_ProjectID, NVSDK_NGX_D3D12_Init_with_ProjectID, "D3D12 init with project id"),
+        NGX_DETOUR(Original_D3D12_Shutdown, NVSDK_NGX_D3D12_Shutdown, "D3D12 shutdown"),
+        NGX_DETOUR(Original_D3D12_Shutdown1, NVSDK_NGX_D3D12_Shutdown1, "D3D12 shutdown1"),
+        NGX_DETOUR(Original_D3D12_CreateFeature, NVSDK_NGX_D3D12_CreateFeature, "D3D12 create feature"),
+        NGX_DETOUR(Original_D3D12_ReleaseFeature, NVSDK_NGX_D3D12_ReleaseFeature, "D3D12 release feature"),
+        NGX_DETOUR(Original_D3D12_EvaluateFeature, NVSDK_NGX_D3D12_EvaluateFeature, "D3D12 evaluate feature"),
+        NGX_DETOUR(Original_D3D12_EvaluateFeature_C, NVSDK_NGX_D3D12_EvaluateFeature_C, "D3D12 evaluate feature C"),
+    };
+#undef NGX_DETOUR
+}
+
 inline static void HookNgxApi(HMODULE nvngx)
 {
-    if (Original_D3D11_GetFeatureRequirements != nullptr || Original_D3D12_GetFeatureRequirements != nullptr)
+    if (NgxApiHookAttempted || nvngx == nullptr)
         return;
+    NgxApiHookAttempted = true;
 
     LOG_DEBUG("Trying to hook NgxApi");
+    const auto getProcAddress = KernelBaseProxy::GetProcAddress_();
+    Original_D3D11_GetFeatureRequirements = (PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements)
+        getProcAddress(nvngx, "NVSDK_NGX_D3D11_GetFeatureRequirements");
+    Original_D3D12_GetFeatureRequirements = (PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements)
+        getProcAddress(nvngx, "NVSDK_NGX_D3D12_GetFeatureRequirements");
+    Original_Vulkan_GetFeatureRequirements = (PFN_NVSDK_NGX_VULKAN_GetFeatureRequirements)
+        getProcAddress(nvngx, "NVSDK_NGX_VULKAN_GetFeatureRequirements");
 
-    Original_D3D11_GetFeatureRequirements =
-        (PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements) KernelBaseProxy::GetProcAddress_()(
-            nvngx, "NVSDK_NGX_D3D11_GetFeatureRequirements");
-    Original_D3D12_GetFeatureRequirements =
-        (PFN_NVSDK_NGX_D3D1X_GetFeatureRequirements) KernelBaseProxy::GetProcAddress_()(
-            nvngx, "NVSDK_NGX_D3D12_GetFeatureRequirements");
-    Original_Vulkan_GetFeatureRequirements =
-        (PFN_NVSDK_NGX_VULKAN_GetFeatureRequirements) KernelBaseProxy::GetProcAddress_()(
-            nvngx, "NVSDK_NGX_VULKAN_GetFeatureRequirements");
-
-    if (Original_D3D11_GetFeatureRequirements != nullptr || Original_D3D12_GetFeatureRequirements != nullptr ||
-        Original_Vulkan_GetFeatureRequirements != nullptr)
+    // A game may load nvngx.dll before OptiScaler and cache its exports. Intercept its lifecycle
+    // and evaluate calls only when both DLSS routing switches are enabled.
+    const bool routeNgxCalls = Config::Instance()->EnableDlssInputs.value_or_default() &&
+                               Config::Instance()->DLSSEnabled.value_or_default();
+    if (routeNgxCalls)
     {
-        LOG_INFO("NVSDK_NGX_XXXXXX_GetFeatureRequirements found, hooking!");
+        Original_D3D11_Init = (decltype(Original_D3D11_Init)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Init");
+        Original_D3D11_Init_Ext = (PFN_Hook_D3D11_Init_Ext) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Init_Ext");
+        Original_D3D11_Init_ProjectID = (PFN_Hook_D3D11_Init_ProjectID) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Init_ProjectID");
+        Original_D3D11_Init_with_ProjectID = (decltype(Original_D3D11_Init_with_ProjectID)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Init_with_ProjectID");
+        Original_D3D11_Shutdown = (decltype(Original_D3D11_Shutdown)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Shutdown");
+        Original_D3D11_Shutdown1 = (decltype(Original_D3D11_Shutdown1)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_Shutdown1");
+        Original_D3D11_CreateFeature = (decltype(Original_D3D11_CreateFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_CreateFeature");
+        Original_D3D11_ReleaseFeature = (decltype(Original_D3D11_ReleaseFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_ReleaseFeature");
+        Original_D3D11_EvaluateFeature = (decltype(Original_D3D11_EvaluateFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D11_EvaluateFeature");
+        Original_D3D11_EvaluateFeature_C = (PFN_D3D11_EvaluateFeature_C) getProcAddress(nvngx, "NVSDK_NGX_D3D11_EvaluateFeature_C");
+        Original_D3D12_Init = (decltype(Original_D3D12_Init)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Init");
+        Original_D3D12_Init_Ext = (PFN_Hook_D3D12_Init_Ext) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Init_Ext");
+        Original_D3D12_Init_ProjectID = (PFN_Hook_D3D12_Init_ProjectID) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Init_ProjectID");
+        Original_D3D12_Init_with_ProjectID = (decltype(Original_D3D12_Init_with_ProjectID)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Init_with_ProjectID");
+        Original_D3D12_Shutdown = (decltype(Original_D3D12_Shutdown)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Shutdown");
+        Original_D3D12_Shutdown1 = (decltype(Original_D3D12_Shutdown1)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_Shutdown1");
+        Original_D3D12_CreateFeature = (decltype(Original_D3D12_CreateFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_CreateFeature");
+        Original_D3D12_ReleaseFeature = (decltype(Original_D3D12_ReleaseFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_ReleaseFeature");
+        Original_D3D12_EvaluateFeature = (decltype(Original_D3D12_EvaluateFeature)) getProcAddress(nvngx, "NVSDK_NGX_D3D12_EvaluateFeature");
+        Original_D3D12_EvaluateFeature_C = (PFN_D3D12_EvaluateFeature_C) getProcAddress(nvngx, "NVSDK_NGX_D3D12_EvaluateFeature_C");
+    }
 
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
+    auto detours = GetNgxApiDetours();
+    const bool hasHooks = std::any_of(detours.begin(), detours.end(), [](const auto& hook) { return *hook.original != nullptr; });
+    if (!hasHooks)
+        return;
 
-        if (Original_D3D11_GetFeatureRequirements != nullptr)
-            DetourAttach(&(PVOID&) Original_D3D11_GetFeatureRequirements, Hooked_Dx11_GetFeatureRequirements);
-
-        if (Original_D3D12_GetFeatureRequirements != nullptr)
-            DetourAttach(&(PVOID&) Original_D3D12_GetFeatureRequirements, Hooked_Dx12_GetFeatureRequirements);
-
-        if (Original_Vulkan_GetFeatureRequirements != nullptr)
-            DetourAttach(&(PVOID&) Original_Vulkan_GetFeatureRequirements, Hooked_Vulkan_GetFeatureRequirements);
-
-        auto detourResult = DetourTransactionCommit();
-        if (detourResult != NO_ERROR)
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    bool attachOk = true;
+    for (auto& hook : detours)
+    {
+        if (*hook.original == nullptr)
+            continue;
+        const LONG result = DetourAttach(hook.original, hook.replacement);
+        if (result != NO_ERROR)
         {
-            LOG_ERROR("Failed to hook NVSDK_NGX_XXXXXX_GetFeatureRequirements: {:X}", detourResult);
-            Original_D3D11_GetFeatureRequirements = nullptr;
-            Original_D3D12_GetFeatureRequirements = nullptr;
-            Original_Vulkan_GetFeatureRequirements = nullptr;
+            LOG_ERROR("Failed to attach NGX hook {}: {:X}", hook.name, result);
+            *hook.original = nullptr;
+            attachOk = false;
         }
     }
+
+    const LONG commitResult = DetourTransactionCommit();
+    if (commitResult != NO_ERROR)
+    {
+        LOG_ERROR("Failed to install NGX API hooks: commit={:X}, attachOk={}", commitResult, attachOk);
+        for (auto& hook : detours)
+            *hook.original = nullptr;
+        NgxRoutingHooksInstalled = false;
+        return;
+    }
+    if (!attachOk)
+        LOG_WARN("Some NGX exports could not be hooked; continuing with the hooks that installed successfully");
+
+    NgxRoutingHooksInstalled = routeNgxCalls &&
+        (Original_D3D11_CreateFeature || Original_D3D11_EvaluateFeature || Original_D3D11_EvaluateFeature_C ||
+         Original_D3D12_CreateFeature || Original_D3D12_EvaluateFeature || Original_D3D12_EvaluateFeature_C);
 }
 
 inline static void UnhookApis()
 {
     NvApiHooks::Unhook();
+    auto detours = GetNgxApiDetours();
+    if (std::none_of(detours.begin(), detours.end(), [](const auto& hook) { return *hook.original != nullptr; }))
+        return;
 
-    if (Original_D3D11_GetFeatureRequirements != nullptr || Original_D3D12_GetFeatureRequirements != nullptr)
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    bool detachOk = true;
+    for (auto& hook : detours)
     {
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
-
-        if (Original_D3D11_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_D3D11_GetFeatureRequirements, Hooked_Dx11_GetFeatureRequirements);
-
-        if (Original_D3D12_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_D3D12_GetFeatureRequirements, Hooked_Dx12_GetFeatureRequirements);
-
-        if (Original_Vulkan_GetFeatureRequirements != nullptr)
-            DetourDetach(&(PVOID&) Original_Vulkan_GetFeatureRequirements, Hooked_Vulkan_GetFeatureRequirements);
-
-        auto detourResult = DetourTransactionCommit();
-        if (detourResult != NO_ERROR)
+        if (*hook.original == nullptr)
+            continue;
+        const LONG result = DetourDetach(hook.original, hook.replacement);
+        if (result != NO_ERROR)
         {
-            LOG_ERROR("Failed to unhook NVSDK_NGX_XXXXXX_GetFeatureRequirements: {:X}", detourResult);
-        }
-        else
-        {
-            Original_D3D11_GetFeatureRequirements = nullptr;
-            Original_D3D12_GetFeatureRequirements = nullptr;
-            Original_Vulkan_GetFeatureRequirements = nullptr;
+            LOG_ERROR("Failed to detach NGX hook {}: {:X}", hook.name, result);
+            detachOk = false;
         }
     }
+
+    const LONG commitResult = DetourTransactionCommit();
+    if (commitResult != NO_ERROR || !detachOk)
+    {
+        LOG_ERROR("Failed to unhook NVSDK_NGX exports: commit={:X}, detachOk={}", commitResult, detachOk);
+        return;
+    }
+    for (auto& hook : detours)
+        *hook.original = nullptr;
+    NgxRoutingHooksInstalled = false;
+    NgxApiHookAttempted = false;
 }
 
 #pragma endregion
@@ -370,6 +502,7 @@ struct NvngxModule
     PFN_D3D11_ReleaseFeature D3D11_ReleaseFeature = nullptr;
     PFN_D3D11_GetFeatureRequirements D3D11_GetFeatureRequirements = nullptr;
     PFN_D3D11_EvaluateFeature D3D11_EvaluateFeature = nullptr;
+    PFN_D3D11_EvaluateFeature_C D3D11_EvaluateFeature_C = nullptr;
 
     PFN_D3D12_Init D3D12_Init = nullptr;
     PFN_D3D12_Init_ProjectID D3D12_Init_ProjectID = nullptr;
@@ -385,6 +518,7 @@ struct NvngxModule
     PFN_D3D12_ReleaseFeature D3D12_ReleaseFeature = nullptr;
     PFN_D3D12_GetFeatureRequirements D3D12_GetFeatureRequirements = nullptr;
     PFN_D3D12_EvaluateFeature D3D12_EvaluateFeature = nullptr;
+    PFN_D3D12_EvaluateFeature_C D3D12_EvaluateFeature_C = nullptr;
 
     PFN_VULKAN_RequiredExtensions VULKAN_RequiredExtensions = nullptr;
     PFN_VULKAN_Init VULKAN_Init = nullptr;
@@ -531,6 +665,8 @@ class NVNGXProxy
                     _module.dll, "NVSDK_NGX_D3D11_GetFeatureRequirements");
             _module.D3D11_EvaluateFeature = (PFN_D3D11_EvaluateFeature) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_D3D11_EvaluateFeature");
+            _module.D3D11_EvaluateFeature_C = (PFN_D3D11_EvaluateFeature_C)
+                KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D11_EvaluateFeature_C");
 
             _module.D3D12_Init =
                 (PFN_D3D12_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D12_Init");
@@ -562,6 +698,34 @@ class NVNGXProxy
                     _module.dll, "NVSDK_NGX_D3D12_GetFeatureRequirements");
             _module.D3D12_EvaluateFeature = (PFN_D3D12_EvaluateFeature) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_D3D12_EvaluateFeature");
+            _module.D3D12_EvaluateFeature_C = (PFN_D3D12_EvaluateFeature_C)
+                KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D12_EvaluateFeature_C");
+
+            // GetProcAddress returns the detoured entrypoint. Internal passthrough must use Detours'
+            // trampoline, otherwise a game call would re-enter this shim recursively.
+            if (Original_D3D11_Init) _module.D3D11_Init = Original_D3D11_Init;
+            if (Original_D3D11_Init_Ext) _module.D3D11_Init_Ext = Original_D3D11_Init_Ext;
+            if (Original_D3D11_Init_ProjectID) _module.D3D11_Init_ProjectID = Original_D3D11_Init_ProjectID;
+            if (Original_D3D11_Shutdown) _module.D3D11_Shutdown = Original_D3D11_Shutdown;
+            if (Original_D3D11_Shutdown1) _module.D3D11_Shutdown1 = Original_D3D11_Shutdown1;
+            if (Original_D3D11_CreateFeature) _module.D3D11_CreateFeature = Original_D3D11_CreateFeature;
+            if (Original_D3D11_ReleaseFeature) _module.D3D11_ReleaseFeature = Original_D3D11_ReleaseFeature;
+            if (Original_D3D11_EvaluateFeature)
+                _module.D3D11_EvaluateFeature = (PFN_D3D11_EvaluateFeature)Original_D3D11_EvaluateFeature;
+            if (Original_D3D11_EvaluateFeature_C)
+                _module.D3D11_EvaluateFeature_C = Original_D3D11_EvaluateFeature_C;
+
+            if (Original_D3D12_Init) _module.D3D12_Init = Original_D3D12_Init;
+            if (Original_D3D12_Init_Ext) _module.D3D12_Init_Ext = Original_D3D12_Init_Ext;
+            if (Original_D3D12_Init_ProjectID) _module.D3D12_Init_ProjectID = Original_D3D12_Init_ProjectID;
+            if (Original_D3D12_Shutdown) _module.D3D12_Shutdown = Original_D3D12_Shutdown;
+            if (Original_D3D12_Shutdown1) _module.D3D12_Shutdown1 = Original_D3D12_Shutdown1;
+            if (Original_D3D12_CreateFeature) _module.D3D12_CreateFeature = Original_D3D12_CreateFeature;
+            if (Original_D3D12_ReleaseFeature) _module.D3D12_ReleaseFeature = Original_D3D12_ReleaseFeature;
+            if (Original_D3D12_EvaluateFeature)
+                _module.D3D12_EvaluateFeature = (PFN_D3D12_EvaluateFeature)Original_D3D12_EvaluateFeature;
+            if (Original_D3D12_EvaluateFeature_C)
+                _module.D3D12_EvaluateFeature_C = Original_D3D12_EvaluateFeature_C;
 
             _module.VULKAN_RequiredExtensions = (PFN_VULKAN_RequiredExtensions) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_VULKAN_RequiredExtensions");
@@ -643,6 +807,26 @@ class NVNGXProxy
 
     static HMODULE NVNGXModule() { return _module.dll; }
     static std::wstring NVNGXModule_Path() { return _module.filePath; }
+
+    struct ApiHookStatus
+    {
+        bool moduleLoaded = false;
+        bool routingHooksInstalled = false;
+        bool d3d11Create = false;
+        bool d3d11Evaluate = false;
+        bool d3d11EvaluateC = false;
+        bool d3d12Create = false;
+        bool d3d12Evaluate = false;
+        bool d3d12EvaluateC = false;
+    };
+
+    static ApiHookStatus GetApiHookStatus()
+    {
+        return { _module.dll != nullptr, NgxRoutingHooksInstalled, Original_D3D11_CreateFeature != nullptr,
+                 Original_D3D11_EvaluateFeature != nullptr, Original_D3D11_EvaluateFeature_C != nullptr,
+                 Original_D3D12_CreateFeature != nullptr, Original_D3D12_EvaluateFeature != nullptr,
+                 Original_D3D12_EvaluateFeature_C != nullptr };
+    }
 
     static bool IsNVNGXInited()
     {
@@ -734,6 +918,13 @@ class NVNGXProxy
             return nullptr;
 
         return _module.D3D11_EvaluateFeature;
+    }
+
+    static PFN_D3D11_EvaluateFeature_C D3D11_EvaluateFeature_C()
+    {
+        if (!_dx11Inited)
+            return nullptr;
+        return _module.D3D11_EvaluateFeature_C;
     }
 
     static PFN_D3D11_ReleaseFeature D3D11_ReleaseFeature()
@@ -844,6 +1035,13 @@ class NVNGXProxy
             return nullptr;
 
         return _module.D3D12_EvaluateFeature;
+    }
+
+    static PFN_D3D12_EvaluateFeature_C D3D12_EvaluateFeature_C()
+    {
+        if (!_dx12Inited)
+            return nullptr;
+        return _module.D3D12_EvaluateFeature_C;
     }
 
     static PFN_D3D12_ReleaseFeature D3D12_ReleaseFeature()

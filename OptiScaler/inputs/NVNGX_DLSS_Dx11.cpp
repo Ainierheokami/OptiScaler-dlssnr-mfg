@@ -8,6 +8,7 @@
 
 #include "NVNGX_DLSS.h"
 #include "NVNGX_Parameter.h"
+#include "NgxFeatureRegistry.h"
 #include "proxies/NVNGX_Proxy.h"
 
 #include <with_dx12/with_dx12.h>
@@ -19,6 +20,7 @@
 
 static ID3D11Device* D3D11Device = nullptr;
 static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx11>> Dx11Contexts;
+static NgxFeatureRegistry& HandleToFeature = NgxFeatureRegistry::Dx11();
 static int evalCounter = 0;
 static bool shutdown = false;
 static bool _skipInit = false;
@@ -511,6 +513,42 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_GetScratchBufferSize(NVSDK_NGX_Fe
     return NVSDK_NGX_Result_Success;
 }
 
+namespace
+{
+thread_local PFN_NVSDK_NGX_ProgressCallback_C g_d3d11CProgressCallback = nullptr;
+
+void NVSDK_CONV AdaptD3D11CProgressCallback(float progress, bool& shouldCancel)
+{
+    if (g_d3d11CProgressCallback != nullptr)
+        g_d3d11CProgressCallback(progress, &shouldCancel);
+}
+
+struct ScopedD3D11CProgressCallback
+{
+    PFN_NVSDK_NGX_ProgressCallback_C previous;
+
+    explicit ScopedD3D11CProgressCallback(PFN_NVSDK_NGX_ProgressCallback_C callback)
+        : previous(g_d3d11CProgressCallback)
+    {
+        g_d3d11CProgressCallback = callback;
+    }
+
+    ~ScopedD3D11CProgressCallback() { g_d3d11CProgressCallback = previous; }
+};
+}
+
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature_C(
+    ID3D11DeviceContext* InDevCtx, const NVSDK_NGX_Handle* InFeatureHandle,
+    const NVSDK_NGX_Parameter* InParameters, PFN_NVSDK_NGX_ProgressCallback_C InCallback)
+{
+    // NGX's C entrypoint is a const view of the same parameter interface. The non-C shim needs a
+    // temporary mutable view for pre-SR resource substitution and restores it before returning.
+    ScopedD3D11CProgressCallback callbackScope(InCallback);
+    return NVSDK_NGX_D3D11_EvaluateFeature(
+        InDevCtx, InFeatureHandle, const_cast<NVSDK_NGX_Parameter*>(InParameters),
+        InCallback != nullptr ? AdaptD3D11CProgressCallback : nullptr);
+}
+
 #pragma endregion
 
 #pragma region NVSDK_NGX_D3D11 Feature
@@ -520,6 +558,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(ID3D11DeviceContext
                                                              NVSDK_NGX_Parameter* InParameters,
                                                              NVSDK_NGX_Handle** OutHandle)
 {
+    HandleToFeature.ObserveCreate();
+
     // FeatureId check
     if (InFeatureID != NVSDK_NGX_Feature_SuperSampling && InFeatureID != NVSDK_NGX_Feature_RayReconstruction)
     {
@@ -528,6 +568,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(ID3D11DeviceContext
         {
             auto result = NVNGXProxy::D3D11_CreateFeature()(InDevCtx, InFeatureID, InParameters, OutHandle);
             LOG_INFO("D3D11_CreateFeature result for ({0}): {1:X}", (int) InFeatureID, (UINT) result);
+            if (result == NVSDK_NGX_Result_Success && OutHandle != nullptr && *OutHandle != nullptr)
+                HandleToFeature.Record((*OutHandle)->Id, InFeatureID);
             return result;
         }
         else
@@ -592,6 +634,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_CreateFeature(ID3D11DeviceContext
 
     D3D11Device->Release();
 
+    HandleToFeature.Record((*OutHandle)->Id, InFeatureID);
+
     State::Instance().autoExposure.reset();
 
     if (deviceContext->ModuleLoaded() && deviceContext->Init(D3D11Device, InDevCtx, InParameters))
@@ -619,6 +663,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_ReleaseFeature(NVSDK_NGX_Handle* 
         if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::D3D11_ReleaseFeature() != nullptr)
         {
             auto result = NVNGXProxy::D3D11_ReleaseFeature()(InHandle);
+
+            if (result == NVSDK_NGX_Result_Success)
+                HandleToFeature.Forget(handleId);
 
             if (!shutdown)
                 LOG_INFO("D3D11_ReleaseFeature result for ({0}): {1:X}", handleId, (UINT) result);
@@ -656,6 +703,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_ReleaseFeature(NVSDK_NGX_Handle* 
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
     }
+
+    HandleToFeature.Forget(handleId);
 
     return NVSDK_NGX_Result_Success;
 }
@@ -695,6 +744,34 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_GetFeatureRequirements(
     return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
 }
 
+namespace
+{
+thread_local PFN_NVSDK_NGX_ProgressCallback g_d3d11CppProgressCallback = nullptr;
+
+void NVSDK_CONV AdaptD3D11ProgressCallbackToC(float progress, bool* shouldCancel)
+{
+    if (g_d3d11CppProgressCallback == nullptr)
+        return;
+    bool cancel = shouldCancel != nullptr && *shouldCancel;
+    g_d3d11CppProgressCallback(progress, cancel);
+    if (shouldCancel != nullptr)
+        *shouldCancel = cancel;
+}
+
+struct ScopedD3D11CppProgressCallback
+{
+    PFN_NVSDK_NGX_ProgressCallback previous;
+
+    explicit ScopedD3D11CppProgressCallback(PFN_NVSDK_NGX_ProgressCallback callback)
+        : previous(g_d3d11CppProgressCallback)
+    {
+        g_d3d11CppProgressCallback = callback;
+    }
+
+    ~ScopedD3D11CppProgressCallback() { g_d3d11CppProgressCallback = previous; }
+};
+}
+
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(ID3D11DeviceContext* InDevCtx,
                                                                const NVSDK_NGX_Handle* InFeatureHandle,
                                                                NVSDK_NGX_Parameter* InParameters,
@@ -718,12 +795,24 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(ID3D11DeviceConte
 
     State& state = State::Instance();
     auto handleId = InFeatureHandle->Id;
+    HandleToFeature.ObserveEvaluate(handleId);
     if (handleId < DLSS_MOD_ID_OFFSET)
     {
-        if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::D3D11_EvaluateFeature() != nullptr)
+        const auto nativeEvaluate = NVNGXProxy::D3D11_EvaluateFeature();
+        const auto nativeEvaluateC = NVNGXProxy::D3D11_EvaluateFeature_C();
+        if (Config::Instance()->DLSSEnabled.value_or_default() &&
+            (nativeEvaluate != nullptr || nativeEvaluateC != nullptr))
         {
             LOG_DEBUG("D3D11_EvaluateFeature for ({0})", handleId);
-            auto result = NVNGXProxy::D3D11_EvaluateFeature()(InDevCtx, InFeatureHandle, InParameters, InCallback);
+            NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
+            if (nativeEvaluate != nullptr)
+                result = nativeEvaluate(InDevCtx, InFeatureHandle, InParameters, InCallback);
+            else
+            {
+                ScopedD3D11CppProgressCallback callbackScope(InCallback);
+                result = nativeEvaluateC(InDevCtx, InFeatureHandle, InParameters,
+                                         InCallback != nullptr ? AdaptD3D11ProgressCallbackToC : nullptr);
+            }
             LOG_INFO("D3D11_EvaluateFeature result for ({0}): {1:X}", handleId, (UINT) result);
             return result;
         }

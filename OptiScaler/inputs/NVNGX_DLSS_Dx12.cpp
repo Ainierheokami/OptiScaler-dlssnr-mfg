@@ -28,7 +28,7 @@
 #include <misc/IdentifyGpu.h>
 
 static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>> Dx12Contexts;
-static NgxFeatureRegistry HandleToFeature;
+static NgxFeatureRegistry& HandleToFeature = NgxFeatureRegistry::Dx12();
 
 static ID3D12Device* D3D12Device = nullptr;
 static int evalCounter = 0;
@@ -717,6 +717,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
                                                              NVSDK_NGX_Handle** OutHandle)
 {
     LOG_FUNC();
+    HandleToFeature.ObserveCreate();
 
     if (!InCmdList)
     {
@@ -1039,6 +1040,34 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
     return evalSuccess ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;
 }
 
+namespace
+{
+thread_local PFN_NVSDK_NGX_ProgressCallback g_d3d12CppProgressCallback = nullptr;
+
+void NVSDK_CONV AdaptD3D12ProgressCallbackToC(float progress, bool* shouldCancel)
+{
+    if (g_d3d12CppProgressCallback == nullptr)
+        return;
+    bool cancel = shouldCancel != nullptr && *shouldCancel;
+    g_d3d12CppProgressCallback(progress, cancel);
+    if (shouldCancel != nullptr)
+        *shouldCancel = cancel;
+}
+
+struct ScopedD3D12CppProgressCallback
+{
+    PFN_NVSDK_NGX_ProgressCallback previous;
+
+    explicit ScopedD3D12CppProgressCallback(PFN_NVSDK_NGX_ProgressCallback callback)
+        : previous(g_d3d12CppProgressCallback)
+    {
+        g_d3d12CppProgressCallback = callback;
+    }
+
+    ~ScopedD3D12CppProgressCallback() { g_d3d12CppProgressCallback = previous; }
+};
+}
+
 /**
  * @brief Per-frame feature execution. Runs a feature (upscaler, framegen, etc.) on a given command list using a
  * preexisting feature instance referenced by a unique handle.
@@ -1061,12 +1090,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     }
 
     const uint32_t handleId = InFeatureHandle->Id;
+    const auto tracked = HandleToFeature.ObserveEvaluate(handleId);
     LOG_DEBUG("EvaluateFeature - Handle: {}, CmdList: {:p}", handleId, (void*) InCmdList);
 
     const State& state = State::Instance();
     const Config& cfg = *Config::Instance();
 
-    const auto tracked = HandleToFeature.Read(handleId);
     const auto feature = tracked.feature;
     bool nrUpscale = feature == NVSDK_NGX_Feature_SuperSampling ||
                      feature == NVSDK_NGX_Feature_RayReconstruction;
@@ -1162,7 +1191,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     // Native DLSS passthrough
     if (handleId < DLSS_MOD_ID_OFFSET)
     {
-        if (cfg.DLSSEnabled.value_or_default() && NVNGXProxy::D3D12_EvaluateFeature() != nullptr)
+        const auto nativeEvaluate = NVNGXProxy::D3D12_EvaluateFeature();
+        const auto nativeEvaluateC = NVNGXProxy::D3D12_EvaluateFeature_C();
+        if (cfg.DLSSEnabled.value_or_default() && (nativeEvaluate != nullptr || nativeEvaluateC != nullptr))
         {
             PreUpscaleNr preNr;
             LOG_DEBUG("Passthrough to native DLSS EvaluateFeature for handle {}", handleId);
@@ -1172,8 +1203,15 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             if (feature == NVSDK_NGX_Feature_SuperSampling)
                 preNr.run(InCmdList, InParameters);
 
-            NVSDK_NGX_Result result =
-                NVNGXProxy::D3D12_EvaluateFeature()(InCmdList, InFeatureHandle, InParameters, InCallback);
+            NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
+            if (nativeEvaluate != nullptr)
+                result = nativeEvaluate(InCmdList, InFeatureHandle, InParameters, InCallback);
+            else
+            {
+                ScopedD3D12CppProgressCallback callbackScope(InCallback);
+                result = nativeEvaluateC(InCmdList, InFeatureHandle, InParameters,
+                                         InCallback != nullptr ? AdaptD3D12ProgressCallbackToC : nullptr);
+            }
             LOG_DEBUG("Native DLSS EvaluateFeature result: 0x{:X}", (uint32_t) result);
 
             // Neural Rendering runs over what the upscaler just wrote, on the same list, so frame
@@ -1216,6 +1254,42 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 }
 
 #pragma endregion
+
+namespace
+{
+thread_local PFN_NVSDK_NGX_ProgressCallback_C g_d3d12CProgressCallback = nullptr;
+
+void NVSDK_CONV AdaptD3D12CProgressCallback(float progress, bool& shouldCancel)
+{
+    if (g_d3d12CProgressCallback != nullptr)
+        g_d3d12CProgressCallback(progress, &shouldCancel);
+}
+
+struct ScopedD3D12CProgressCallback
+{
+    PFN_NVSDK_NGX_ProgressCallback_C previous;
+
+    explicit ScopedD3D12CProgressCallback(PFN_NVSDK_NGX_ProgressCallback_C callback)
+        : previous(g_d3d12CProgressCallback)
+    {
+        g_d3d12CProgressCallback = callback;
+    }
+
+    ~ScopedD3D12CProgressCallback() { g_d3d12CProgressCallback = previous; }
+};
+}
+
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature_C(
+    ID3D12GraphicsCommandList* InCmdList, const NVSDK_NGX_Handle* InFeatureHandle,
+    const NVSDK_NGX_Parameter* InParameters, PFN_NVSDK_NGX_ProgressCallback_C InCallback)
+{
+    // NGX's C entrypoint is a const view of the same parameter interface. The non-C shim needs a
+    // temporary mutable view for pre-SR resource substitution and restores it before returning.
+    ScopedD3D12CProgressCallback callbackScope(InCallback);
+    return NVSDK_NGX_D3D12_EvaluateFeature(
+        InCmdList, InFeatureHandle, const_cast<NVSDK_NGX_Parameter*>(InParameters),
+        InCallback != nullptr ? AdaptD3D12CProgressCallback : nullptr);
+}
 
 #pragma region DLSS Buffer Size Call
 

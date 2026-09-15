@@ -17,12 +17,26 @@ int main()
     assert(!registry.Read(100).feature);
     registry.Record(100, NVSDK_NGX_Feature_RayReconstruction);
     registry.Record(200, NVSDK_NGX_Feature_FrameGeneration);
+    registry.ObserveCreate();
+    const auto observed = registry.ObserveEvaluate(100);
+    assert(observed.feature == NVSDK_NGX_Feature_RayReconstruction);
+    assert(observed.frameGenerationCreated);
+    registry.ObserveEvaluate(200);
+    registry.ObserveEvaluate(999); // An evaluate without a captured create is a hook-gap signal.
     assert(registry.Read(100).feature == NVSDK_NGX_Feature_RayReconstruction);
     assert(registry.Read(100).frameGenerationCreated);
+    auto activity = registry.ReadActivity();
+    assert(activity.createCalls == 1);
+    assert(activity.evaluateCalls == 3);
+    assert(activity.upscalerEvaluateCalls == 1);
+    assert(activity.unknownEvaluateCalls == 1);
     registry.Forget(200);
     assert(!registry.Read(100).frameGenerationCreated);
     registry.Forget(100);
     assert(!registry.Read(100).feature);
+    activity = registry.ReadActivity();
+    assert(activity.evaluateCalls == 3); // Diagnostics are cumulative across handle release.
+    assert(activity.upscalerEvaluateCalls == 1);
     registry.Record(100, NVSDK_NGX_Feature_SuperSampling);
     assert(registry.Read(100).feature == NVSDK_NGX_Feature_SuperSampling);
     std::thread writer([&] {

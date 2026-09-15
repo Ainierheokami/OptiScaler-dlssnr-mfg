@@ -4,6 +4,8 @@
 #include "DlssNr.h"
 #include "DlssNr_ExposureScan.h"
 #include "DlssNrNative.h"
+#include <inputs/NgxFeatureRegistry.h>
+#include <proxies/NVNGX_Proxy.h>
 
 
 #include <Config.h>
@@ -375,6 +377,9 @@ void RenderMenu(Config* config, float menuResScale)
         const char* vulkanWaiting = DlssNr::WaitingReasonVk();
         const bool vulkanFailed = vulkanFailure[0] != 0;
         const bool vulkanObserved = DlssNr::HasSeenUpscalerVk();
+        const auto dx11Activity = NgxFeatureRegistry::Dx11().ReadActivity();
+        const auto dx12Activity = NgxFeatureRegistry::Dx12().ReadActivity();
+        const auto ngxHooks = NVNGXProxy::GetApiHookStatus();
 
         // Turning the pass off does not release the model, so the feature handle stays alive and
         // IsRunning keeps answering yes. Reporting a cost from that was wrong in the way that matters
@@ -409,7 +414,59 @@ void RenderMenu(Config* config, float menuResScale)
             else if (showVulkan)
                 ImGui::TextUnformatted("Vulkan upscaler call seen; waiting for a valid input block.");
             else if (enabled)
-                ImGui::TextUnformatted("Waiting for a supported upscaler call (enter gameplay; DX11 needs dlss_12).");
+            {
+                const auto totalCreates = dx11Activity.createCalls + dx12Activity.createCalls;
+                const auto totalEvaluates = dx11Activity.evaluateCalls + dx12Activity.evaluateCalls;
+                const auto totalUpscalerEvaluates = dx11Activity.upscalerEvaluateCalls +
+                                                    dx12Activity.upscalerEvaluateCalls;
+
+                if (totalCreates == 0 && totalEvaluates == 0)
+                    ImGui::TextWrapped("%s", MENU_TEXT(
+                        "No DX11/DX12 NGX calls have reached OptiScaler yet. Enter gameplay; if this is a DX11 game, set Dx11Upscaler=dlss_12.",
+                        u8"\u76ee\u524d\u6ca1\u6709 DX11/DX12 NGX \u8c03\u7528\u8fdb\u5165 OptiScaler\u3002\u8bf7\u5148\u8fdb\u5165\u5b9e\u9645\u6e38\u620f\u753b\u9762\uff1b\u5982\u679c\u662f DX11 \u6e38\u620f\uff0c\u8bf7\u5c06 Dx11Upscaler \u8bbe\u4e3a dlss_12\u3002"));
+                else if (totalCreates > 0 && totalEvaluates == 0)
+                    ImGui::TextWrapped("%s", MENU_TEXT(
+                        "NGX feature creation was intercepted, but Evaluate has not run yet. Enter gameplay and wait for an upscaler frame.",
+                        u8"\u5df2\u62e6\u622a\u5230 NGX \u7279\u6027\u521b\u5efa\uff0c\u4f46\u5c1a\u672a\u53d1\u751f Evaluate \u8c03\u7528\u3002\u8bf7\u8fdb\u5165\u5b9e\u9645\u6e38\u620f\u753b\u9762\uff0c\u5e76\u7b49\u5f85\u653e\u5927\u5668\u5f00\u59cb\u5904\u7406\u5e27\u3002"));
+                else if (totalEvaluates > 0 && totalUpscalerEvaluates == 0)
+                    ImGui::TextWrapped("%s", MENU_TEXT(
+                        "NGX Evaluate calls were intercepted, but none matched a tracked Super Resolution/Ray Reconstruction handle. Check the log for an NGX module or handle mismatch.",
+                        u8"\u5df2\u62e6\u622a\u5230 NGX Evaluate \u8c03\u7528\uff0c\u4f46\u6ca1\u6709\u5339\u914d\u5230\u5df2\u8ffd\u8e2a\u7684\u8d85\u5206\u8fa8\u7387/\u5149\u7ebf\u91cd\u5efa\u53e5\u67c4\u3002\u8bf7\u68c0\u67e5\u65e5\u5fd7\u4e2d\u7684 NGX \u6a21\u5757\u6216\u53e5\u67c4\u4e0d\u5339\u914d\u4fe1\u606f\u3002"));
+                else
+                    ImGui::TextWrapped("%s", MENU_TEXT(
+                        "An upscaler Evaluate call was intercepted; Neural Rendering is waiting for a usable input block or model initialization.",
+                        u8"\u5df2\u62e6\u622a\u5230\u653e\u5927\u5668 Evaluate \u8c03\u7528\uff1bNeural Rendering \u6b63\u5728\u7b49\u5f85\u53ef\u7528\u8f93\u5165\uff0c\u6216\u7b49\u5f85\u6a21\u578b\u521d\u59cb\u5316\u5b8c\u6210\u3002"));
+
+                ImGui::TextDisabled(MENU_TEXT(
+                    "NGX calls: DX11 create %llu / evaluate %llu; DX12 create %llu / evaluate %llu.",
+                    u8"NGX \u8c03\u7528\uff1aDX11 \u521b\u5efa %llu / \u8bc4\u4f30 %llu\uff1bDX12 \u521b\u5efa %llu / \u8bc4\u4f30 %llu\u3002"),
+                    static_cast<unsigned long long>(dx11Activity.createCalls),
+                    static_cast<unsigned long long>(dx11Activity.evaluateCalls),
+                    static_cast<unsigned long long>(dx12Activity.createCalls),
+                    static_cast<unsigned long long>(dx12Activity.evaluateCalls));
+
+                if (ngxHooks.moduleLoaded)
+                    ImGui::TextDisabled(MENU_TEXT(
+                        "Native NGX hooks (routing %s): DX11 Create %s, Evaluate %s/%s; DX12 Create %s, Evaluate %s/%s.",
+                        u8"\u539f\u751f NGX \u94a9\u5b50\uff08\u8def\u7531 %s\uff09\uff1aDX11 \u521b\u5efa %s\u3001\u8bc4\u4f30 %s/%s\uff1bDX12 \u521b\u5efa %s\u3001\u8bc4\u4f30 %s/%s\u3002"),
+                        ngxHooks.routingHooksInstalled ? MENU_TEXT("active", u8"\u5df2\u542f\u7528")
+                                                      : MENU_TEXT("inactive", u8"\u672a\u542f\u7528"),
+                        ngxHooks.d3d11Create ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
+                        ngxHooks.d3d11Evaluate ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
+                        ngxHooks.d3d11EvaluateC ? MENU_TEXT("C on", u8"C \u7248\u5df2\u63a5\u7ba1") : MENU_TEXT("C off", u8"C \u7248\u672a\u63a5\u7ba1"),
+                        ngxHooks.d3d12Create ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
+                        ngxHooks.d3d12Evaluate ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
+                        ngxHooks.d3d12EvaluateC ? MENU_TEXT("C on", u8"C \u7248\u5df2\u63a5\u7ba1") : MENU_TEXT("C off", u8"C \u7248\u672a\u63a5\u7ba1"));
+                else
+                    ImGui::TextDisabled("%s", MENU_TEXT("Native NGX module has not been loaded.",
+                                                         u8"\u539f\u751f NGX \u6a21\u5757\u5c1a\u672a\u52a0\u8f7d\u3002"));
+
+                if (dx11Activity.createCalls > 0 &&
+                    config->Dx11Upscaler.value_or_default() != Upscaler::DLSS_on12)
+                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                        "This DX11 path is not using dlss_12. DLSS-NR requires the D3D11-on-12 DLSS backend.",
+                        u8"\u5f53\u524d DX11 \u8def\u5f84\u672a\u4f7f\u7528 dlss_12\u3002DLSS-NR \u9700\u8981 D3D11-on-12 DLSS \u540e\u7aef\u3002"));
+            }
         }
         else
         {
