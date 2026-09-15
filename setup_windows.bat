@@ -231,6 +231,20 @@ if errorlevel 9 (
     set selectedFilename="dxgi.dll"
 )
 
+REM Wuthering Waves is listed as compatible with dxgi.dll or winmm.dll, not the d3d12.dll proxy path.
+if exist "Client-Win64-Shipping.exe" if /i %selectedFilename%=="d3d12.dll" (
+    if /i "!INSTALL_LANG!"=="zh" (
+        echo 检测到鸣潮客户端（Client-Win64-Shipping.exe）。
+        echo 该游戏的兼容清单建议使用 dxgi.dll 或 winmm.dll。
+        echo 安装器将把 d3d12.dll 选择改为推荐的 dxgi.dll。
+    ) else (
+        echo Detected the Wuthering Waves client ^(Client-Win64-Shipping.exe^).
+        echo Its compatibility list recommends dxgi.dll or winmm.dll.
+        echo Switching the selected d3d12.dll proxy to dxgi.dll.
+    )
+    set selectedFilename="dxgi.dll"
+)
+
 if exist %selectedFilename% (
     echo.
     if /i "!INSTALL_LANG!"=="zh" (
