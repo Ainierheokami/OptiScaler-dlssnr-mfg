@@ -27,15 +27,12 @@ echo.
 echo Select installer language / 选择安装程序语言:
 echo [1] English
 echo [2] 简体中文
-set /p "installerLanguageChoice=Enter 1 or 2 / 输入 1 或 2: "
-if "%installerLanguageChoice%"=="1" (
-    set "INSTALL_LANG=en"
-) else if "%installerLanguageChoice%"=="2" (
+echo Press 1 or 2 / 按 1 或 2（无需回车）:
+choice /c 12 /n
+if errorlevel 2 (
     set "INSTALL_LANG=zh"
 ) else (
-    echo Invalid choice / 选择无效，请输入 1 或 2。
-    echo.
-    goto selectInstallerLanguage
+    set "INSTALL_LANG=en"
 )
 echo.
 
@@ -74,21 +71,18 @@ if /i "!INSTALL_LANG!"=="zh" (
     echo 选择安装后游戏内菜单语言:
     echo [1] English
     echo [2] 简体中文
-    set /p "appLanguageChoice=输入 1 或 2: "
+    echo 按 1 或 2（无需回车）:
 ) else (
     echo Choose the in-game menu language after installation:
     echo [1] English
     echo [2] Simplified Chinese
-    set /p "appLanguageChoice=Enter 1 or 2: "
+    echo Press 1 or 2 ^(no Enter needed^):
 )
-if "!appLanguageChoice!"=="1" (
-    set "OPTI_MENU_LANGUAGE=0"
-) else if "!appLanguageChoice!"=="2" (
+choice /c 12 /n
+if errorlevel 2 (
     set "OPTI_MENU_LANGUAGE=1"
 ) else (
-    if /i "!INSTALL_LANG!"=="zh" (echo 选择无效，请输入 1 或 2。) else echo Invalid choice. Enter 1 or 2.
-    set "appLanguageChoice="
-    goto selectAppLanguage
+    set "OPTI_MENU_LANGUAGE=0"
 )
 
 REM Check if old pre-0.9 additional files exist, along with an existing Opti installation
@@ -121,14 +115,16 @@ if "!OLD_FILES_FOUND!"=="1" (
         echo 是否删除上面列出的旧版文件？
         echo [1] 是
         echo [2] 否
-        set /p "USER_CHOICE=输入 1 或 2: "
+        echo 按 1 或 2（无需回车）:
     ) else (
         echo These files may conflict with this version. NVIDIA files not identified as OptiScaler are kept.
         echo Delete the listed old OptiScaler files?
         echo [1] Yes
         echo [2] No
-        set /p "USER_CHOICE=Enter 1 or 2: "
+        echo Press 1 or 2 ^(no Enter needed^):
     )
+    choice /c 12 /n
+    if errorlevel 2 (set "USER_CHOICE=2") else set "USER_CHOICE=1"
     echo.
     if /i "!USER_CHOICE!"=="1" (
         if exist OptiScaler.asi (
@@ -163,22 +159,19 @@ if exist ".\Engine" (
         echo 是否仍在当前文件夹继续安装？
         echo [1] 是
         echo [2] 否
-        set /p "continueChoice=输入 1 或 2: "
+        echo 按 1 或 2（无需回车）:
     ) else (
         echo Found an Engine folder. For Unreal Engine games, extract to #CODENAME#\Binaries\Win64, not Engine.
         echo Continue installation in this folder?
         echo [1] Yes
         echo [2] No
-        set /p "continueChoice=Enter 1 or 2: "
+        echo Press 1 or 2 ^(no Enter needed^):
     )
-	echo.
-    set continueChoice=!continueChoice: =!
+    choice /c 12 /n
 
-    if "!continueChoice!"=="1" (
-        goto selectFilename
-    )
+    if errorlevel 2 goto end
 
-    goto end
+    goto selectFilename
 )
 
 REM Prompt user to select a filename for OptiScaler
@@ -202,33 +195,29 @@ echo  [7] winhttp.dll
 echo  [8] OptiScaler.asi
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
-    set /p "filenameChoice=输入 1-8（直接回车使用默认项）: "
+    echo [0] 使用默认 dxgi.dll
+    echo 按 0-8 中的一个数字（无需回车）:
 ) else (
-    set /p "filenameChoice=Enter 1-8 (or press Enter for default): "
+    echo [0] Use the default dxgi.dll
+    echo Press one number from 0-8 ^(no Enter needed^):
 )
-
-if "%filenameChoice%"=="" (
-    set selectedFilename="dxgi.dll"
-) else if "%filenameChoice%"=="1" (
-    set selectedFilename="dxgi.dll"
-) else if "%filenameChoice%"=="2" (
-    set selectedFilename="winmm.dll"
-) else if "%filenameChoice%"=="3" (
-    set selectedFilename="version.dll"
-) else if "%filenameChoice%"=="4" (
-    set selectedFilename="dbghelp.dll"
-) else if "%filenameChoice%"=="5" (
-    set selectedFilename="d3d12.dll"
-) else if "%filenameChoice%"=="6" (
-    set selectedFilename="wininet.dll"
-) else if "%filenameChoice%"=="7" (
-    set selectedFilename="winhttp.dll"
-) else if "%filenameChoice%"=="8" (
+choice /c 012345678 /n
+if errorlevel 9 (
     set selectedFilename="OptiScaler.asi"
+) else if errorlevel 8 (
+    set selectedFilename="winhttp.dll"
+) else if errorlevel 7 (
+    set selectedFilename="wininet.dll"
+) else if errorlevel 6 (
+    set selectedFilename="d3d12.dll"
+) else if errorlevel 5 (
+    set selectedFilename="dbghelp.dll"
+) else if errorlevel 4 (
+    set selectedFilename="version.dll"
+) else if errorlevel 3 (
+    set selectedFilename="winmm.dll"
 ) else (
-    if /i "!INSTALL_LANG!"=="zh" (echo 选择无效，请输入 1-8。) else echo Invalid choice. Please select a valid option.
-    echo.
-    goto selectFilename
+    set selectedFilename="dxgi.dll"
 )
 
 if exist %selectedFilename% (
@@ -238,22 +227,17 @@ if exist %selectedFilename% (
         echo 覆盖该文件？
         echo [1] 是
         echo [2] 否
-        set /p "overwriteChoice=输入 1 或 2: "
+        echo 按 1 或 2（无需回车）:
     ) else (
         echo WARNING: %selectedFilename% already exists in this folder.
         echo Overwrite it?
         echo [1] Yes
         echo [2] No
-        set /p "overwriteChoice=Enter 1 or 2: "
+        echo Press 1 or 2 ^(no Enter needed^):
     )
-    set overwriteChoice=!overwriteChoice: =!
-    
-    echo.
-    if "!overwriteChoice!"=="1" (
-        goto checkWine
-    )
-
-    goto selectFilename
+    choice /c 12 /n
+    if errorlevel 2 goto selectFilename
+    goto checkWine
 )
 
 REM Wine doesn't support powershell
@@ -306,16 +290,12 @@ echo.
 
 :gpuPrompt
 if /i "!INSTALL_LANG!"=="zh" (
-    if "%isNvidia%"=="true" (set /p "gpuChoice=输入 1 或 2（检测到 NVIDIA）: ") else set /p "gpuChoice=输入 1 或 2（检测到 AMD / Intel）: "
+    if "%isNvidia%"=="true" (echo 按 1 或 2 选择显卡（检测到 NVIDIA，无需回车）:) else echo 按 1 或 2 选择显卡（检测到 AMD / Intel，无需回车）:
 ) else (
-    if "%isNvidia%"=="true" (set /p "gpuChoice=Enter 1 or 2 (NVIDIA detected): ") else set /p "gpuChoice=Enter 1 or 2 (AMD/Intel detected): "
+    if "%isNvidia%"=="true" (echo Press 1 or 2 ^(NVIDIA detected; no Enter needed^):) else echo Press 1 or 2 ^(AMD/Intel detected; no Enter needed^):
 )
-
-if "%gpuChoice%"=="1" goto gpuValid
-if "%gpuChoice%"=="2" goto gpuValid
-if /i "!INSTALL_LANG!"=="zh" (echo 输入无效，请输入 1 或 2。) else echo Invalid input. Please enter 1 or 2.
-echo.
-goto gpuPrompt
+choice /c 12 /n
+set "gpuChoice=%errorlevel%"
 
 :gpuValid
 
@@ -331,14 +311,16 @@ if /i "!INSTALL_LANG!"=="zh" (
     echo 之后可在 OptiScaler.ini 中将 Dxgi 设为 false 关闭伪装。
     echo [1] 是
     echo [2] 否
-    set /p "enablingSpoofing=输入 1 或 2（直接回车默认是）: "
+    echo 按 1 或 2（无需回车）:
 ) else (
     echo Try replacing DLSS inputs with FSR/XeSS? This enables Nvidia spoofing, required for DLSS-FG and Reflex-^>AL2.
     echo Later, set Dxgi=false in OptiScaler.ini to disable spoofing.
     echo [1] Yes
     echo [2] No
-    set /p "enablingSpoofing=Enter 1 or 2 (press Enter for Yes): "
+    echo Press 1 or 2 ^(no Enter needed^):
 )
+choice /c 12 /n
+set "enablingSpoofing=%errorlevel%"
 
 if "%enablingSpoofing%"=="2" (
     if not exist "%configFile%" (
@@ -369,14 +351,16 @@ if defined foundOptiPatcher (
         echo 如果当前版本运行正常，建议保留。是否重新下载？
         echo [1] 是
         echo [2] 否
-        set /p "optiRedownload=输入 1 或 2: "
+        echo 按 1 或 2（无需回车）:
     ) else (
         echo OptiPatcher found: !foundOptiPatcher!
         echo Keep it if the current version works. Download it again?
         echo [1] Yes
         echo [2] No
-        set /p "optiRedownload=Enter 1 or 2: "
+        echo Press 1 or 2 ^(no Enter needed^):
     )
+    choice /c 12 /n
+    set "optiRedownload=!errorlevel!"
         
     if /i "!optiRedownload!"=="1" (
         echo.
@@ -423,16 +407,17 @@ if "!OPTI_MATCH!"=="YES" (
         echo 下载 OptiPatcher.asi？
         echo [1] 是
         echo [2] 否
-        set /p "downloadOptiPatcher=输入 1 或 2: "
+        echo 按 1 或 2（无需回车）:
     ) else (
         echo OptiPatcher support detected.
         echo It can unlock DLSS / DLSS-FG inputs in supported games without spoofing overhead.
         echo Download OptiPatcher.asi?
         echo [1] Yes
         echo [2] No
-        set /p "downloadOptiPatcher=Enter 1 or 2: "
+        echo Press 1 or 2 ^(no Enter needed^):
     )
-    set downloadOptiPatcher=!downloadOptiPatcher: =!
+    choice /c 12 /n
+    set "downloadOptiPatcher=!errorlevel!"
     
     if "!downloadOptiPatcher!"=="1" (
         echo.

@@ -102,7 +102,7 @@ $files = @(
 )
 
 foreach ($f in $files) {
-    $fileSource = if ($f -in @("Remove_OptiScaler.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
+    $fileSource = if ($f -in @("setup_windows.bat", "Remove_OptiScaler.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
     if (-not (Test-Path -LiteralPath $fileSource)) { throw "Required package file is missing: $fileSource" }
     Copy-Item -LiteralPath $fileSource -Destination "$stage\$f" -Force
 }

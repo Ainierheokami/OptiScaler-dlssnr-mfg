@@ -14,11 +14,10 @@ cls
 echo Select uninstaller language / 选择卸载程序语言:
 echo [1] English
 echo [2] 简体中文
-set /p "languageChoice=Enter 1 or 2 / 输入 1 或 2: "
-if "%languageChoice%"=="1" goto languageEnglish
-if "%languageChoice%"=="2" goto languageChinese
-echo Invalid choice / 选择无效。
-goto chooseLanguage
+echo Press 1 or 2 / 按 1 或 2（无需回车）:
+choice /c 12 /n
+if errorlevel 2 goto languageChinese
+goto languageEnglish
 
 :languageEnglish
 set "UI_LANG=en"
@@ -34,16 +33,22 @@ if "%UI_LANG%"=="zh" (
     echo [1] 完全清理：删除程序文件、OptiScaler.ini、日志和多帧生成配置
     echo [2] 卸载程序文件，但保留配置和日志
     echo [3] 取消
-    set /p "removeChoice=输入 1、2 或 3: "
+    echo 按 1、2 或 3（无需回车）:
 ) else (
     echo Remove OptiScaler from this game folder.
     echo [1] Full cleanup: remove program files, OptiScaler.ini, logs and MFG settings
     echo [2] Remove program files but keep settings and logs
     echo [3] Cancel
-    set /p "removeChoice=Enter 1, 2 or 3: "
+    echo Press 1, 2 or 3 ^(no Enter needed^):
+)
+choice /c 123 /n
+if errorlevel 3 goto cancelled
+if errorlevel 2 (
+    set "removeChoice=2"
+) else (
+    set "removeChoice=1"
 )
 if "%removeChoice%"=="3" goto cancelled
-if not "%removeChoice%"=="1" if not "%removeChoice%"=="2" goto chooseRemoval
 
 echo.
 if "%UI_LANG%"=="zh" (
