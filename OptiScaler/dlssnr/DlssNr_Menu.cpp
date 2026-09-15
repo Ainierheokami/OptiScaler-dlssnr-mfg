@@ -33,7 +33,7 @@ static void HelpMarker(const char* tip)
     {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
-        ImGui::TextUnformatted(tip);
+        ImGui::TextUnformatted(MenuText::Translate(tip));
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
@@ -136,11 +136,16 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
             config->DlssNrEnabled = enabled;
 
-        HelpMarker("Synthesises detail in the upscaler's frame, before frame generation sees it."
-                   "\n\nNeeds two similarly named files beside OptiScaler, one character apart:"
-                   "\n  nvngx_dlssnr.dll       NVIDIA's model (~165 MB) -- you supply it"
-                   "\n  nvngx.dll_dlssnr.dll   the forwarder (~13 KB) -- ships in this package"
-                   "\nUndocumented and driven directly, so none of this is officially supported.");
+        HelpMarker(MENU_TEXT("Synthesises detail in the upscaler's frame, before frame generation sees it."
+                             "\n\nNeeds two similarly named files beside OptiScaler, one character apart:"
+                             "\n  nvngx_dlssnr.dll       NVIDIA's model (~165 MB) -- you supply it"
+                             "\n  nvngx.dll_dlssnr.dll   the forwarder (~13 KB) -- ships in this package"
+                             "\nUndocumented and driven directly, so none of this is officially supported.",
+                             u8"\u5728\u8d85\u5206\u8fa8\u7387\u5668\u8f93\u51fa\u7684\u753b\u9762\u4e2d\u5408\u6210\u7ec6\u8282\uff0c\u4f7f\u5e27\u751f\u6210\u4f7f\u7528\u5904\u7406\u540e\u7684\u753b\u9762\u3002"
+                             u8"\n\nOptiScaler \u76ee\u5f55\u4e2d\u9700\u8981\u4e24\u4e2a\u540d\u79f0\u76f8\u4f3c\u3001\u4ec5\u5dee\u4e00\u4e2a\u5b57\u7b26\u7684\u6587\u4ef6\uff1a"
+                             u8"\n  nvngx_dlssnr.dll       NVIDIA \u6a21\u578b\uff08\u7ea6 165 MB\uff0c\u9700\u81ea\u884c\u63d0\u4f9b\uff09"
+                             u8"\n  nvngx.dll_dlssnr.dll   \u8f6c\u53d1\u5668\uff08\u7ea6 13 KB\uff0c\u968f\u5305\u63d0\u4f9b\uff09"
+                             u8"\n\u8be5\u63a5\u53e3\u672a\u516c\u5f00\u6587\u6863\uff0c\u529f\u80fd\u901a\u8fc7\u76f4\u63a5\u8c03\u7528\u5b9e\u73b0\uff0c\u56e0\u6b64\u4e0d\u5c5e\u4e8e\u5b98\u65b9\u652f\u6301\u3002"));
 
         const auto activeFeature = State::Instance().currentFeature;
         const bool nativeDx12 = activeFeature == nullptr ||
@@ -160,7 +165,13 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailureVk();
         }
         ImGui::EndDisabled();
-        HelpMarker("Apply NR after the game has finished its lighting and effects. This may help with green noise.\nWorks with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\nIt can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.");
+        HelpMarker(MENU_TEXT(
+            "Apply NR after the game has finished its lighting and effects. This may help with green noise.\n"
+            "Works with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\n"
+            "It can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.",
+            u8"\u5728\u6e38\u620f\u5b8c\u6210\u5149\u7167\u548c\u7279\u6548\u540e\u5e94\u7528 NR\uff0c\u53ef\u80fd\u6709\u52a9\u4e8e\u51cf\u8f7b\u7eff\u8272\u566a\u70b9\u3002\n"
+            u8"\u9002\u7528\u4e8e\u539f\u751f DirectX 12 \u6e38\u620f\uff0c\u53ef\u5728\u542f\u7528\u6216\u5173\u95ed\u5e27\u751f\u6210\u65f6\u4f7f\u7528\uff08\u5305\u62ec SDR\u3001HDR10 \u548c scRGB\uff09\u3002\n"
+            u8"\u8fd9\u4e5f\u53ef\u80fd\u6539\u53d8 HUD \u548c\u83dc\u5355\u3002\u82e5\u8981\u66f4\u65e9\u751f\u6210\u4fee\u6539\uff0c\u8bf7\u542f\u7528\u201c\u5728\u8d85\u5206\u8fa8\u7387\u524d\u8fd0\u884c\u6a21\u578b\u201d\u3002"));
         if (finishedPicture && enabled)
         {
             if (!nativeDx12)
@@ -255,7 +266,13 @@ void RenderMenu(Config* config, float menuResScale)
                                 &residualAcrossRr))
                 config->DlssNrResidualAcrossRr = residualAcrossRr;
             ImGui::EndDisabled();
-            HelpMarker("Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\nRuns the model before SR but leaves the colour input untouched, then adds its edit back onto the RR+SR output so it survives RR's denoise.\nThe edit is carried as a motion-vector-reprojected temporal accumulator: the per-frame ray-trace noise averages out, the enhancement stays. Inert otherwise.");
+            HelpMarker(MENU_TEXT(
+                "Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\n"
+                "Runs the model before SR but leaves the colour input untouched, then adds its edit back onto the RR+SR output so it survives RR's denoise.\n"
+                "The edit is carried as a motion-vector-reprojected temporal accumulator: the per-frame ray-trace noise averages out, the enhancement stays. Inert otherwise.",
+                u8"\u4ec5\u5728\u542f\u7528\u201c\u8d85\u5206\u8fa8\u7387\u524d\u5e94\u7528\u201d\u4e14\u6e38\u620f\u542f\u7528 Ray Reconstruction \u65f6\u6709\u6548\u3002\n"
+                u8"\u6a21\u578b\u5728 SR \u524d\u8fd0\u884c\uff0c\u4f46\u4e0d\u4fee\u6539\u989c\u8272\u8f93\u5165\uff1b\u968f\u540e\u5c06\u4fee\u6539\u52a0\u56de RR+SR \u8f93\u51fa\uff0c\u4f7f\u5176\u4e0d\u88ab RR \u964d\u566a\u6d88\u9664\u3002\n"
+                u8"\u4fee\u6539\u4f1a\u901a\u8fc7\u8fd0\u52a8\u77e2\u91cf\u91cd\u6295\u5f71\u7684\u65f6\u95f4\u7d2f\u79ef\u5668\u8de8\u5e27\u4fdd\u7559\uff1a\u9010\u5e27\u5149\u7ebf\u8ffd\u8e2a\u566a\u70b9\u4f1a\u88ab\u5e73\u5747\uff0c\u589e\u5f3a\u7ec6\u8282\u5219\u4fdd\u6301\u7a33\u5b9a\u3002\u5176\u4ed6\u60c5\u51b5\u4e0b\u6b64\u9009\u9879\u4e0d\u751f\u6548\u3002"));
 
             ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
             float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
@@ -263,7 +280,9 @@ void RenderMenu(Config* config, float menuResScale)
                                    &residualBlend, 0.01f, 1.0f, "%.2f"))
                 config->DlssNrResidualAcrossRrBlend = std::clamp(residualBlend, 0.01f, 1.0f);
             ImGui::EndDisabled();
-            HelpMarker("How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.");
+            HelpMarker(MENU_TEXT(
+                "How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.",
+                u8"\u63a7\u5236\u7d2f\u79ef\u4fee\u6539\u7684\u5efa\u7acb\u901f\u5ea6\u3002\u6570\u503c\u8d8a\u4f4e\u8d8a\u7a33\u5b9a\uff0c\u4f46\u6548\u679c\u663e\u73b0\u8d8a\u6162\uff1b1.0 \u8868\u793a\u4e0d\u8fdb\u884c\u7d2f\u79ef\uff08\u6bcf\u5e27\u76f4\u63a5\u4f7f\u7528\u539f\u59cb\u6b8b\u5dee\uff0c\u53ef\u80fd\u95ea\u70c1\uff09\u3002\u9ed8\u8ba4\u503c\u4e3a 0.08\u3002"));
 
         }
         bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
@@ -274,7 +293,8 @@ void RenderMenu(Config* config, float menuResScale)
                          IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
         if (precisionChoice == 1)
-            HelpMarker("VERY minor improvements on Blackwell.");
+            HelpMarker(MENU_TEXT("VERY minor improvements on Blackwell.",
+                                 u8"Blackwell\uff08RTX 50 \u7cfb\u5217\uff09\u4e0a\u4ec5\u6709\u6781\u5c0f\u6539\u8fdb\u3002"));
         const auto hybridStatus = DlssNrNative::Status();
         if (hybridStatus.rfind("Restart required:", 0) == 0 ||
             (precisionChoice == 1 && hybridStatus.find("fallback") != std::string::npos))
@@ -318,13 +338,19 @@ void RenderMenu(Config* config, float menuResScale)
                                 &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
             ImGui::EndDisabled();
-            HelpMarker("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
-                       "\na private DLSS SR feature upscales its signed contribution for application after SR."
-                       "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
-                       "\nRequires an NVIDIA DLSS SR runtime. No spatial/FSR fallback is used on failure."
-                       "\nOverrides the pre-SR checkbox, not RR. Native Vulkan is not supported."
-                       "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
-                       "\nDisable frame hold, debug views and comparison modes for this experiment.");
+            HelpMarker(MENU_TEXT("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
+                                 "\na private DLSS SR feature upscales its signed contribution for application after SR."
+                                 "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
+                                 "\nRequires an NVIDIA DLSS SR runtime. No spatial/FSR fallback is used on failure."
+                                 "\nOverrides the pre-SR checkbox, not RR. Native Vulkan is not supported."
+                                 "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
+                                 "\nDisable frame hold, debug views and comparison modes for this experiment.",
+                                 u8"\u5b9e\u9a8c\u529f\u80fd\uff1a\u6e38\u620f\u539f\u59cb\u753b\u9762\u4fdd\u6301\u4e0d\u53d8\u3002NR \u5728\u6e32\u67d3\u5206\u8fa8\u7387\u526f\u672c\u4e0a\u8fd0\u884c\uff0c\u518d\u7531\u79c1\u6709 DLSS SR \u7279\u6027\u653e\u5927\u5176\u6709\u7b26\u53f7\u7684\u8d21\u732e\uff0c\u4ee5\u4fbf\u5728 SR \u540e\u53e0\u52a0\u3002"
+                                 u8"\n\u8d21\u732e\u56f4\u7ed5\u4e2d\u6027\u7070\u8272\u7f16\u7801\uff1bDLSS \u53ef\u80fd\u4f7f\u5176\u5931\u771f\u6216\u4ea7\u751f\u95ea\u70c1\u3002"
+                                 u8"\n\u9700\u8981 NVIDIA DLSS SR runtime\u3002\u5931\u8d25\u65f6\u4e0d\u4f1a\u56de\u9000\u5230\u7a7a\u95f4\u6216 FSR \u5904\u7406\u3002"
+                                 u8"\n\u6b64\u9879\u8986\u76d6 SR \u524d\u590d\u9009\u6846\uff0c\u4f46\u4e0d\u8986\u76d6 RR\u3002\u539f\u751f Vulkan \u4e0d\u652f\u6301\u3002"
+                                 u8"\n\u663e\u793a\u7684 NR GPU \u8017\u65f6\u4e0d\u5305\u542b\u989d\u5916 DLSS/\u5408\u6210\u5f00\u9500\u3002"
+                                 u8"\n\u5b9e\u9a8c\u65f6\u8bf7\u5173\u95ed\u753b\u9762\u4fdd\u6301\u3001\u8c03\u8bd5\u89c6\u56fe\u548c\u5bf9\u6bd4\u6a21\u5f0f\u3002"));
             if (deferredDlss)
                 ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", u8"\u6B8B\u5DEE DLSS\uFF1A"),
                                    DlssNr::DeferredDlssStatus().c_str());
@@ -334,23 +360,32 @@ void RenderMenu(Config* config, float menuResScale)
                                            u8"\u6BCF\u9694\u4E00\u5E27\u8FDB\u884C NR\uFF08NVIDIA FG\uFF0C\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualFg))
                 config->DlssNrResidualFg = residualFg;
-            HelpMarker("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
-                       "\nBuffers the matching clean SR image and residual by one rendered frame."
-                       "\nWARNING: later game effects may still use newer-frame data; motion blur,"
-                       "\nlighting effects and UI may not align. Adds latency and GPU/VRAM cost."
-                       "\nRequires a working NVIDIA FG runtime, low-resolution non-jittered motion vectors."
-                       "\nWith no motion texture: sample-and-hold applies each residual to two CURRENT"
-                       "\nframes, with no residual FG or raster delay. Fresh private NR/SR samples use"
-                       "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
-                       "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.");
+            HelpMarker(MENU_TEXT("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
+                                 "\nBuffers the matching clean SR image and residual by one rendered frame."
+                                 "\nWARNING: later game effects may still use newer-frame data; motion blur,"
+                                 "\nlighting effects and UI may not align. Adds latency and GPU/VRAM cost."
+                                 "\nRequires a working NVIDIA FG runtime, low-resolution non-jittered motion vectors."
+                                 "\nWith no motion texture: sample-and-hold applies each residual to two CURRENT"
+                                 "\nframes, with no residual FG or raster delay. Fresh private NR/SR samples use"
+                                 "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
+                                 "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.",
+                                 u8"\u6b64\u9009\u9879\u5bf9 DLSS \u653e\u5927\u540e\u7684\u6b8b\u5dee\u4f7f\u7528 NVIDIA \u5e27\u63d2\u503c\uff0c\u800c\u4e0d\u662f\u5bf9\u5b8c\u6574\u6e38\u620f\u5e27\u63d2\u503c\u3002"
+                                 u8"\n\u5339\u914d\u7684\u5e72\u51c0 SR \u753b\u9762\u548c\u6b8b\u5dee\u4f1a\u7f13\u5b58\u4e00\u4e2a\u6e32\u67d3\u5e27\u3002"
+                                 u8"\n\u8b66\u544a\uff1a\u540e\u7eed\u6e38\u620f\u7279\u6548\u4ecd\u53ef\u80fd\u4f7f\u7528\u66f4\u65b0\u5e27\u7684\u6570\u636e\uff1b\u8fd0\u52a8\u6a21\u7cca\u3001\u5149\u7167\u7279\u6548\u548c UI \u53ef\u80fd\u4e0d\u540c\u6b65\u3002\u6b64\u9009\u9879\u4f1a\u589e\u52a0\u5ef6\u8fdf\u4ee5\u53ca GPU/\u663e\u5b58\u5f00\u9500\u3002"
+                                 u8"\n\u9700\u8981\u53ef\u7528\u7684 NVIDIA FG runtime \u548c\u4f4e\u5206\u8fa8\u7387\u3001\u975e\u6296\u52a8\u8fd0\u52a8\u77e2\u91cf\u3002"
+                                 u8"\n\u6ca1\u6709\u8fd0\u52a8\u7eb9\u7406\u65f6\uff1a\u91c7\u6837\u4fdd\u6301\u4f1a\u5c06\u6bcf\u4e2a\u6b8b\u5dee\u5e94\u7528\u5230\u5f53\u524d\u7684\u4e24\u5e27\uff0c\u4e0d\u6267\u884c\u6b8b\u5dee FG \u6216\u5149\u6805\u5ef6\u8fdf\u3002\u65b0\u7684\u79c1\u6709 NR/SR \u6837\u672c\u4f7f\u7528\u96f6\u5f15\u5bfc\u5e76\u91cd\u7f6e\u5386\u53f2\uff1b\u6e38\u620f\u81ea\u8eab\u7684\u653e\u5927\u5668\u4ecd\u9700\u8981\u6709\u6548\u8f93\u5165\u3002"
+                                 u8"\n\u955c\u5934\u5207\u6362\u548c\u8bc4\u4f30\u5931\u8d25\u4f1a\u91cd\u7f6e\u5386\u53f2\uff1b\u88ab\u62d2\u7edd\u7684 FG \u8f93\u51fa\u4f1a\u4fdd\u7559\u5e72\u51c0\u989c\u8272\u3002"));
             bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
                                            u8"\u5141\u8BB8\u8FD1\u4F3C FG \u76F8\u673A\u5F15\u5BFC\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &approxCamera))
                 config->DlssNrResidualFgApproxCamera = approxCamera;
-            HelpMarker("Explicit fallback for games/bridges without full camera transforms."
-                       "\nUses real motion vectors, but approximate projection and camera transforms."
-                       "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.");
+            HelpMarker(MENU_TEXT("Explicit fallback for games/bridges without full camera transforms."
+                                 "\nUses real motion vectors, but approximate projection and camera transforms."
+                                 "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.",
+                                 u8"\u4e3a\u672a\u63d0\u4f9b\u5b8c\u6574\u76f8\u673a\u53d8\u6362\u7684\u6e38\u620f\u6216\u6865\u63a5\u5c42\u63d0\u4f9b\u663e\u5f0f\u56de\u9000\u65b9\u6848\u3002"
+                                 u8"\n\u4ecd\u4f7f\u7528\u771f\u5b9e\u8fd0\u52a8\u77e2\u91cf\uff0c\u4f46\u6295\u5f71\u548c\u76f8\u673a\u53d8\u6362\u4e3a\u8fd1\u4f3c\u503c\u3002"
+                                 u8"\n\u76f8\u673a\u79fb\u52a8\u548c\u906e\u6321\u533a\u53d8\u5316\u53ef\u80fd\u4ea7\u751f\u4f2a\u5f71\uff1b\u8fd9\u4e0d\u662f\u53c2\u8003\u7ea7\u5f15\u5bfc\u6570\u636e\u3002"));
             ImGui::EndDisabled();
         }
         else if (beforeSr)
@@ -362,11 +397,15 @@ void RenderMenu(Config* config, float menuResScale)
                                        u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
                             &afterRR))
             config->DlssNrApplyAfterRR = afterRR;
-        HelpMarker("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
-                   "\nfirst; NR then processes its output before frame generation."
-                   "\nThis does not add RR to games without the required rendering buffers."
-                   "\nIndependent controls below prevent inheriting the cost of the SR configuration."
-                   "\nNative Vulkan does not use these DX12 controls.");
+        HelpMarker(MENU_TEXT("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
+                             "\nfirst; NR then processes its output before frame generation."
+                             "\nThis does not add RR to games without the required rendering buffers."
+                             "\nIndependent controls below prevent inheriting the cost of the SR configuration."
+                             "\nNative Vulkan does not use these DX12 controls.",
+                             u8"\u9700\u8981\u6e38\u620f\u542f\u7528\u539f\u751f Ray Reconstruction\u3002RR \u4f1a\u5148\u8fdb\u884c\u964d\u566a\u548c\u653e\u5927\uff0c\u7136\u540e NR \u5728\u5e27\u751f\u6210\u524d\u5904\u7406 RR \u7684\u8f93\u51fa\u3002"
+                             u8"\n\u82e5\u6e38\u620f\u7f3a\u5c11\u6240\u9700\u6e32\u67d3\u7f13\u51b2\u533a\uff0c\u6b64\u9009\u9879\u4e0d\u4f1a\u4e3a\u5176\u589e\u52a0 RR\u3002"
+                             u8"\n\u4e0b\u65b9\u7684\u72ec\u7acb\u63a7\u4ef6\u53ef\u907f\u514d\u7ee7\u627f SR \u914d\u7f6e\u7684\u6a21\u578b\u5f00\u9500\u3002"
+                             u8"\n\u539f\u751f Vulkan \u4e0d\u4f7f\u7528\u8fd9\u4e9b DX12 \u63a7\u4ef6\u3002"));
         int rrPasses = (int) config->DlssNrRRPasses.value_or_default();
         if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", u8"RR \u540E NR \u6B21\u6570"), &rrPasses, 1,
                              (int) MaxPassCount))
@@ -457,8 +496,8 @@ void RenderMenu(Config* config, float menuResScale)
 
             if (reason[0] != 0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session (%s): %s.",
-                                   vulkanFailed ? "Vulkan" : "DX12", reason);
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), MENU_AUTO("Off for this session (%s): %s."),
+                                   vulkanFailed ? "Vulkan" : "DX12", MENU_AUTO(reason));
                 ImGui::SameLine();
 
                 if (ImGui::SmallButton(MENU_TEXT("Retry", u8"\u91CD\u8BD5")))
@@ -470,9 +509,9 @@ void RenderMenu(Config* config, float menuResScale)
                 }
             }
             else if (showVulkan && vulkanWaiting[0] != 0)
-                ImGui::TextWrapped("Waiting for Vulkan inputs: %s.", vulkanWaiting);
+                ImGui::TextWrapped(MENU_AUTO("Waiting for Vulkan inputs: %s."), MENU_AUTO(vulkanWaiting));
             else if (showVulkan)
-                ImGui::TextUnformatted("Vulkan upscaler call seen; waiting for a valid input block.");
+                ImGui::TextUnformatted(MENU_AUTO("Vulkan upscaler call seen; waiting for a valid input block."));
             else if (enabled)
             {
                 const auto totalCreates = dx11Activity.createCalls + dx12Activity.createCalls;
@@ -540,29 +579,43 @@ void RenderMenu(Config* config, float menuResScale)
             // With "Apply the model" off the pass STILL RUNS (so Hold-frame A/B can toggle its edit on
             // a frozen frame) -- it only outputs the clean frame.
             // Enable Neural Rendering off stops the work.
-            const char* runSuffix =
-                !config->DlssNrApplyModel.value_or_default() ? "  (model running, edit hidden)" : "";
+            const char* runSuffix = !config->DlssNrApplyModel.value_or_default()
+                                        ? MENU_TEXT("  (model running, edit hidden)",
+                                                    u8"\uFF08\u6A21\u578B\u8FD0\u884C\u4E2D\uFF0C\u6548\u679C\u5DF2\u9690\u85CF\uFF09")
+                                        : "";
 
             if (ms.has_value())
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms elapsed%s",
-                                   vulkan ? " natively on Vulkan" : "", ms.value(), runSuffix);
+            {
+                if (vulkan)
+                    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
+                                       MENU_AUTO("Running natively on Vulkan - %.2f ms elapsed%s"), ms.value(),
+                                       runSuffix);
+                else
+                    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), MENU_AUTO("Running - %.2f ms elapsed%s"),
+                                       ms.value(), runSuffix);
+            }
             else if (vulkan)
                 // Measured but not yet read: the first few frames are still in the query ring.
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running natively on Vulkan - %llu frames%s",
-                                   DlssNr::FramesVk(), runSuffix);
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
+                                   MENU_AUTO("Running natively on Vulkan - %llu frames%s"), DlssNr::FramesVk(),
+                                   runSuffix);
             else
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running.%s", runSuffix);
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), MENU_AUTO("Running.%s"), runSuffix);
 
             ImGui::SameLine();
             ImGui::TextDisabled("(?)");
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             {
-                ImGui::SetTooltip("The whole pass: the staging copies and the resolve as well as the"
-                                  "\nmodel. Timing only the model would flatter the number."
-                                  "\n\nCompare it against the frame time at the bottom of this window to"
-                                  "\nsee what it is costing you.");
+                ImGui::SetTooltip(
+                    "%s", MENU_TEXT("The whole pass: the staging copies and the resolve as well as the"
+                                     "\nmodel. Timing only the model would flatter the number."
+                                     "\n\nCompare it against the frame time at the bottom of this window to"
+                                     "\nsee what it is costing you.",
+                                     u8"\u6B64\u5904\u663E\u793A\u6574\u4E2A\u5904\u7406\u6D41\u7A0B\u7684\u8017\u65F6\uFF0C\u5305\u62EC\u6682\u5B58\u590D\u5236\u548C\u7ED3\u679C\u5408\u6210\uFF0C\u800C\u4E0D\u53EA\u662F\u6A21\u578B\u63A8\u7406\u3002"
+                                     "\n\n\u53EF\u4E0E\u672C\u7A97\u53E3\u5E95\u90E8\u7684\u5E27\u8017\u65F6\u5BF9\u6BD4\uFF0C\u4E86\u89E3\u5176\u6027\u80FD\u5F00\u9500\u3002"));
                 if (finishedPicture)
-                    ImGui::TextDisabled("Includes time shared with other GPU work.");
+                    ImGui::TextDisabled(MENU_TEXT("Includes time shared with other GPU work.",
+                                                   u8"\u5305\u542B\u4E0E\u5176\u4ED6 GPU \u4EFB\u52A1\u5171\u4EAB\u7684\u8017\u65F6\u3002"));
             }
         }
 

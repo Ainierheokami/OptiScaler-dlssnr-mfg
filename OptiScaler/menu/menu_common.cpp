@@ -67,8 +67,8 @@ static ImVec4 SdrColors[ImGuiCol_COUNT];
 // API that is intentionally unavailable in this project.
 static const ImWchar* ChineseGlyphRanges()
 {
-    static constexpr ImWchar ranges[] = { 0x0020, 0x00FF, 0x2000, 0x206F, 0x2190, 0x21FF,
-                                          0x3000, 0x303F, 0x4E00, 0x9FFF, 0xFF00, 0xFFEF, 0 };
+    static constexpr ImWchar ranges[] = { 0x2000, 0x206F, 0x2190, 0x21FF, 0x3000, 0x303F,
+                                          0x4E00, 0x9FFF, 0xFF00, 0xFFEF, 0 };
     return ranges;
 }
 
@@ -285,7 +285,7 @@ void MenuCommon::ShowTooltip(const char* tip)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     {
         ImGui::BeginTooltip();
-        ImGui::Text(tip);
+        ImGui::TextUnformatted(MenuText::Translate(tip));
         ImGui::EndTooltip();
     }
 }
@@ -328,7 +328,8 @@ inline void MenuCommon::ReInitUpscaler()
 void MenuCommon::SeparatorWithHelpMarker(const char* label, const char* tip)
 {
     auto marker = "(?) ";
-    ImGui::SeparatorTextEx(0, label, ImGui::FindRenderedTextEnd(label),
+    const char* translatedLabel = MenuText::Translate(label);
+    ImGui::SeparatorTextEx(0, translatedLabel, ImGui::FindRenderedTextEnd(translatedLabel),
                            ImGui::CalcTextSize(marker, ImGui::FindRenderedTextEnd(marker)).x);
     ShowHelpMarker(tip);
 }
@@ -791,17 +792,17 @@ void MenuCommon::PopulateCombo(const std::string& name, TStorage& currentValue,
         currentVal = currentValue.value_or(options[0].value);
 
     // Find the label for the currently selected item
-    std::string preview = "Unknown";
+    std::string preview = MENU_AUTO("Unknown");
     for (const auto& opt : options)
     {
         if (opt.value == currentVal)
         {
-            preview = opt.label;
+            preview = MENU_AUTO(opt.label.c_str());
             break;
         }
     }
 
-    if (ImGui::BeginCombo(name.c_str(), preview.c_str()))
+    if (ImGui::BeginCombo(MENU_AUTO(name.c_str()), preview.c_str()))
     {
         for (const auto& opt : options)
         {
@@ -812,12 +813,12 @@ void MenuCommon::PopulateCombo(const std::string& name, TStorage& currentValue,
                 ImGui::BeginDisabled();
 
             bool isSelected = (currentVal == opt.value);
-            if (ImGui::Selectable(opt.label.c_str(), isSelected))
+            if (ImGui::Selectable(MENU_AUTO(opt.label.c_str()), isSelected))
                 currentValue = opt.value;
 
             // Show tooltip for the individual item if it exists
             if (!opt.tooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", opt.tooltip.c_str());
+                ImGui::SetTooltip("%s", MENU_AUTO(opt.tooltip.c_str()));
 
             if (opt.disabled)
                 ImGui::EndDisabled();
@@ -3192,16 +3193,16 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     auto& state = ctx.state;
     auto config = ctx.config;
     bool external = config->ExternalFrameGeneration.value_or_default();
-    if (ImGui::Checkbox("External frame generation / MFG unlocker", &external))
+    if (ImGui::Checkbox(MENU_AUTO("External frame generation / MFG unlocker"), &external))
         config->ExternalFrameGeneration = external;
     ShowHelpMarker("Leaves Streamline, Reflex and FG control to the game/external mod."
                    "\nNR and NGX upscaling remain available. Save Settings and restart."
                    "\nDoes not install an unlocker or enable FG in unsupported games.");
     if (external != state.externalFrameGeneration)
-        ImGui::TextWrapped("Save Settings and restart to change frame-generation ownership.");
+        ImGui::TextWrapped(MENU_AUTO("Save Settings and restart to change frame-generation ownership."));
     if (state.externalFrameGeneration)
     {
-        ImGui::TextWrapped("External FG is active. Set the multiplier in the game or unlocker, not OptiScaler.");
+        ImGui::TextWrapped(MENU_AUTO("External FG is active. Set the multiplier in the game or unlocker, not OptiScaler."));
         return;
     }
     auto& menuResScale = ctx.menuResScale;
@@ -3331,7 +3332,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
     if (state.activeFgInput != FGInput::ForceXeLL)
     {
-        ImGui::SeparatorText("Frame Generation");
+        ImGui::SeparatorText(MENU_AUTO("Frame Generation"));
 
         if (ImGui::BeginTable("fgSelection", 2, ImGuiTableFlags_SizingStretchSame))
         {
@@ -3394,8 +3395,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         if (state.fgSettingsChanged)
         {
             ImGui::Spacing();
-            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.0f, 1.f)),
-                               "Save Settings and restart to apply the changes");
+            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.0f, 1.f)),MENU_AUTO("Save Settings and restart to apply the changes"));
             ImGui::Spacing();
         }
 
@@ -3407,42 +3407,38 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         if (isNativeDlssgMode)
         {
             ImGui::Spacing();
-            ImGui::SeparatorText("NVIDIA DLSS Multi-Frame Generation (Native Game DLSS-G)");
+            ImGui::SeparatorText(MENU_AUTO("NVIDIA DLSS Multi-Frame Generation (Native Game DLSS-G)"));
 
             if (isAda)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                                   "Architecture: Ada Lovelace (RTX 40) - Native Ada Engine");
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ada Lovelace (RTX 40) - Native Ada Engine"));
             }
             else if (isAmpere)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                                   "Architecture: Ampere (RTX 30) - SM86 MFG Engine");
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ampere (RTX 30) - SM86 MFG Engine"));
             }
             else if (isTuring)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                                   "Architecture: Turing (RTX 20) - SM75 MFG Engine");
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Turing (RTX 20) - SM75 MFG Engine"));
             }
             else
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                                   "Architecture: NVIDIA GPU (%s)", primaryGpu.name.c_str());
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: NVIDIA GPU (%s)"), primaryGpu.name.c_str());
             }
 
             const bool isNativeDlssgActive = StreamlineHooks::isNativeDlssgActive();
 
             if (isNativeDlssgActive)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), "Mode: Native Game DLSS-G (Active)");
+                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)),MENU_AUTO("Mode: Native Game DLSS-G (Active)"));
             }
             else
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)), "Mode: Native Game DLSS-G (Standby - Toggle in Game Settings)");
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Mode: Native Game DLSS-G (Standby - Toggle in Game Settings)"));
             }
 
             bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
-            if (ImGui::Checkbox("Unlock MFG", &unlockMfg))
+            if (ImGui::Checkbox(MENU_AUTO("Unlock MFG"), &unlockMfg))
             {
                 if (isAda)
                 {
@@ -3466,8 +3462,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             if (activeMfgVal != unlockMfg)
             {
                 ImGui::Spacing();
-                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.2f, 0.2f, 1.0f)),
-                                   "Save Settings and restart the game for MFG to take effect.");
+                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.2f, 0.2f, 1.0f)),MENU_AUTO("Save Settings and restart the game for MFG to take effect."));
                 ImGui::Spacing();
             }
             else if (unlockMfg)
@@ -3479,16 +3474,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     if (mfgStatus.AdvertiseMatched && mfgStatus.ValidateMatched && mfgStatus.KernelsRewritten > 0)
                     {
                         std::string ver = mfgStatus.SnippetVersion.empty() ? "" : (" (" + mfgStatus.SnippetVersion + ")");
-                        ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
-                                           "MFG Active: nvngx_dlssg.dll%s unlocked (up to %dX, %u kernels retargeted).",
+                        ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),MENU_AUTO("MFG Active: nvngx_dlssg.dll%s unlocked (up to %dX, %u kernels retargeted)."),
                                            ver.c_str(),
                                            MfgUnlock::UnlockedMax() + 1,
                                            mfgStatus.KernelsRewritten);
                     }
                     else if (mfgStatus.ModuleFound)
                     {
-                        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.6f, 0.2f, 1.0f)),
-                                           "MFG Status: nvngx_dlssg.dll (%s) partial match (Adv:%d Val:%d Kernels:%u).",
+                        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.6f, 0.2f, 1.0f)),MENU_AUTO("MFG Status: nvngx_dlssg.dll (%s) partial match (Adv:%d Val:%d Kernels:%u)."),
                                            mfgStatus.SnippetVersion.c_str(),
                                            mfgStatus.AdvertiseMatched ? 1 : 0,
                                            mfgStatus.ValidateMatched ? 1 : 0,
@@ -3496,8 +3489,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     }
                     else
                     {
-                        ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),
-                                           "MFG Ready: nvngx_dlssg.dll will be patched when Frame Generation initializes.");
+                        ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),MENU_AUTO("MFG Ready: nvngx_dlssg.dll will be patched when Frame Generation initializes."));
                     }
                 }
                 else
@@ -3507,20 +3499,17 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     {
                         std::string router = AmpereMfgLoader::ResolveRouter();
                         int maxDisplay = std::max(3, config->FGDLSSGAmpereMfgMaxFrames.value_or_default()) + 1;
-                        ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
-                                           "MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX).",
+                        ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),MENU_AUTO("MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX)."),
                                            router.c_str(),
                                            maxDisplay);
                     }
                     else if (!ampereStatus.ErrorMessage.empty())
                     {
-                        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.4f, 0.2f, 1.0f)),
-                                           "MFG Error: %s", ampereStatus.ErrorMessage.c_str());
+                        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.4f, 0.2f, 1.0f)),MENU_AUTO("MFG Error: %s"), ampereStatus.ErrorMessage.c_str());
                     }
                     else
                     {
-                        ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),
-                                           "MFG Ready: dlssg_sm86.dll will be initialized.");
+                        ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),MENU_AUTO("MFG Ready: dlssg_sm86.dll will be initialized."));
                     }
                 }
                 ImGui::Spacing();
@@ -3528,13 +3517,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (isAda)
                 {
                     // Multi-Frame Variants / Multiplier (2X to 6X)
-                    const char* ratioModes[] = {
-                        "Default (Game)",
-                        "2X (1 extra frame)",
-                        "3X (2 extra frames)",
-                        "4X (3 extra frames)",
-                        "5X (4 extra frames)",
-                        "6X (5 extra frames)"
+    const char* ratioModes[] = {
+        MENU_AUTO("Default (Game)"),
+        MENU_AUTO("2X (1 extra frame)"),
+        MENU_AUTO("3X (2 extra frames)"),
+        MENU_AUTO("4X (3 extra frames)"),
+        MENU_AUTO("5X (4 extra frames)"),
+        MENU_AUTO("6X (5 extra frames)")
                     };
 
                     int currentRatio = 0; // Default
@@ -3551,7 +3540,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         currentRatio = 0;
 
                     ImGui::PushItemWidth(175.0f * menuResScale);
-                    if (ImGui::BeginCombo("Multi-Frame Ratio", ratioModes[currentRatio]))
+                    if (ImGui::BeginCombo(MENU_AUTO("Multi-Frame Ratio"), ratioModes[currentRatio]))
                     {
                         for (int i = 0; i <= 5; i++)
                         {
@@ -3578,7 +3567,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     ShowHelpMarker("Select desired frame generation multiplier (2X up to 6X). Pacing and ceiling uncap apply automatically in DLSS-G.");
 
                     bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
-                    if (ImGui::Checkbox("Quality Guard (Anti-Flicker)", &qGuard))
+                    if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)"), &qGuard))
                     {
                         config->FGDLSSGQualityGuard = qGuard;
                     }
@@ -3587,11 +3576,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 else
                 {
                     // Multi-Frame Ratio for Ampere/Turing (2X to 4X)
-                    const char* ampereRatioModes[] = {
-                        "Default (Game)",
-                        "2X (1 extra frame)",
-                        "3X (2 extra frames)",
-                        "4X (3 extra frames)"
+    const char* ampereRatioModes[] = {
+        MENU_AUTO("Default (Game)"),
+        MENU_AUTO("2X (1 extra frame)"),
+        MENU_AUTO("3X (2 extra frames)"),
+        MENU_AUTO("4X (3 extra frames)")
                     };
 
                     int currentAmpereRatio = 0; // Default
@@ -3608,7 +3597,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         currentAmpereRatio = 0;
 
                     ImGui::PushItemWidth(175.0f * menuResScale);
-                    if (ImGui::BeginCombo("Multi-Frame Ratio", ampereRatioModes[currentAmpereRatio]))
+                    if (ImGui::BeginCombo(MENU_AUTO("Multi-Frame Ratio"), ampereRatioModes[currentAmpereRatio]))
                     {
                         for (int i = 0; i <= 3; i++)
                         {
@@ -3638,14 +3627,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     ShowHelpMarker("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X). Overrides game setting in real-time.");
 
                     bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
-                    if (ImGui::Checkbox("Quality Guard (Anti-Flicker)", &qGuard))
+                    if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)"), &qGuard))
                     {
                         config->FGDLSSGQualityGuard = qGuard;
                     }
                     ShowHelpMarker("Prevents flickering and ghosting in 3X/4X multi-frame modes by filtering incompatible HUD separation tags");
 
                     bool hwBilinear = config->FGDLSSGAmpereMfgHardwareBilinear.value_or_default();
-                    if (ImGui::Checkbox("Hardware Bilinear (SM86 Fast Sampling)", &hwBilinear))
+                    if (ImGui::Checkbox(MENU_AUTO("Hardware Bilinear (SM86 Fast Sampling)"), &hwBilinear))
                     {
                         config->FGDLSSGAmpereMfgHardwareBilinear = hwBilinear;
                         AmpereMfgLoader::WriteIniFiles();
@@ -3656,7 +3645,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (state.dlssgGameDMFGSupported && config->FGOutput != FGOutput::DLSSG)
                 {
                     if (bool dynamicMFG = config->FGDLSSGOverrideForceDMFG.value_or_default();
-                        ImGui::Checkbox("Force Dynamic MFG", &dynamicMFG))
+                        ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
                     {
                         config->FGDLSSGOverrideForceDMFG = dynamicMFG;
                         StreamlineHooks::updateDlssgOptions();
@@ -3664,11 +3653,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
                     ImGui::BeginDisabled(state.dlssgLastSetMode != sl::DLSSGMode::eDynamic);
                     static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();
-                    ImGui::SliderFloat("DMFG FPS Target", &fpsTarget, 0, 200, "%.0f");
+                    ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0, 200, "%.0f");
 
                     ShowHelpMarker("An active limit of 0 means auto-detect the display refresh rate");
 
-                    if (ImGui::Button("Apply Target"))
+                    if (ImGui::Button(MENU_AUTO("Apply Target")))
                     {
                         config->FGDLSSGFramerateTargetDMFG = fpsTarget;
                         StreamlineHooks::updateDlssgOptions();
@@ -3676,7 +3665,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
                     ImGui::SameLine(0.0f, 16.0f);
 
-                    if (ImGui::Button("Reset Target"))
+                    if (ImGui::Button(MENU_AUTO("Reset Target")))
                     {
                         fpsTarget = 0.0f;
                         config->FGDLSSGFramerateTargetDMFG.reset();
@@ -3688,7 +3677,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             else
             {
                 ImGui::Spacing();
-                ImGui::TextDisabled("(! ) Enable Unlock MFG, save settings and restart the game.");
+                ImGui::TextDisabled(MENU_AUTO("(! ) Enable Unlock MFG, save settings and restart the game."));
                 ImGui::Spacing();
             }
         }
@@ -3699,7 +3688,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
              state.activeFgInput != FGInput::NoFG) &&
             fgOutput)
         {
-            ImGui::Checkbox("Show Detected UI", &state.fgHudlessCompare);
+            ImGui::Checkbox(MENU_AUTO("Show Detected UI"), &state.fgHudlessCompare);
             ShowHelpMarker("Needs HUDless texture to compare with final image.\n"
                            "UI elements and ONLY UI elements should have a pink tint!");
 
@@ -3708,7 +3697,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::BeginDisabled(!isUsingUIAny);
 
             if (bool drawUIOverFG = config->FGDrawUIOverFG.value_or_default();
-                ImGui::Checkbox("Draw UI over", &drawUIOverFG))
+                ImGui::Checkbox(MENU_AUTO("Draw UI over"), &drawUIOverFG))
             {
                 config->FGDrawUIOverFG = drawUIOverFG;
             }
@@ -3722,7 +3711,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::BeginDisabled(!isUsingUIAny || !config->FGDrawUIOverFG.value_or_default());
 
             if (bool uiPremultipliedAlpha = config->FGUIPremultipliedAlpha.value_or_default();
-                ImGui::Checkbox("UI Premult. alpha", &uiPremultipliedAlpha))
+                ImGui::Checkbox(MENU_AUTO("UI Premult. alpha"), &uiPremultipliedAlpha))
             {
                 config->FGUIPremultipliedAlpha = uiPremultipliedAlpha;
             }
@@ -3741,7 +3730,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         {
             ImGui::Spacing();
 
-            if (auto ch = ScopedCollapsingHeader("Advanced FG Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_AUTO("Advanced FG Settings")); ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
@@ -3767,7 +3756,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                                         &modifyScIndex))
                         config->FGModifySCIndex = modifyScIndex;
 
-                    ImGui::TextDisabled("Save settings and restart the game after changing these hooks.");
+                    ImGui::TextDisabled(MENU_AUTO("Save settings and restart the game after changing these hooks."));
                     ImGui::TreePop();
                 }
 
@@ -3784,7 +3773,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         bool disableUI = config->FGDisableUI.value_or_default();
                         ImGui::BeginDisabled(!isUsingUIAny && !disableUI);
 
-                        if (ImGui::Checkbox("Disable UI texture", &disableUI))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable UI texture"), &disableUI))
                         {
                             config->FGDisableUI = disableUI;
                             fgOutput->UpdateTarget();
@@ -3799,7 +3788,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         bool disableHudless = config->FGDisableHudless.value_or_default();
                         ImGui::BeginDisabled(!isUsingHudlessAny && !disableHudless);
 
-                        if (ImGui::Checkbox("Disable HUDless", &disableHudless))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable HUDless"), &disableHudless))
                         {
                             config->FGDisableHudless = disableHudless;
                         }
@@ -3809,7 +3798,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::EndDisabled();
 
                         bool depthValidNow = config->FGDepthValidNow.value_or_default();
-                        if (ImGui::Checkbox("Depth as ValidNow", &depthValidNow))
+                        if (ImGui::Checkbox(MENU_AUTO("Depth as ValidNow"), &depthValidNow))
                             config->FGDepthValidNow = depthValidNow;
 
                         ShowHelpMarker("Will use more VRAM, but Uniscaler needs this\n"
@@ -3818,14 +3807,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         bool velocityValidNow = config->FGVelocityValidNow.value_or_default();
-                        if (ImGui::Checkbox("Velocity as ValidNow", &velocityValidNow))
+                        if (ImGui::Checkbox(MENU_AUTO("Velocity as ValidNow"), &velocityValidNow))
                             config->FGVelocityValidNow = velocityValidNow;
 
                         ShowHelpMarker("Will use more VRAM, but Uniscaler needs this\n"
                                        "Maybe some other games might need too");
 
                         bool hudlessValidNow = config->FGHudlessValidNow.value_or_default();
-                        if (ImGui::Checkbox("HUDless as ValidNow", &hudlessValidNow))
+                        if (ImGui::Checkbox(MENU_AUTO("HUDless as ValidNow"), &hudlessValidNow))
                             config->FGHudlessValidNow = hudlessValidNow;
 
                         ShowHelpMarker("Will use more VRAM, but some games might need this");
@@ -3833,13 +3822,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         bool firstHudless = config->FGOnlyAcceptFirstHudless.value_or_default();
-                        if (ImGui::Checkbox("Accept First HUDless", &firstHudless))
+                        if (ImGui::Checkbox(MENU_AUTO("Accept First HUDless"), &firstHudless))
                             config->FGOnlyAcceptFirstHudless = firstHudless;
 
                         ShowHelpMarker("If source tags more than one HUDless, only use the first one");
 
                         if (bool skipReset = config->FGSkipReset.value_or_default();
-                            ImGui::Checkbox("Skip Reset", &skipReset))
+                            ImGui::Checkbox(MENU_AUTO("Skip Reset"), &skipReset))
                         {
                             config->FGSkipReset = skipReset;
                         }
@@ -3851,7 +3840,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::PushItemWidth(80.0f * menuResScale);
 
                         auto frameAhead = config->FGAllowedFrameAhead.value_or_default();
-                        if (ImGui::InputInt("Frame Ahead", &frameAhead, 1, 1) && frameAhead > 0 && frameAhead < 4)
+                        if (ImGui::InputInt(MENU_AUTO("Frame Ahead"), &frameAhead, 1, 1) && frameAhead > 0 && frameAhead < 4)
                         {
                             config->FGAllowedFrameAhead = frameAhead;
                         }
@@ -3863,17 +3852,26 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
                         ImGui::SameLine(0.0f, 16.0f);
 
-                        const char* ftSources[] = { "Input", "Opti", "Zero" };
-                        const char* ftSourceInfos[] = { "Uses frametimes provided by\nDLSSG or FSR-FG ",
-                                                        "Uses frametimes calculated by Opti",
-                                                        "Let XeFG to handle frametimes" };
+                        const char* ftSources[] = {
+                            MENU_TEXT("Input", u8"\u8F93\u5165"),
+                            MENU_TEXT("Opti", u8"OptiScaler"),
+                            MENU_TEXT("Zero", u8"\u96F6\uFF08\u7531 XeFG \u5904\u7406\u5E27\u65F6\uFF09")
+                        };
+                        const char* ftSourceInfos[] = {
+                            MENU_TEXT("Uses frametimes provided by\nDLSSG or FSR-FG ",
+                                      u8"\u4F7F\u7528 DLSSG \u6216 FSR-FG \u63D0\u4F9B\u7684\u5E27\u8017\u65F6\u3002"),
+                            MENU_TEXT("Uses frametimes calculated by Opti",
+                                      u8"\u4F7F\u7528 OptiScaler \u8BA1\u7B97\u7684\u5E27\u8017\u65F6\u3002"),
+                            MENU_TEXT("Let XeFG to handle frametimes",
+                                      u8"\u8BA9 XeFG \u5904\u7406\u5E27\u8017\u65F6\u3002")
+                        };
 
                         auto currentSet = (int) config->FTInput.value_or_default();
                         auto currentSourceCount = state.activeFgOutput == FGOutput::XeFG ? 3 : 2;
 
                         ImGui::PushItemWidth(95.0f * menuResScale);
 
-                        if (ImGui::BeginCombo("FT Input", ftSources[currentSet]))
+                        if (ImGui::BeginCombo(MENU_AUTO("FT Input"), ftSources[currentSet]))
                         {
                             for (size_t i = 0; i < currentSourceCount; i++)
                             {
@@ -3885,7 +3883,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                                 }
 
                                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                                    ImGui::SetTooltip(ftSourceInfos[i]);
+                                    ImGui::SetTooltip("%s", ftSourceInfos[i]);
                             }
 
                             ImGui::EndCombo();
@@ -3901,7 +3899,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (showHudCutoff)
                 {
                     float fgHudCutoff = config->FGHudCutoff.value_or_default();
-                    if (ImGui::SliderFloat("Hud Cutoff", &fgHudCutoff, 0.00f, 1.0f, "%.2f"))
+                    if (ImGui::SliderFloat(MENU_AUTO("Hud Cutoff"), &fgHudCutoff, 0.00f, 1.0f, "%.2f"))
                         config->FGHudCutoff = fgHudCutoff;
 
                     ShowHelpMarker("Cutoffs transparency from UI to help with interpolation\n"
@@ -3931,7 +3929,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         if (state.activeFgInput != FGInput::Upscaler ||
             (currentFeature != nullptr && !currentFeature->IsFrozen()) && FfxApiProxy::IsFGReady())
         {
-            ImGui::SeparatorText("Frame Generation (FSR FG)");
+            ImGui::SeparatorText(MENU_AUTO("Frame Generation (FSR FG)"));
 
             if (_ffxFGIndex < 0)
                 _ffxFGIndex = config->FfxFGIndex.value_or_default();
@@ -3941,7 +3939,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::PushItemWidth(135.0f * menuResScale);
 
                 auto currentName = StrFmt("FSR %s", state.ffxFGVersionNames[_ffxFGIndex]);
-                if (ImGui::BeginCombo("FFX FG", currentName.c_str()))
+                if (ImGui::BeginCombo(MENU_AUTO("FFX FG"), currentName.c_str()))
                 {
                     for (int n = 0; n < state.ffxFGVersionIds.size(); n++)
                     {
@@ -3958,7 +3956,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                 ImGui::SameLine(0.0f, 6.0f);
 
-                if (ImGui::Button("Change FG") && _ffxFGIndex != config->FfxFGIndex.value_or_default())
+                if (ImGui::Button(MENU_AUTO("Change FG")) && _ffxFGIndex != config->FfxFGIndex.value_or_default())
                 {
                     config->FfxFGIndex = _ffxFGIndex;
                     state.fgChanged = true;
@@ -3967,7 +3965,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             }
 
             bool fgActive = config->FGEnabled.value_or_default();
-            if (ImGui::Checkbox("Active##2", &fgActive))
+            if (ImGui::Checkbox(MENU_AUTO("Active##2"), &fgActive))
             {
                 config->FGEnabled = fgActive;
                 LOG_DEBUG("FGEnabled set FGEnabled: {}", fgActive);
@@ -3978,7 +3976,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             ShowHelpMarker("Enable Frame Generation");
 
             bool fgAsync = config->FGAsync.value_or_default();
-            if (ImGui::Checkbox("Allow Async", &fgAsync))
+            if (ImGui::Checkbox(MENU_AUTO("Allow Async"), &fgAsync))
             {
                 config->FGAsync = fgAsync;
 
@@ -3994,7 +3992,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             ImGui::SameLine(0.0f, 16.0f);
 
             bool fgDV = config->FGDebugView.value_or_default();
-            if (ImGui::Checkbox("Debug View##2", &fgDV))
+            if (ImGui::Checkbox(MENU_AUTO("Debug View##2"), &fgDV))
             {
                 config->FGDebugView = fgDV;
 
@@ -4018,7 +4016,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             if (state.currentFG && state.currentFG->Version().major > 3)
             {
                 if (bool fgwm = config->FSRFGEnableWatermark.value_or_default();
-                    ImGui::Checkbox("Enable Watermark", &fgwm))
+                    ImGui::Checkbox(MENU_AUTO("Enable Watermark"), &fgwm))
                 {
                     LOG_DEBUG("FSRFGEnableWatermark set FGWatermark: {}", fgwm);
                     config->FSRFGEnableWatermark = fgwm;
@@ -4030,17 +4028,17 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
             ImGui::Spacing();
 
-            if (auto ch = ScopedCollapsingHeader("Extended FSR FG Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_AUTO("Extended FSR FG Settings")); ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
 
-                ImGui::Checkbox("FG Only Generated", &state.fgOnlyGenerated);
+                ImGui::Checkbox(MENU_AUTO("FG Only Generated"), &state.fgOnlyGenerated);
                 ShowHelpMarker("Display only FSR 3.1 Generated frames");
 
                 ImGui::SameLine(0.0f, 16.0f);
                 auto debugResetLines = config->FGDebugResetLines.value_or_default();
-                if (ImGui::Checkbox("Debug Reset Lines", &debugResetLines))
+                if (ImGui::Checkbox(MENU_AUTO("Debug Reset Lines"), &debugResetLines))
                 {
                     config->FGDebugResetLines = debugResetLines;
                     LOG_DEBUG("Enabled set FGDebugLines: {}", debugResetLines);
@@ -4048,7 +4046,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ShowHelpMarker("Enables drawing of Interpolation skip lines");
 
                 auto debugTearLines = config->FGDebugTearLines.value_or_default();
-                if (ImGui::Checkbox("Debug Tear Lines", &debugTearLines))
+                if (ImGui::Checkbox(MENU_AUTO("Debug Tear Lines"), &debugTearLines))
                 {
                     config->FGDebugTearLines = debugTearLines;
                     LOG_DEBUG("Enabled set FGDebugLines: {}", debugTearLines);
@@ -4057,7 +4055,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                 ImGui::SameLine(0.0f, 16.0f);
                 auto debugPacingLines = config->FGDebugPacingLines.value_or_default();
-                if (ImGui::Checkbox("Debug Pacing Lines", &debugPacingLines))
+                if (ImGui::Checkbox(MENU_AUTO("Debug Pacing Lines"), &debugPacingLines))
                 {
                     config->FGDebugPacingLines = debugPacingLines;
                     LOG_DEBUG("Enabled set FGDebugLines: {}", debugPacingLines);
@@ -4065,25 +4063,25 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ShowHelpMarker("Enables drawing of Pacing lines");
 
                 ImGui::Spacing();
-                if (ImGui::TreeNode("FG Rectangle Settings"))
+                if (ImGui::TreeNode(MENU_AUTO("FG Rectangle Settings")))
                 {
                     ImGui::PushItemWidth(95.0f * menuResScale);
                     int rectLeft = config->FGRectLeft.value_or(0);
-                    if (ImGui::InputInt("Rect Left", &rectLeft))
+                    if (ImGui::InputInt(MENU_AUTO("Rect Left"), &rectLeft))
                         config->FGRectLeft = rectLeft;
 
                     ImGui::SameLine(0.0f, 16.0f);
                     int rectTop = config->FGRectTop.value_or(0);
-                    if (ImGui::InputInt("Rect Top", &rectTop))
+                    if (ImGui::InputInt(MENU_AUTO("Rect Top"), &rectTop))
                         config->FGRectTop = rectTop;
 
                     int rectWidth = config->FGRectWidth.value_or(0);
-                    if (ImGui::InputInt("Rect Width", &rectWidth))
+                    if (ImGui::InputInt(MENU_AUTO("Rect Width"), &rectWidth))
                         config->FGRectWidth = rectWidth;
 
                     ImGui::SameLine(0.0f, 16.0f);
                     int rectHeight = config->FGRectHeight.value_or(0);
-                    if (ImGui::InputInt("Rect Height", &rectHeight))
+                    if (ImGui::InputInt(MENU_AUTO("Rect Height"), &rectHeight))
                         config->FGRectHeight = rectHeight;
 
                     ImGui::PopItemWidth();
@@ -4092,7 +4090,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     ImGui::BeginDisabled(!config->FGRectLeft.has_value() && !config->FGRectTop.has_value() &&
                                          !config->FGRectWidth.has_value() && !config->FGRectHeight.has_value());
 
-                    if (ImGui::Button("Reset FG Rect"))
+                    if (ImGui::Button(MENU_AUTO("Reset FG Rect")))
                     {
                         config->FGRectLeft.reset();
                         config->FGRectTop.reset();
@@ -4112,10 +4110,10 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 {
                     ImGui::Spacing();
 
-                    if (ImGui::TreeNode("Frame Pacing Tuning"))
+                    if (ImGui::TreeNode(MENU_AUTO("Frame Pacing Tuning")))
                     {
                         auto fptEnabled = config->FGFramePacingTuning.value_or_default();
-                        if (ImGui::Checkbox("Enable Tuning", &fptEnabled))
+                        if (ImGui::Checkbox(MENU_AUTO("Enable Tuning"), &fptEnabled))
                         {
                             config->FGFramePacingTuning = fptEnabled;
                             state.fsrfgFramePaceTuningChanged = true;
@@ -4125,14 +4123,14 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                         ImGui::PushItemWidth(115.0f * menuResScale);
                         auto fptSafetyMargin = config->FGFPTSafetyMarginInMs.value_or_default();
-                        if (ImGui::InputFloat("Safety Margins in ms", &fptSafetyMargin, 0.01f, 0.1f, "%.2f"))
+                        if (ImGui::InputFloat(MENU_AUTO("Safety Margins in ms"), &fptSafetyMargin, 0.01f, 0.1f, "%.2f"))
                             config->FGFPTSafetyMarginInMs = fptSafetyMargin;
                         ShowHelpMarker("Safety margins in millisecons\n"
                                        "FSR default value: 0.1ms\n"
                                        "Opti default value: 0.01ms");
 
                         auto fptVarianceFactor = config->FGFPTVarianceFactor.value_or_default();
-                        if (ImGui::SliderFloat("Variance Factor", &fptVarianceFactor, 0.0f, 1.0f, "%.2f"))
+                        if (ImGui::SliderFloat(MENU_AUTO("Variance Factor"), &fptVarianceFactor, 0.0f, 1.0f, "%.2f"))
                             config->FGFPTVarianceFactor = fptVarianceFactor;
                         ShowHelpMarker("Variance factor\n"
                                        "FSR default value: 0.1\n"
@@ -4140,14 +4138,14 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::PopItemWidth();
 
                         auto fpHybridSpin = config->FGFPTAllowHybridSpin.value_or_default();
-                        if (ImGui::Checkbox("Enable Hybrid Spin", &fpHybridSpin))
+                        if (ImGui::Checkbox(MENU_AUTO("Enable Hybrid Spin"), &fpHybridSpin))
                             config->FGFPTAllowHybridSpin = fpHybridSpin;
                         ShowHelpMarker("Allows pacing spinlock to sleep, should reduce CPU usage\n"
                                        "Might cause slow ramp up of FPS");
 
                         ImGui::PushItemWidth(115.0f * menuResScale);
                         auto fptHybridSpinTime = config->FGFPTHybridSpinTime.value_or_default();
-                        if (ImGui::SliderInt("Hybrid Spin Time", &fptHybridSpinTime, 0, 100))
+                        if (ImGui::SliderInt(MENU_AUTO("Hybrid Spin Time"), &fptHybridSpinTime, 0, 100))
                             config->FGFPTHybridSpinTime = fptHybridSpinTime;
                         ShowHelpMarker("How long to spin if FPTHybridSpin is true. Measured in timer "
                                        "resolution units.\n"
@@ -4156,13 +4154,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                         auto fpWaitForSingleObjectOnFence =
                             config->FGFPTAllowWaitForSingleObjectOnFence.value_or_default();
-                        if (ImGui::Checkbox("Enable WaitForSingleObjectOnFence", &fpWaitForSingleObjectOnFence))
+                        if (ImGui::Checkbox(MENU_AUTO("Enable WaitForSingleObjectOnFence"), &fpWaitForSingleObjectOnFence))
                         {
                             config->FGFPTAllowWaitForSingleObjectOnFence = fpWaitForSingleObjectOnFence;
                         }
                         ShowHelpMarker("Allows WaitForSingleObject instead of spinning for fence value");
 
-                        if (ImGui::Button("Apply Timing Changes"))
+                        if (ImGui::Button(MENU_AUTO("Apply Timing Changes")))
                             state.fsrfgFramePaceTuningChanged = true;
 
                         ImGui::EndDisabled();
@@ -4181,7 +4179,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         state.activeFgInput != FGInput::ForceXeLL && state.currentFGSwapchain != nullptr && XeFGProxy::InitXeFG() &&
         fgOutput)
     {
-        ImGui::SeparatorText("Frame Generation (XeFG)");
+        ImGui::SeparatorText(MENU_AUTO("Frame Generation (XeFG)"));
 
         bool ignoreChecks = config->FGXeFGIgnoreInitChecks.value_or_default();
 
@@ -4205,19 +4203,17 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         bool cantActivate = false;
         if (restartNeeded)
         {
-            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)),
-                               "Restart the game to apply correct XeFG settings!");
+            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)),MENU_AUTO("Restart the game to apply correct XeFG settings!"));
         }
         else
         {
             if (!correctMVs)
-                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),
-                                   "Requires disabling dilated motion vectors");
+                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),MENU_AUTO("Requires disabling dilated motion vectors"));
 
             if (!ignoreChecks && state.realExclusiveFullscreen)
             {
                 cantActivate = true;
-                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)), "Borderless display mode required!");
+                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),MENU_AUTO("Borderless display mode required!"));
             }
 
             if (!ignoreChecks && outputIsHdr)
@@ -4226,14 +4222,14 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     state.currentSwapchainDesc.BufferDesc.Format <= DXGI_FORMAT_R16G16B16A16_SINT)
                 {
                     cantActivate = true;
-                    ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.0f, 0.0f, 1.f)), "XeFG only supports HDR10");
+                    ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.0f, 0.0f, 1.f)),MENU_AUTO("XeFG only supports HDR10"));
                 }
             }
         }
 
         if (!correctMVs || cantActivate || ignoreChecks)
         {
-            if (ImGui::Checkbox("Ignore Init Checks", &ignoreChecks))
+            if (ImGui::Checkbox(MENU_AUTO("Ignore Init Checks"), &ignoreChecks))
                 config->FGXeFGIgnoreInitChecks = ignoreChecks;
 
             ShowHelpMarker("Ignores all prechecks for XeFG\n"
@@ -4244,7 +4240,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         ImGui::BeginDisabled(!correctMVs || cantActivate);
 
         bool fgActive = config->FGEnabled.value_or_default();
-        if (ImGui::Checkbox("Active##3", &fgActive))
+        if (ImGui::Checkbox(MENU_AUTO("Active##3"), &fgActive))
         {
             config->FGEnabled = fgActive;
             LOG_DEBUG("Enabled set FGEnabled: {}", fgActive);
@@ -4267,7 +4263,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
             ImGui::PushItemWidth(95.0f * menuResScale);
 
-            if (ImGui::BeginCombo("MFG", currentIntCount))
+            if (ImGui::BeginCombo(MENU_AUTO("MFG"), currentIntCount))
             {
                 for (int i = 0; i < maxInterpolationCount; i++)
                 {
@@ -4290,7 +4286,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         ImGui::SameLine(0.0f, 16.0f);
         ImGui::BeginDisabled(!fgOutput->IsUsingHudlessAny() || XeFGProxy::SetUiCompositionState() == nullptr);
         bool fgCompositeUI = config->FGXeFGUIComposition.value_or_default();
-        if (ImGui::Checkbox("UI Composition", &fgCompositeUI))
+        if (ImGui::Checkbox(MENU_AUTO("UI Composition"), &fgCompositeUI))
             config->FGXeFGUIComposition = fgCompositeUI;
 
         ShowHelpMarker("Disable HUD/UI interpolation\n"
@@ -4299,7 +4295,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         ImGui::EndDisabled();
 
         bool fgDV = config->FGXeFGDebugView.value_or_default();
-        if (ImGui::Checkbox("Debug View##2", &fgDV))
+        if (ImGui::Checkbox(MENU_AUTO("Debug View##2"), &fgDV))
         {
             config->FGXeFGDebugView = fgDV;
 
@@ -4315,7 +4311,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         ImGui::SameLine(0.0f, 16.0f);
         bool fgBorderless = config->FGXeFGForceBorderless.value_or_default();
-        if (ImGui::Checkbox("Force Borderless", &fgBorderless))
+        if (ImGui::Checkbox(MENU_AUTO("Force Borderless"), &fgBorderless))
             config->FGXeFGForceBorderless = fgBorderless;
 
         ShowHelpMarker("Forces Borderless display mode\n\n"
@@ -4330,28 +4326,28 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         // ShowHelpMarker("Display only XeFG generated frames");
 
         ImGui::Spacing();
-        if (auto ch = ScopedCollapsingHeader("Extended XeFG Settings"); ch.IsHeaderOpen())
+        if (auto ch = ScopedCollapsingHeader(MENU_AUTO("Extended XeFG Settings")); ch.IsHeaderOpen())
         {
             ImGui::Spacing();
-            if (ImGui::TreeNode("Rectangle Settings"))
+            if (ImGui::TreeNode(MENU_AUTO("Rectangle Settings")))
             {
                 ImGui::PushItemWidth(95.0f * menuResScale);
                 int rectLeft = config->FGRectLeft.value_or(0);
-                if (ImGui::InputInt("Rect Left##2", &rectLeft))
+                if (ImGui::InputInt(MENU_AUTO("Rect Left##2"), &rectLeft))
                     config->FGRectLeft = rectLeft;
 
                 ImGui::SameLine(0.0f, 16.0f);
                 int rectTop = config->FGRectTop.value_or(0);
-                if (ImGui::InputInt("Rect Top##2", &rectTop))
+                if (ImGui::InputInt(MENU_AUTO("Rect Top##2"), &rectTop))
                     config->FGRectTop = rectTop;
 
                 int rectWidth = config->FGRectWidth.value_or(0);
-                if (ImGui::InputInt("Rect Width##2", &rectWidth))
+                if (ImGui::InputInt(MENU_AUTO("Rect Width##2"), &rectWidth))
                     config->FGRectWidth = rectWidth;
 
                 ImGui::SameLine(0.0f, 16.0f);
                 int rectHeight = config->FGRectHeight.value_or(0);
-                if (ImGui::InputInt("Rect Height##2", &rectHeight))
+                if (ImGui::InputInt(MENU_AUTO("Rect Height##2"), &rectHeight))
                     config->FGRectHeight = rectHeight;
 
                 ImGui::PopItemWidth();
@@ -4360,7 +4356,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::BeginDisabled(!config->FGRectLeft.has_value() && !config->FGRectTop.has_value() &&
                                      !config->FGRectWidth.has_value() && !config->FGRectHeight.has_value());
 
-                if (ImGui::Button("Reset FG Rect##2"))
+                if (ImGui::Button(MENU_AUTO("Reset FG Rect##2")))
                 {
                     config->FGRectLeft.reset();
                     config->FGRectTop.reset();
@@ -4383,14 +4379,14 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
     if (state.activeFgOutput == FGOutput::DLSSG && state.activeFgInput != FGInput::NoFG &&
         state.currentFGSwapchain != nullptr && StreamlineProxy::LoadStreamline() && fgOutput)
     {
-        ImGui::SeparatorText("Frame Generation (NVIDIA DLSS-G / OptiFG)");
+        ImGui::SeparatorText(MENU_AUTO("Frame Generation (NVIDIA DLSS-G / OptiFG)"));
 
         if (state.hdrOutputActive && outputIsHdr)
         {
             if (state.currentSwapchainDesc.BufferDesc.Format >= DXGI_FORMAT_R32G32B32A32_TYPELESS &&
                 state.currentSwapchainDesc.BufferDesc.Format <= DXGI_FORMAT_R16G16B16A16_SINT)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.0f, 0.0f, 1.f)), "DLSSG only supports HDR10");
+                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.0f, 0.0f, 1.f)),MENU_AUTO("DLSSG only supports HDR10"));
             }
         }
 
@@ -4401,42 +4397,39 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         if (isAda)
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                               "Architecture: Ada Lovelace (RTX 40) - Native Ada Engine");
+            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ada Lovelace (RTX 40) - Native Ada Engine"));
         }
         else if (isAmpere)
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                               "Architecture: Ampere (RTX 30) - SM86 MFG Engine");
+            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ampere (RTX 30) - SM86 MFG Engine"));
         }
         else if (isTuring)
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                               "Architecture: Turing (RTX 20) - SM75 MFG Engine");
+            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Turing (RTX 20) - SM75 MFG Engine"));
         }
         else
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),
-                               "Architecture: NVIDIA GPU (%s)", primaryGpu.name.c_str());
+            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: NVIDIA GPU (%s)"), primaryGpu.name.c_str());
         }
 
-        ImGui::Text("Current DLSSG state:");
+        ImGui::Text(MENU_AUTO("Current DLSSG state:"));
         ImGui::SameLine();
         if (auto count = state.dlssgDetectedInterpolationCount; count > 0)
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), std::format("ON {}x (Active)", count + 1).c_str());
+            ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)),
+                               MENU_AUTO("ON %dx (Active)"), count + 1);
         }
         else if (config->FGEnabled.value_or_default())
         {
-            ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.f)), "STANDBY (Rendering frames...)");
+            ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.f)),MENU_AUTO("STANDBY (Rendering frames...)"));
         }
         else
         {
-            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)), "OFF");
+            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),MENU_AUTO("OFF"));
         }
 
         bool fgActive = config->FGEnabled.value_or_default();
-        if (ImGui::Checkbox("Active##DLSSG", &fgActive))
+        if (ImGui::Checkbox(MENU_AUTO("Active##DLSSG"), &fgActive))
         {
             config->FGEnabled = fgActive;
             LOG_DEBUG("OptiFG DLSSG set FGEnabled: {}", fgActive);
@@ -4451,7 +4444,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or(config->FGDLSSGUnlockAdaMFG.value_or_default());
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_or_default();
         bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
-        if (ImGui::Checkbox("Unlock MFG##DLSSG", &unlockMfg))
+        if (ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg))
         {
             if (isAda)
             {
@@ -4473,8 +4466,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         if (activeMfgVal != unlockMfg)
         {
             ImGui::Spacing();
-            ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.2f, 0.2f, 1.0f)),
-                               "Save Settings and restart the game for MFG unlock to take full effect.");
+            ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.2f, 0.2f, 1.0f)),MENU_AUTO("Save Settings and restart the game for MFG unlock to take full effect."));
         }
 
         auto maxInterpolationCount = fgOutput->GetMaxInterpolationCount();
@@ -4499,7 +4491,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     currentSet = 0;
 
                 ImGui::PushItemWidth(100.0f * menuResScale);
-                if (ImGui::BeginCombo("MFG Ratio##DLSSG", intModes[currentSet]))
+                if (ImGui::BeginCombo(MENU_AUTO("MFG Ratio##DLSSG"), intModes[currentSet]))
                 {
                     for (int i = 0; i < maxInterpolationCount && i < 5; i++)
                     {
@@ -4530,7 +4522,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     currentSet = 0;
 
                 ImGui::PushItemWidth(100.0f * menuResScale);
-                if (ImGui::BeginCombo("MFG Ratio##DLSSG", intModes[currentSet]))
+                if (ImGui::BeginCombo(MENU_AUTO("MFG Ratio##DLSSG"), intModes[currentSet]))
                 {
                     for (int i = 0; i < maxInterpolationCount && i < 3; i++)
                     {
@@ -4554,7 +4546,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             ImGui::EndDisabled();
 
             bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
-            if (ImGui::Checkbox("Quality Guard (Anti-Flicker)##DLSSG", &qGuard))
+            if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)##DLSSG"), &qGuard))
             {
                 config->FGDLSSGQualityGuard = qGuard;
             }
@@ -4563,7 +4555,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             if (!isAda)
             {
                 bool hwBilinear = config->FGDLSSGAmpereMfgHardwareBilinear.value_or_default();
-                if (ImGui::Checkbox("Hardware Bilinear (SM86 Fast Sampling)##DLSSG", &hwBilinear))
+                if (ImGui::Checkbox(MENU_AUTO("Hardware Bilinear (SM86 Fast Sampling)##DLSSG"), &hwBilinear))
                 {
                     config->FGDLSSGAmpereMfgHardwareBilinear = hwBilinear;
                     AmpereMfgLoader::WriteIniFiles();
@@ -4575,25 +4567,25 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         if (fgOutput->GetDMFGSupport())
         {
             if (bool dynamicMFG = config->FGDLSSGForceDMFG.value_or_default();
-                ImGui::Checkbox("Force Dynamic MFG", &dynamicMFG))
+                ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
             {
                 config->FGDLSSGForceDMFG = dynamicMFG;
             }
 
             ImGui::BeginDisabled(!config->FGDLSSGForceDMFG.value_or_default());
             static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();
-            ImGui::SliderFloat("DMFG FPS Target", &fpsTarget, 0, 200, "%.0f");
+            ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0, 200, "%.0f");
 
             ShowHelpMarker("An active limit of 0 means auto-detect the display refresh rate");
 
-            if (ImGui::Button("Apply Target"))
+            if (ImGui::Button(MENU_AUTO("Apply Target")))
             {
                 config->FGDLSSGFramerateTargetDMFG = fpsTarget;
             }
 
             ImGui::SameLine(0.0f, 16.0f);
 
-            if (ImGui::Button("Reset Target"))
+            if (ImGui::Button(MENU_AUTO("Reset Target")))
             {
                 fpsTarget = 0.0f;
                 config->FGDLSSGFramerateTargetDMFG.reset();
@@ -4604,7 +4596,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         bool useGamesMarkers = config->FGDLSSGUseGamesReflexMarkers.value_or_default();
         ImGui::BeginDisabled(!ReflexHooks::gameIsSendingMarkers());
-        if (ImGui::Checkbox("Use Game's Reflex Markers", &useGamesMarkers))
+        if (ImGui::Checkbox(MENU_AUTO("Use Game's Reflex Markers"), &useGamesMarkers))
         {
             config->FGDLSSGUseGamesReflexMarkers = useGamesMarkers;
             LOG_DEBUG("Changed set FGDLSSGUseGamesReflexMarkers: {}", useGamesMarkers);
@@ -4614,9 +4606,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
     else if (state.activeFgOutput == FGOutput::DLSSG && state.activeFgInput != FGInput::NoFG &&
              state.currentFGSwapchain == nullptr)
     {
-        ImGui::SeparatorText("Frame Generation (NVIDIA DLSS-G / OptiFG)");
-        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.8f, 0.2f, 1.f)),
-                           "OptiFG swapchain initializing... Resume gameplay to activate.");
+        ImGui::SeparatorText(MENU_AUTO("Frame Generation (NVIDIA DLSS-G / OptiFG)"));
+        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.8f, 0.2f, 1.f)),MENU_AUTO("OptiFG swapchain initializing... Resume gameplay to activate."));
     }
 
     // OptiFG
@@ -4634,7 +4625,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             {
                 bool fgHudfix = config->FGHUDFix.value_or_default();
 
-                if (ImGui::Checkbox("HUDFix", &fgHudfix))
+                if (ImGui::Checkbox(MENU_AUTO("HUDFix"), &fgHudfix))
                 {
                     config->FGHUDFix = fgHudfix;
                     LOG_DEBUG("Enabled set FGHUDFix: {}", fgHudfix);
@@ -4649,7 +4640,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::SameLine(0.0f, 16.0f);
                 ImGui::PushItemWidth(95.0f * menuResScale);
                 int hudFixLimit = config->FGHUDLimit.value_or_default();
-                if (ImGui::InputInt("Limit", &hudFixLimit))
+                if (ImGui::InputInt(MENU_AUTO("Limit"), &hudFixLimit))
                 {
                     if (hudFixLimit < 1)
                         hudFixLimit = 1;
@@ -4662,13 +4653,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ShowHelpMarker("Delay HUDless capture, high values might cause crash!");
 
                 ImGui::SameLine(0.0f, 16.0f);
-                if (ImGui::Button("Res##2"))
+                if (ImGui::Button(MENU_AUTO("Res##2")))
                     _showHudlessWindow = !_showHudlessWindow;
 
                 ImGui::EndDisabled();
 
                 auto hudExtended = config->FGHUDFixExtended.value_or_default();
-                if (ImGui::Checkbox("Extended", &hudExtended))
+                if (ImGui::Checkbox(MENU_AUTO("Extended"), &hudExtended))
                 {
                     LOG_DEBUG("Enabled set FGHUDFixExtended: {}", hudExtended);
                     config->FGHUDFixExtended = hudExtended;
@@ -4679,7 +4670,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::BeginDisabled(!config->FGHUDFix.value_or_default());
 
                 auto immediate = config->FGImmediateCapture.value_or_default();
-                if (ImGui::Checkbox("Immediate Capture", &immediate))
+                if (ImGui::Checkbox(MENU_AUTO("Immediate Capture"), &immediate))
                 {
                     LOG_DEBUG("Enabled set FGImmediateCapture: {}", immediate);
                     config->FGImmediateCapture = immediate;
@@ -4693,19 +4684,19 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             }
 
             bool depthScale = config->FGEnableDepthScale.value_or_default();
-            if (ImGui::Checkbox("Scale Depth to fix DLSS RR", &depthScale))
+            if (ImGui::Checkbox(MENU_AUTO("Scale Depth to fix DLSS RR"), &depthScale))
                 config->FGEnableDepthScale = depthScale;
             ShowHelpMarker("Fix for DLSS-D wrong depth inputs");
 
             bool resourceFlip = config->FGResourceFlip.value_or_default();
-            if (ImGui::Checkbox("Flip (Unity)", &resourceFlip))
+            if (ImGui::Checkbox(MENU_AUTO("Flip (Unity)"), &resourceFlip))
                 config->FGResourceFlip = resourceFlip;
             ShowHelpMarker("Flip Velocity & Depth resources of Unity games");
 
             ImGui::SameLine(0.0f, 16.0f);
 
             bool resourceFlipOffset = config->FGResourceFlipOffset.value_or_default();
-            if (ImGui::Checkbox("Flip Use Offset", &resourceFlipOffset))
+            if (ImGui::Checkbox(MENU_AUTO("Flip Use Offset"), &resourceFlipOffset))
                 config->FGResourceFlipOffset = resourceFlipOffset;
             ShowHelpMarker("Use height difference as offset");
 
@@ -4717,7 +4708,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
             ImGui::Spacing();
 
-            if (auto ch = ScopedCollapsingHeader("Advanced OptiFG Settings"); ch.IsHeaderOpen())
+            if (auto ch = ScopedCollapsingHeader(MENU_AUTO("Advanced OptiFG Settings")); ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
 
@@ -4727,7 +4718,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     ImGui::Spacing();
 
                     auto rb = config->FGResourceBlocking.value_or_default();
-                    if (ImGui::Checkbox("Resource Blocking", &rb))
+                    if (ImGui::Checkbox(MENU_AUTO("Resource Blocking"), &rb))
                     {
                         config->FGResourceBlocking = rb;
                         LOG_DEBUG("Enabled set FGResourceBlocking: {}", rb);
@@ -4739,7 +4730,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     ImGui::SameLine(0.0f, 16.0f);
 
                     auto rrc = config->FGRelaxedResolutionCheck.value_or_default();
-                    if (ImGui::Checkbox("Relaxed Resource Check", &rrc))
+                    if (ImGui::Checkbox(MENU_AUTO("Relaxed Resource Check"), &rrc))
                     {
                         config->FGRelaxedResolutionCheck = rrc;
                         LOG_DEBUG("Enabled set FGRelaxedResolutionCheck: {}", rrc);
@@ -4750,7 +4741,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                     ImGui::BeginDisabled(state.fgResetCapturedResources);
                     ImGui::PushItemWidth(95.0f * menuResScale);
-                    if (ImGui::Checkbox("FG Create List", &state.fgCaptureResources))
+                    if (ImGui::Checkbox(MENU_AUTO("FG Create List"), &state.fgCaptureResources))
                     {
                         if (!state.fgCaptureResources)
                             config->FGHUDLimit = 1;
@@ -4759,7 +4750,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     }
 
                     ImGui::SameLine(0.0f, 16.0f);
-                    if (ImGui::Checkbox("FG Use List", &state.fgOnlyUseCapturedResources))
+                    if (ImGui::Checkbox(MENU_AUTO("FG Use List"), &state.fgOnlyUseCapturedResources))
                     {
                         if (state.fgCaptureResources)
                         {
@@ -4769,13 +4760,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     }
 
                     ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::Text("(%d)", state.fgCapturedResourceCount);
+                    ImGui::Text(MENU_AUTO("(%d)"), state.fgCapturedResourceCount);
 
                     ImGui::PopItemWidth();
 
                     ImGui::SameLine(0.0f, 16.0f);
 
-                    if (ImGui::Button("Reset List"))
+                    if (ImGui::Button(MENU_AUTO("Reset List")))
                     {
                         LOG_DEBUG("Resetting captured resource list");
 
@@ -4787,10 +4778,10 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                     ImGui::Spacing();
                     ImGui::Spacing();
-                    if (ImGui::TreeNode("Tracking Settings"))
+                    if (ImGui::TreeNode(MENU_AUTO("Tracking Settings")))
                     {
                         auto ath = config->FGAlwaysTrackHeaps.value_or_default();
-                        if (ImGui::Checkbox("Always Track Heaps", &ath))
+                        if (ImGui::Checkbox(MENU_AUTO("Always Track Heaps"), &ath))
                         {
                             config->FGAlwaysTrackHeaps = ath;
                             LOG_DEBUG("Enabled set FGAlwaysTrackHeaps: {}", ath);
@@ -4799,7 +4790,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                                        "fix HUDFix related crashes!");
 
                         auto disableRTV = config->FGHudfixDisableRTV.value_or_default();
-                        if (ImGui::Checkbox("Disable RTV Tracking", &disableRTV))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable RTV Tracking"), &disableRTV))
                             config->FGHudfixDisableRTV = disableRTV;
                         ShowHelpMarker("Disable tracking of CreateRenderTargetView\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4807,13 +4798,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         auto disableSRV = config->FGHudfixDisableSRV.value_or_default();
-                        if (ImGui::Checkbox("Disable SRV Tracking", &disableSRV))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable SRV Tracking"), &disableSRV))
                             config->FGHudfixDisableSRV = disableSRV;
                         ShowHelpMarker("Disable tracking of CreateShaderResourceView\n"
                                        "This might help filtering of wrong HUDless resources");
 
                         auto disableUAV = config->FGHudfixDisableUAV.value_or_default();
-                        if (ImGui::Checkbox("Disable UAV Tracking", &disableUAV))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable UAV Tracking"), &disableUAV))
                             config->FGHudfixDisableUAV = disableUAV;
                         ShowHelpMarker("Disable tracking of CreateUnorderedAccessView\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4821,13 +4812,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         auto disableOM = config->FGHudfixDisableOM.value_or_default();
-                        if (ImGui::Checkbox("Disable OM Tracking", &disableOM))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable OM Tracking"), &disableOM))
                             config->FGHudfixDisableOM = disableOM;
                         ShowHelpMarker("Disable tracking of OMSetRenderTargets\n"
                                        "This might help filtering of wrong HUDless resources");
 
                         auto disableSCR = config->FGHudfixDisableSCR.value_or_default();
-                        if (ImGui::Checkbox("Disable SCR Tracking", &disableSCR))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable SCR Tracking"), &disableSCR))
                             config->FGHudfixDisableSCR = disableSCR;
                         ShowHelpMarker("Disable tracking of SetComputeRootDescriptorTable\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4835,7 +4826,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         auto disableSGR = config->FGHudfixDisableSGR.value_or_default();
-                        if (ImGui::Checkbox("Disable SGR Tracking", &disableSGR))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable SGR Tracking"), &disableSGR))
                             config->FGHudfixDisableSGR = disableSGR;
                         ShowHelpMarker("Disable tracking of SetGraphicsRootDescriptorTable\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4843,7 +4834,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::Spacing();
 
                         auto disableDI = config->FGHudfixDisableDI.value_or_default();
-                        if (ImGui::Checkbox("Disable DI Tracking", &disableDI))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable DI Tracking"), &disableDI))
                             config->FGHudfixDisableDI = disableDI;
                         ShowHelpMarker("Disable tracking of DrawInstanced\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4851,13 +4842,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         ImGui::SameLine(0.0f, 16.0f);
 
                         auto disableDII = config->FGHudfixDisableDII.value_or_default();
-                        if (ImGui::Checkbox("Disable DII Tracking", &disableDII))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable DII Tracking"), &disableDII))
                             config->FGHudfixDisableDII = disableDII;
                         ShowHelpMarker("Disable tracking of DrawIndexedInstanced\n"
                                        "This might help filtering of wrong HUDless resources");
 
                         auto disableDispatch = config->FGHudfixDisableDispatch.value_or_default();
-                        if (ImGui::Checkbox("Disable Dispatch Tracking", &disableDispatch))
+                        if (ImGui::Checkbox(MENU_AUTO("Disable Dispatch Tracking"), &disableDispatch))
                             config->FGHudfixDisableDispatch = disableDispatch;
                         ShowHelpMarker("Disable tracking of Dispatch\n"
                                        "This might help filtering of wrong HUDless resources");
@@ -4867,23 +4858,23 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 }
 
                 ImGui::Spacing();
-                if (ImGui::TreeNode("Resource Settings"))
+                if (ImGui::TreeNode(MENU_AUTO("Resource Settings")))
                 {
                     bool makeMVCopies = config->FGMakeMVCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make MV Copies", &makeMVCopies))
+                    if (ImGui::Checkbox(MENU_AUTO("FG Make MV Copies"), &makeMVCopies))
                         config->FGMakeMVCopy = makeMVCopies;
                     ShowHelpMarker("Make a copy of motion vectors to use with OptiFG\n"
                                    "For preventing corruptions that might happen");
 
                     bool makeDepthCopies = config->FGMakeDepthCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make Depth Copies", &makeDepthCopies))
+                    if (ImGui::Checkbox(MENU_AUTO("FG Make Depth Copies"), &makeDepthCopies))
                         config->FGMakeDepthCopy = makeDepthCopies;
                     ShowHelpMarker("Make a copy of depth to use with OptiFG\n"
                                    "For preventing corruptions that might happen");
 
                     ImGui::PushItemWidth(115.0f * menuResScale);
                     float depthScaleMax = config->FGDepthScaleMax.value_or_default();
-                    if (ImGui::InputFloat("FG Scale Depth Max", &depthScaleMax, 10.0f, 100.0f, "%.1f"))
+                    if (ImGui::InputFloat(MENU_AUTO("FG Scale Depth Max"), &depthScaleMax, 10.0f, 100.0f, "%.1f"))
                         config->FGDepthScaleMax = depthScaleMax;
                     ShowHelpMarker("Depth values will be divided to this value");
                     ImGui::PopItemWidth();
@@ -4892,10 +4883,10 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 }
 
                 ImGui::Spacing();
-                if (ImGui::TreeNode("Syncing Settings"))
+                if (ImGui::TreeNode(MENU_AUTO("Syncing Settings")))
                 {
                     bool useMutexForPresent = config->FGUseMutexForSwapchain.value_or_default();
-                    if (ImGui::Checkbox("FG Use Mutex for Present", &useMutexForPresent))
+                    if (ImGui::Checkbox(MENU_AUTO("FG Use Mutex for Present"), &useMutexForPresent))
                         config->FGUseMutexForSwapchain = useMutexForPresent;
                     ShowHelpMarker("Use mutex to prevent desync of FG and crashes\n"
                                    "Disabling might improve the perf but decrease stability");
@@ -4909,17 +4900,15 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         }
         else if (currentFeature == nullptr || currentFeature->IsFrozen())
         {
-            ImGui::Text("Upscaler is not active"); // Probably never will be visible
+            ImGui::Text(MENU_AUTO("Upscaler is not active")); // Probably never will be visible
         }
         else if (state.activeFgOutput == FGOutput::FSRFG && !FfxApiProxy::IsFGReady())
         {
-            ImGui::TextColored(toneMapColor({ 1.0f, 0.0f, 0.0f, 1.0f }),
-                               "amd_fidelityfx_dx12.dll is missing!"); // Probably never will be visible
+            ImGui::TextColored(toneMapColor({ 1.0f, 0.0f, 0.0f, 1.0f }),MENU_AUTO("amd_fidelityfx_dx12.dll is missing!")); // Probably never will be visible
         }
         else if (state.activeFgOutput == FGOutput::XeFG && XeFGProxy::Module() == nullptr)
         {
-            ImGui::TextColored(toneMapColor({ 1.0f, 0.0f, 0.0f, 1.0f }),
-                               "libxess_fg.dll is missing!"); // Probably never will be visible
+            ImGui::TextColored(toneMapColor({ 1.0f, 0.0f, 0.0f, 1.0f }),MENU_AUTO("libxess_fg.dll is missing!")); // Probably never will be visible
         }
     }
 
@@ -4932,25 +4921,25 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         auto fgOutput = reinterpret_cast<IFGFeature_Dx12*>(state.currentFG);
         if (fgOutput != nullptr)
         {
-            ImGui::Text("Current FSR-FG state:");
+            ImGui::Text(MENU_AUTO("Current FSR-FG state:"));
             ImGui::SameLine();
             if (state.fsrfgInputActive)
             {
                 if (fgOutput->IsActive())
-                    ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), "ON");
+                    ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)),MENU_AUTO("ON"));
                 else
-                    ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.647f, 0.0f, 1.f)), "ACTIVATE FG");
+                    ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.647f, 0.0f, 1.f)),MENU_AUTO("ACTIVATE FG"));
             }
             else
             {
-                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)), "OFF");
-                ImGui::Text("Please select FSR Frame Generation in the game options\n"
-                            "You might need to select FSR first");
+                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),MENU_AUTO("OFF"));
+                ImGui::Text(MENU_AUTO("Please select FSR Frame Generation in the game options\n"
+                            "You might need to select FSR first"));
             }
         }
 
         bool skipConfig = config->FSRFGSkipConfigForHudless.value_or_default();
-        if (ImGui::Checkbox("Skip Config for HUDless", &skipConfig))
+        if (ImGui::Checkbox(MENU_AUTO("Skip Config for HUDless"), &skipConfig))
             config->FSRFGSkipConfigForHudless = skipConfig;
 
         ShowHelpMarker("Do not use HUDless set at ffxConfig");
@@ -4958,7 +4947,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         ImGui::SameLine(0.0f, 6.0f);
 
         bool skipDispatch = config->FSRFGSkipDispatchForHudless.value_or_default();
-        if (ImGui::Checkbox("Skip Dispatch for HUDless", &skipDispatch))
+        if (ImGui::Checkbox(MENU_AUTO("Skip Dispatch for HUDless"), &skipDispatch))
             config->FSRFGSkipDispatchForHudless = skipDispatch;
 
         ShowHelpMarker("Do not use HUDless set at ffxDispatch");
@@ -4973,20 +4962,20 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         if (!ReflexHooks::isReflexHooked())
         {
-            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)), "Reflex not hooked");
-            ImGui::Text("If you are using an AMD/Intel GPU, then make sure you have fakenvapi");
+            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)),MENU_AUTO("Reflex not hooked"));
+            ImGui::Text(MENU_AUTO("If you are using an AMD/Intel GPU, then make sure you have fakenvapi"));
         }
         else if (fgOutput != nullptr)
         {
-            ImGui::Text("Current Streamline FG state:");
+            ImGui::Text(MENU_AUTO("Current Streamline FG state:"));
             ImGui::SameLine();
             if (fgOutput->IsActive())
             {
-                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), "ON");
+                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)),MENU_AUTO("ON"));
             }
             else
             {
-                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.647f, 0.0f, 1.f)), "ACTIVATE FG");
+                ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.647f, 0.0f, 1.f)),MENU_AUTO("ACTIVATE FG"));
             }
         }
     }
@@ -7459,12 +7448,15 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
             if (ImGui::Selectable(languageNames[n], language == n))
             {
                 language = n;
-                config->MenuLanguageSetting = (MenuLanguage) n;
+                const auto selectedLanguage = static_cast<MenuLanguage>(n);
+                config->MenuLanguageSetting = selectedLanguage;
+                MenuText::SetActiveLanguage(selectedLanguage);
 
                 ImGuiToast languageNotice { ImGuiToastType::Info, 5000 };
                 languageNotice.setTitle(MENU_TEXT("Language", u8"\u8BED\u8A00"));
-                languageNotice.setContent(MENU_TEXT("Restart the menu/game to load the selected font.",
-                                                     u8"\u8BF7\u91CD\u542F\u83DC\u5355\u6216\u6E38\u620F\u4EE5\u52A0\u8F7D\u6240\u9009\u5B57\u4F53\u3002"));
+                languageNotice.setContent(MENU_TEXT(
+                    "Language changed immediately. Chinese glyphs are preloaded.",
+                    u8"\u8BED\u8A00\u5DF2\u7ACB\u5373\u5207\u6362\uFF0C\u4E2D\u6587\u5B57\u5F62\u5DF2\u5728\u542F\u52A8\u65F6\u9884\u52A0\u8F7D\u3002"));
                 ImGui::InsertNotification(languageNotice);
             }
         }
@@ -8060,9 +8052,8 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
 {
     // Reset shutdown flag in case of re-init
     State::Instance().isShuttingDown = false;
-    // Font glyph ranges are fixed when the ImGui atlas is built below. Keep the visible language on
-    // that same lifecycle: a selection is saved immediately, but is applied to text only after the
-    // menu/game is restarted and the matching font atlas can be loaded.
+    // Chinese glyphs are always merged into the atlas at startup, so the active language can change
+    // immediately without rebuilding fonts or showing missing-glyph boxes.
     MenuText::SetActiveLanguage(Config::Instance()->MenuLanguageSetting.value_or_default());
 
     HWND oldHandle = nullptr;
@@ -8120,8 +8111,8 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         }
     }
 
-    const bool chineseMenu = Config::Instance()->MenuLanguageSetting.value_or_default() == MenuLanguage::Chinese;
-    if (io.Fonts->Fonts.empty() && (Config::Instance()->UseHQFont.value_or_default() || chineseMenu))
+    const bool useHQFont = Config::Instance()->UseHQFont.value_or_default();
+    if (io.Fonts->Fonts.empty())
     {
         ImFontAtlas* atlas = io.Fonts;
         atlas->Clear();
@@ -8132,7 +8123,7 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         if (Config::Instance()->FontSize.has_value())
             fontSize = Config::Instance()->FontSize.value();
 
-        const ImWchar* glyphRanges = chineseMenu ? ChineseGlyphRanges() : atlas->GetGlyphRangesDefault();
+        const ImWchar* glyphRanges = atlas->GetGlyphRangesDefault();
         bool fontLoaded = false;
 
         if (Config::Instance()->TTFFontPath.has_value())
@@ -8143,45 +8134,64 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
             fontLoaded = io.FontDefault != nullptr;
         }
 
-        if (chineseMenu)
+        if (!fontLoaded && useHQFont)
         {
-            // Keep the language switch self-contained: Windows ships a usable Simplified Chinese
-            // font on normal desktop installations, while the bundled Hack font intentionally has
-            // no CJK glyphs. Merge a CJK fallback even when a custom Latin font loaded successfully.
-            ImFontConfig chineseFontConfig = fontConfig;
-            chineseFontConfig.MergeMode = fontLoaded;
-            const wchar_t* chineseFonts[] = { L"C:\\Windows\\Fonts\\msyh.ttc",
-                                              L"C:\\Windows\\Fonts\\msyh.ttf",
-                                              L"C:\\Windows\\Fonts\\simhei.ttf",
-                                              L"C:\\Windows\\Fonts\\Deng.ttf",
-                                              L"C:\\Windows\\Fonts\\NotoSansSC-VF.ttf" };
-            for (const auto* fontPath : chineseFonts)
-            {
-                std::error_code ec;
-                if (!std::filesystem::exists(fontPath, ec))
-                    continue;
-
-                const auto fontPathUtf8 = wstring_to_string(std::wstring(fontPath));
-                ImFont* chineseFont = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), fontSize, &chineseFontConfig,
-                                                           ChineseGlyphRanges());
-                if (chineseFont != nullptr)
-                {
-                    if (!fontLoaded)
-                        io.FontDefault = chineseFont;
-                    fontLoaded = true;
-                    break;
-                }
-            }
-
-            if (!fontLoaded)
-                LOG_WARN("Chinese menu selected, but no supported Windows CJK font could be loaded");
+            io.FontDefault = atlas->AddFontFromMemoryCompressedBase85TTF(hack_compressed_compressed_data_base85,
+                                                                          fontSize, &fontConfig, glyphRanges);
+            fontLoaded = io.FontDefault != nullptr;
         }
 
         if (!fontLoaded)
         {
-            io.FontDefault = atlas->AddFontFromMemoryCompressedBase85TTF(hack_compressed_compressed_data_base85,
-                                                                          fontSize, &fontConfig);
+            // Keep the built-in ImGui font as the primary face when HQ/custom fonts are disabled.
+            io.FontDefault = atlas->AddFontDefault();
+            fontLoaded = io.FontDefault != nullptr;
         }
+
+        bool chineseFontLoaded = false;
+        if (fontLoaded)
+        {
+            // Preload a Windows CJK fallback regardless of the selected UI language. The atlas is
+            // immutable after renderer initialization, while the language selector is live.
+            ImFontConfig chineseFontConfig = fontConfig;
+            chineseFontConfig.MergeMode = true;
+            chineseFontConfig.OversampleH = 1;
+            chineseFontConfig.OversampleV = 1;
+            chineseFontConfig.PixelSnapH = true;
+
+            std::array<wchar_t, MAX_PATH> windowsDirectory {};
+            const UINT windowsPathLength = GetWindowsDirectoryW(windowsDirectory.data(),
+                                                                 static_cast<UINT>(windowsDirectory.size()));
+            if (windowsPathLength != 0 && windowsPathLength < windowsDirectory.size())
+            {
+                std::filesystem::path fontsDirectory(windowsDirectory.data());
+                fontsDirectory /= L"Fonts";
+                const std::filesystem::path chineseFonts[] = {
+                    fontsDirectory / L"msyh.ttc", fontsDirectory / L"msyh.ttf", fontsDirectory / L"simhei.ttf",
+                    fontsDirectory / L"Deng.ttf", fontsDirectory / L"NotoSansSC-VF.ttf"
+                };
+
+                const float chineseFontSize = io.FontDefault->DefaultSize;
+                for (const auto& fontPath : chineseFonts)
+                {
+                    std::error_code ec;
+                    if (!std::filesystem::exists(fontPath, ec))
+                        continue;
+
+                    const auto fontPathUtf8 = wstring_to_string(fontPath.wstring());
+                    ImFont* chineseFont = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), chineseFontSize,
+                                                                    &chineseFontConfig, ChineseGlyphRanges());
+                    if (chineseFont != nullptr)
+                    {
+                        chineseFontLoaded = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!chineseFontLoaded)
+            LOG_WARN("No supported Windows CJK font could be preloaded; Chinese menu text may lack glyphs");
     }
 
     if (!Config::Instance()->OverlayMenu.value_or_default())
