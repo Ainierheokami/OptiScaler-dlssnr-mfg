@@ -67,7 +67,8 @@ static ImVec4 SdrColors[ImGuiCol_COUNT];
 // API that is intentionally unavailable in this project.
 static const ImWchar* ChineseGlyphRanges()
 {
-    static constexpr ImWchar ranges[] = { 0x0020, 0x00FF, 0x2000, 0x206F, 0x3000, 0x303F, 0x4E00, 0x9FFF, 0 };
+    static constexpr ImWchar ranges[] = { 0x0020, 0x00FF, 0x2000, 0x206F, 0x2190, 0x21FF,
+                                          0x3000, 0x303F, 0x4E00, 0x9FFF, 0xFF00, 0xFFEF, 0 };
     return ranges;
 }
 
@@ -8059,6 +8060,10 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
 {
     // Reset shutdown flag in case of re-init
     State::Instance().isShuttingDown = false;
+    // Font glyph ranges are fixed when the ImGui atlas is built below. Keep the visible language on
+    // that same lifecycle: a selection is saved immediately, but is applied to text only after the
+    // menu/game is restarted and the matching font atlas can be loaded.
+    MenuText::SetActiveLanguage(Config::Instance()->MenuLanguageSetting.value_or_default());
 
     HWND oldHandle = nullptr;
 
@@ -8138,12 +8143,15 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
             fontLoaded = io.FontDefault != nullptr;
         }
 
-        if (!fontLoaded && chineseMenu)
+        if (chineseMenu)
         {
             // Keep the language switch self-contained: Windows ships a usable Simplified Chinese
             // font on normal desktop installations, while the bundled Hack font intentionally has
-            // no CJK glyphs. Load one only for the Chinese UI so English builds keep the old path.
-            const wchar_t* chineseFonts[] = { L"C:\\Windows\\Fonts\\msyh.ttf",
+            // no CJK glyphs. Merge a CJK fallback even when a custom Latin font loaded successfully.
+            ImFontConfig chineseFontConfig = fontConfig;
+            chineseFontConfig.MergeMode = fontLoaded;
+            const wchar_t* chineseFonts[] = { L"C:\\Windows\\Fonts\\msyh.ttc",
+                                              L"C:\\Windows\\Fonts\\msyh.ttf",
                                               L"C:\\Windows\\Fonts\\simhei.ttf",
                                               L"C:\\Windows\\Fonts\\Deng.ttf",
                                               L"C:\\Windows\\Fonts\\NotoSansSC-VF.ttf" };
@@ -8154,10 +8162,12 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
                     continue;
 
                 const auto fontPathUtf8 = wstring_to_string(std::wstring(fontPath));
-                io.FontDefault = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), fontSize, &fontConfig,
+                ImFont* chineseFont = atlas->AddFontFromFileTTF(fontPathUtf8.c_str(), fontSize, &chineseFontConfig,
                                                            ChineseGlyphRanges());
-                if (io.FontDefault != nullptr)
+                if (chineseFont != nullptr)
                 {
+                    if (!fontLoaded)
+                        io.FontDefault = chineseFont;
                     fontLoaded = true;
                     break;
                 }

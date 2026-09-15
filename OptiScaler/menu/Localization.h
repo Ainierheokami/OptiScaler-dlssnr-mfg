@@ -7,9 +7,13 @@
 // active code page in MSVC.
 namespace MenuText
 {
+inline MenuLanguage activeLanguage = MenuLanguage::English;
+
+inline void SetActiveLanguage(MenuLanguage language) { activeLanguage = language; }
+
 inline bool IsChinese()
 {
-    return Config::Instance()->MenuLanguageSetting.value_or_default() == MenuLanguage::Chinese;
+    return activeLanguage == MenuLanguage::Chinese;
 }
 
 inline const char* Get(const char* english, const char* chinese)

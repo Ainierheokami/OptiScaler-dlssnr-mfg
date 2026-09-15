@@ -39,6 +39,24 @@ int main()
     assert(activity.upscalerEvaluateCalls == 1);
     registry.Record(100, NVSDK_NGX_Feature_SuperSampling);
     assert(registry.Read(100).feature == NVSDK_NGX_Feature_SuperSampling);
+
+    // Vulkan's native NGX hook must classify handles just like D3D12: FG also carries depth/MV,
+    // but NR may only be attached to the SR/RR evaluate.
+    auto& vkRegistry = NgxFeatureRegistry::Vulkan();
+    vkRegistry.Record(300, NVSDK_NGX_Feature_SuperSampling);
+    vkRegistry.Record(301, NVSDK_NGX_Feature_FrameGeneration);
+    vkRegistry.Record(302, NVSDK_NGX_Feature_RayReconstruction);
+    const auto vkSr = vkRegistry.ObserveEvaluate(300);
+    const auto vkFg = vkRegistry.ObserveEvaluate(301);
+    const auto vkRr = vkRegistry.ObserveEvaluate(302);
+    assert(NgxFeatureRegistry::IsUpscalerFeature(vkSr));
+    assert(!NgxFeatureRegistry::IsUpscalerFeature(vkFg));
+    assert(NgxFeatureRegistry::IsUpscalerFeature(vkRr));
+    const auto vkActivity = vkRegistry.ReadActivity();
+    assert(vkActivity.evaluateCalls == 3);
+    assert(vkActivity.upscalerEvaluateCalls == 2);
+    assert(vkActivity.unknownEvaluateCalls == 0);
+
     std::thread writer([&] {
         for (unsigned int i = 0; i < 1000; ++i)
         {
@@ -69,5 +87,5 @@ int main()
                 assert(parameters.resources[NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask] ==
                        (disabled || !available ? nullptr : &dx12Reactive));
             }
-    std::cout << "NGX handle lifecycle and 8 optional bridge input cases passed\n";
+    std::cout << "NGX handle lifecycle, SR/RR-versus-FG routing and 8 optional bridge input cases passed\n";
 }

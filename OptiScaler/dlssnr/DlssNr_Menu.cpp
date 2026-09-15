@@ -145,6 +145,8 @@ void RenderMenu(Config* config, float menuResScale)
         const auto activeFeature = State::Instance().currentFeature;
         const bool nativeDx12 = activeFeature == nullptr ||
                                 (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
+        const bool nativeVulkan = State::Instance().api == API::Vulkan &&
+                                  (activeFeature == nullptr || !activeFeature->IsWithDx12());
         const bool afterFgConfigured = config->DlssNrFgPlacement.value_or_default() ==
                                        DlssNrStagePlacement::After;
 
@@ -168,6 +170,29 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextWrapped("%s", DlssNr::FinishedPictureStatus().c_str());
         }
 
+        int pipelineChoice = ShouldRunBeforeSR() ? (afterFgConfigured ? 3 : 0) : (afterFgConfigured ? 2 : 1);
+        const char* pipelineChoices[] = {
+            MENU_TEXT("NR -> SR/RR -> FG", u8"NR \u2192 SR/RR \u2192 FG"),
+            MENU_TEXT("SR/RR -> NR -> FG", u8"SR/RR \u2192 NR \u2192 FG"),
+            MENU_TEXT("SR/RR -> FG -> NR (DX12)", u8"SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09"),
+            MENU_TEXT("NR -> SR/RR -> FG -> NR (DX12)", u8"NR \u2192 SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09")
+        };
+        if (ImGui::Combo(MENU_TEXT("NR processing order", u8"NR \u5904\u7406\u987a\u5e8f"), &pipelineChoice,
+                         pipelineChoices, IM_ARRAYSIZE(pipelineChoices)))
+        {
+            const bool beforeSr = pipelineChoice == 0 || pipelineChoice == 3;
+            const bool afterFg = pipelineChoice == 2 || pipelineChoice == 3;
+            config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
+            config->DlssNrRunBeforeSr = beforeSr;
+            config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
+        }
+        HelpMarker(MENU_TEXT("Choose the complete order in one place. Native Vulkan pre-SR/RR requires FP16 input; other formats fall back to post-SR/RR NR. After-FG NR is supported only on native DX12. The two-NR option runs the model twice.",
+                             u8"\u5728\u6b64\u4e00\u6b21\u8bbe\u7f6e\u5b8c\u6574\u987a\u5e8f\u3002Vulkan SR/RR \u524d NR \u9700\u8981 FP16 \u8f93\u5165\uff0c\u5176\u4ed6\u683c\u5f0f\u4f1a\u56de\u9000\u5230 SR/RR \u540e NR\u3002FG \u540e NR \u4ec5\u652f\u6301\u539f\u751f DX12\u3002\u9009\u62e9 NR \u524d\u540e\u5404\u6267\u884c\u4e00\u6b21\u65f6\uff0c\u6a21\u578b\u4f1a\u8fd0\u884c\u4e24\u6b21\u3002"));
+
+        if (ImGui::TreeNode(MENU_TEXT("Advanced per-stage overrides", u8"\u9ad8\u7ea7\u5206\u9636\u6bb5\u8986\u76d6")))
+        {
         int srPlacement = ShouldRunBeforeSR() ? 0 : 1;
         const char* srPlacements[] = {
             MENU_TEXT("Before SR/RR (Original -> NR -> SR/RR)",
@@ -184,7 +209,8 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
-        HelpMarker("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and is the fallback for unsupported or padded input layouts.");
+        HelpMarker(MENU_TEXT("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and fallback for unsupported Vulkan input formats.",
+                             u8"SR/RR \u524d\u5904\u7406\u53ef\u8ba9\u65f6\u57df\u653e\u5927\u5668\u7d2f\u79ef NR \u7ed3\u679c\u3002SR/RR \u540e\u662f\u7a33\u5b9a\u9ed8\u8ba4\u503c\uff0c\u4e5f\u662f Vulkan \u4e0d\u652f\u6301\u7684\u8f93\u5165\u683c\u5f0f\u7684\u56de\u9000\u4f4d\u7f6e\u3002"));
 
         int fgPlacement = afterFgConfigured ? 1 : 0;
         const char* fgPlacements[] = {
@@ -200,7 +226,10 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
-        HelpMarker("After FG is a late pass between the FG provider and the real swap-chain Present. It is currently supported only on native DirectX 12; other APIs use the before-FG fallback.");
+        HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
+                             u8"FG \u540e\u5904\u7406\u662f\u771f\u6b63 Present \u524d\u7684\u6700\u540e\u4e00\u6b65\uff0c\u4ec5\u652f\u6301\u539f\u751f DX12\u3002\u5176\u4ed6 API \u4f1a\u56de\u9000\u5230 FG \u524d\u5904\u7406\u3002"));
+        ImGui::TreePop();
+        }
 
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
@@ -250,6 +279,37 @@ void RenderMenu(Config* config, float menuResScale)
         if (hybridStatus.rfind("Restart required:", 0) == 0 ||
             (precisionChoice == 1 && hybridStatus.find("fallback") != std::string::npos))
             ImGui::TextWrapped("%s", hybridStatus.c_str());
+
+        ImGui::Spacing();
+        ImGui::SeparatorText(MENU_TEXT("Model resolution and passes", u8"\u6a21\u578b\u5206\u8fa8\u7387\u4e0e\u6b21\u6570"));
+        static int pendingScale = -1;
+        int scalePercent = pendingScale >= 0
+                               ? pendingScale
+                               : (int) lroundf(config->DlssNrWorkingScale.value_or_default() * 100.0f);
+        if (ImGui::SliderInt(MENU_TEXT("NR render scale", u8"NR \u6e32\u67d3\u6bd4\u4f8b"), &scalePercent,
+                             25, 200, "%d%%"))
+            pendingScale = scalePercent;
+        if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
+        {
+            config->DlssNrWorkingScale = std::clamp(pendingScale, 25, 200) / 100.0f;
+            pendingScale = -1;
+        }
+        HelpMarker(MENU_TEXT("100% runs at native resolution. Lower values reduce model cost; values above 100% supersample. Only the model's contribution is resized; the game's frame remains full size.",
+                             u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"));
+
+        int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
+        ImGui::BeginDisabled(nativeVulkan);
+        if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
+                             (int) DlssNr::MaxPassCount, passes == 1 ? "%d" : "%dx model cost"))
+            config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
+        ImGui::EndDisabled();
+        if (nativeVulkan)
+            ImGui::TextWrapped("%s", MENU_TEXT("Native Vulkan currently runs one NR pass; multipass is available on DX12.",
+                                                u8"\u539f\u751f Vulkan \u5f53\u524d\u53ea\u8fd0\u884c 1 \u6b21 NR\uff1bDX12 \u652f\u6301\u591a\u6b21\u6570\u3002"));
+        else
+            HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
+                                 u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
+
         if (!finishedPicture)
         {
             ImGui::BeginDisabled(afterFgConfigured);
@@ -509,58 +569,7 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::Spacing();
         ImGui::PushItemWidth(220.0f * menuResScale);
 
-        ImGui::SeparatorText(MENU_TEXT("Cost", u8"\u6210\u672C"));
-
-        {
-            int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u,
-                                          DlssNr::MaxPassCount);
-            const ImVec4 colour = passes <= 1   ? ImVec4(0.35f, 0.88f, 0.38f, 1.0f)
-                                  : passes == 2 ? ImVec4(0.95f, 0.70f, 0.20f, 1.0f)
-                                                : ImVec4(0.92f, 0.30f, 0.25f, 1.0f);
-
-            ImGui::PushStyleColor(ImGuiCol_Text, colour);
-            ImGui::PushStyleColor(ImGuiCol_SliderGrab, colour);
-
-            if (ImGui::SliderInt(MENU_TEXT("Model passes", u8"\u6A21\u578B\u6B21\u6570"), &passes, 1, (int) DlssNr::MaxPassCount,
-                                 passes == 1 ? "%d (normal)" : "%dx model cost"))
-                config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
-
-            ImGui::PopStyleColor(2);
-
-            HelpMarker("Runs sequential model layers between one encode and one final composition."
-                       "\nEach additional layer consumes the previous layer's model output and owns"
-                       "\na separate persistent feature and temporal history."
-                       "\n\nThe base proxy stays immutable and the final answer is composed against it"
-                       "\nonce, so colour and transfer strength do not compound. Local tone is applied"
-                       "\nonly by the first layer."
-                       "\n\nCost scales almost linearly. Two is the common 'deep fried' look; three is"
-                       "\nthe guarded ceiling because later layers converge while cost and artifacts grow.");
-        }
-
-        // Any percentage, rather than a handful of steps somebody chose in advance. The lower bound
-        // is 25%: below that the model is working on so little of the picture that its answer no
-        // longer survives being enlarged onto it.
-        // Applied when the handle is let go, not while it is moving.
-        //
-        // Every distinct value here is a different working size, and a different working size tears
-        // down the scratch textures and rebuilds the model. Writing it on each pixel of a drag meant
-        // dozens of rebuilds in a second, which is felt as the whole frame hitching. The slider still
-        // reads live; only the commit waits.
-        static int pendingScale = -1;
-
-        int scalePercent = pendingScale >= 0
-                               ? pendingScale
-                               : (int) lroundf(config->DlssNrWorkingScale.value_or_default() * 100.0f);
-
-        if (ImGui::SliderInt(MENU_TEXT("Model resolution", u8"\u6A21\u578B\u5206\u8FA8\u7387"),
-                             &scalePercent, 25, 200, "%d%%"))
-            pendingScale = scalePercent;
-
-        if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
-        {
-            config->DlssNrWorkingScale = std::clamp(pendingScale, 25, 200) / 100.0f;
-            pendingScale = -1;
-        }
+        ImGui::SeparatorText(MENU_TEXT("Output and appearance", u8"\u8f93\u51fa\u4e0e\u753b\u9762\u6548\u679c"));
 
         if (scalePercent > 100)
             ImGui::TextDisabled("Supersampling %.2fx: the model runs ABOVE native, then\n"
@@ -761,6 +770,7 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TreePop();
         }
 
+        ImGui::BeginDisabled(nativeVulkan);
         if (ImGui::TreeNodeEx(MENU_TEXT("Pass 2", u8"\u7B2C 2 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
@@ -816,6 +826,7 @@ void RenderMenu(Config* config, float menuResScale)
             InheritedProfileCombo(MENU_TEXT("Pass 3 preset hint", u8"\u7B2C 3 \u6B21\u9884\u8BBE\u63D0\u793A"), &config->DlssNrPass3Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
             ImGui::TreePop();
         }
+        ImGui::EndDisabled();
         ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to the DX12 multipass path, including NR after RR. Native Vulkan and the driver-proxy backend remain single-pass.",
                                            u8"\u6BCF\u6B21\u8986\u76D6\u9002\u7528\u4E8E DX12 \u591A\u6B21\u6570\u8DEF\u5F84\uFF0C\u5305\u62EC RR \u540E\u7684 NR\u3002\u539F\u751F Vulkan \u548C\u9A71\u52A8\u4EE3\u7406\u540E\u7AEF\u4ECD\u4E3A\u5355\u6B21\u6570\u3002"));
 

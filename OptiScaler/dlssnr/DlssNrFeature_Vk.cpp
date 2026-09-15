@@ -76,6 +76,11 @@ struct VkState
     OwnedImage output;
     OwnedImage proxy;
     OwnedImage keep;
+    // Private, format-matched Color input used when NR is placed before SR. The game-owned input is
+    // never written, so the upscaler receives this image for one evaluate and the hook restores the
+    // original NGX parameter immediately afterwards.
+    OwnedImage preUpscale;
+    bool preUpscaleReadPending = false;
 
     // The proxy at the model's working size, when that is below the frame. The model -- 98% of the
     // cost -- then runs on this instead of the full proxy, which is the whole point of the working
@@ -365,11 +370,16 @@ void Transition(VkCommandBuffer cmd, OwnedImage& img, VkImageLayout to)
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = img.image;
     barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+    const VkPipelineStageFlags sourceStage = img.layout == VK_IMAGE_LAYOUT_UNDEFINED
+                                                 ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+                                                 : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = img.layout == VK_IMAGE_LAYOUT_UNDEFINED
+                                ? 0
+                                : VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
-                         nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(cmd, sourceStage, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &barrier);
 
     img.layout = to;
 }
@@ -519,9 +529,13 @@ bool ExposureOfferedVk() { return g_vk.exposureOffered; }
 
 std::optional<double> LastGpuTimeVk() { return g_vk.lastGpuTime; }
 
-void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
-                            VkPhysicalDevice physicalDevice, VkDevice device)
+static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
+                       VkPhysicalDevice physicalDevice, VkDevice device, bool beforeUpscale,
+                       NVSDK_NGX_Resource_VK** preUpscaleResult)
 {
+    if (preUpscaleResult != nullptr)
+        *preUpscaleResult = nullptr;
+
     auto& cfg = *Config::Instance();
 
     if (cfg.DlssNrDeferredDlss.value_or_default())
@@ -560,7 +574,8 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     NVSDK_NGX_Resource_VK* depth = nullptr;
     NVSDK_NGX_Resource_VK* motion = nullptr;
 
-    params->Get(NVSDK_NGX_Parameter_Output, (void**) &colour);
+    params->Get(beforeUpscale ? NVSDK_NGX_Parameter_Color : NVSDK_NGX_Parameter_Output,
+                (void**) &colour);
     params->Get(NVSDK_NGX_Parameter_Depth, (void**) &depth);
     params->Get(NVSDK_NGX_Parameter_MotionVectors, (void**) &motion);
 
@@ -642,7 +657,8 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
                      colour == nullptr ? "output" : (depth == nullptr ? "depth" : "motion vectors"));
         }
 
-        g_vk.waitingReason = colour == nullptr ? "the upscaler did not provide an output image"
+        g_vk.waitingReason = colour == nullptr ? (beforeUpscale ? "the upscaler did not provide a Color input image"
+                                                               : "the upscaler did not provide an output image")
                                                 : (depth == nullptr ? "the upscaler did not provide depth"
                                                                      : "the upscaler did not provide motion vectors");
 
@@ -688,7 +704,7 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     params->Get(NVSDK_NGX_Parameter_OutWidth, &declaredWidth);
     params->Get(NVSDK_NGX_Parameter_OutHeight, &declaredHeight);
 
-    if (declaredWidth != 0 && declaredHeight != 0)
+    if (!beforeUpscale && declaredWidth != 0 && declaredHeight != 0)
     {
         outputWidth = declaredWidth;
         outputHeight = declaredHeight;
@@ -869,6 +885,8 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
 
         DestroyImage(g_vk.proxySmall);
         DestroyImage(g_vk.outputNative);
+        DestroyImage(g_vk.preUpscale);
+        g_vk.preUpscaleReadPending = false;
 
         // output is the model's target, so it is the working size. proxy and keep are full: proxy is
         // the source the downsample reads, keep is the untouched frame the resolve composites onto.
@@ -890,6 +908,42 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
         g_vk.workWidth = workWidth;
         g_vk.workHeight = workHeight;
         g_vk.reset = true;
+    }
+
+    if (beforeUpscale && colour->Resource.ImageViewInfo.Format != VK_FORMAT_R16G16B16A16_SFLOAT)
+    {
+        g_vk.waitingReason = "pre-SR NR requires an FP16 DLSS Color input; falling back to post-SR NR";
+        static bool warnedInputFormat = false;
+        if (!warnedInputFormat)
+        {
+            warnedInputFormat = true;
+            LOG_WARN("DLSS-NR Vulkan: {}; received format {}", g_vk.waitingReason,
+                     (int) colour->Resource.ImageViewInfo.Format);
+        }
+        return;
+    }
+
+    if (beforeUpscale && (!g_vk.preUpscale.Valid() || g_vk.preUpscale.width != width ||
+                          g_vk.preUpscale.height != height ||
+                          g_vk.preUpscale.format != VK_FORMAT_R16G16B16A16_SFLOAT))
+    {
+        if (g_vk.preUpscale.Valid())
+            vkDeviceWaitIdle(device);
+        g_vk.preUpscaleReadPending = false;
+
+        VkFormatProperties formatProperties {};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice, VK_FORMAT_R16G16B16A16_SFLOAT, &formatProperties);
+        if ((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0)
+        {
+            g_vk.waitingReason = "the Vulkan device does not support FP16 storage images";
+            return;
+        }
+
+        if (!CreateImage(g_vk.preUpscale, width, height, VK_FORMAT_R16G16B16A16_SFLOAT, true))
+        {
+            g_vk.waitingReason = "the private pre-SR Color image could not be created";
+            return;
+        }
     }
 
     if (g_vk.feature == nullptr)
@@ -995,8 +1049,6 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     encode.DebugScale = cfg.DlssNrWhitePointScale.value_or_default();
     encode.GuideWidth = guideWidth;
     encode.GuideHeight = guideHeight;
-
-    const VkImageSubresourceRange colourRange = colour->Resource.ImageViewInfo.SubresourceRange;
 
     // Open the measurement. Reset immediately before writing: a query pool slot must be reset before
     // it is written again, and doing it here rather than at the end keeps the two in one place.
@@ -1254,13 +1306,43 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
     Transition(cmdBuffer, *resolveAnswer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     Transition(cmdBuffer, g_vk.keep, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
+    VkImageView resolveTarget = colour->Resource.ImageViewInfo.ImageView;
+    if (beforeUpscale)
+    {
+        Transition(cmdBuffer, g_vk.preUpscale, VK_IMAGE_LAYOUT_GENERAL);
+        resolveTarget = g_vk.preUpscale.view;
+
+        // This image was handed to the upscaler on the previous frame. Queue order alone does not
+        // make its read complete before this frame's storage write; make the read-to-write dependency
+        // explicit before reusing the same private image.
+        if (g_vk.preUpscaleReadPending)
+        {
+            VkImageMemoryBarrier reuseBarrier {};
+            reuseBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            reuseBarrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            reuseBarrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            reuseBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            reuseBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            reuseBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            reuseBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            reuseBarrier.image = g_vk.preUpscale.image;
+            reuseBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &reuseBarrier);
+        }
+    }
+
     if (!g_vk.pass->Dispatch(cmdBuffer, resolve, width, height, resolveProxy->view, resolveAnswer->view,
-                             g_vk.keep.view, VK_NULL_HANDLE, colour->Resource.ImageViewInfo.ImageView,
+                             g_vk.keep.view, VK_NULL_HANDLE, resolveTarget,
                              VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
     {
         Fail("the resolve dispatch failed");
         return;
     }
+
+    if (beforeUpscale)
+        g_vk.preUpscaleReadPending = true;
 
     // Close it, and read the pair from three frames ago -- retired by now, so the read does not wait.
     if (g_vk.queryPool != VK_NULL_HANDLE)
@@ -1296,6 +1378,24 @@ void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* para
         reported = true;
         LOG_INFO("DLSS-NR Vulkan: running natively at {}x{}, guides {}x{}", width, height, guideWidth, guideHeight);
     }
+
+    if (beforeUpscale && preUpscaleResult != nullptr)
+        *preUpscaleResult = &g_vk.preUpscale.ngx;
+}
+
+void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
+                            VkPhysicalDevice physicalDevice, VkDevice device)
+{
+    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, false, nullptr);
+}
+
+NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params,
+                                               VkInstance instance, VkPhysicalDevice physicalDevice,
+                                               VkDevice device)
+{
+    NVSDK_NGX_Resource_VK* result = nullptr;
+    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, true, &result);
+    return result;
 }
 
 void ShutdownVk(bool deviceAlive)
@@ -1320,6 +1420,8 @@ void ShutdownVk(bool deviceAlive)
         g_vk.output = OwnedImage {};
         g_vk.proxy = OwnedImage {};
         g_vk.proxySmall = OwnedImage {};
+        g_vk.preUpscale = OwnedImage {};
+        g_vk.preUpscaleReadPending = false;
         g_vk.outputNative = OwnedImage {};
         g_vk.keep = OwnedImage {};
         g_vk.meter = OwnedImage {};
@@ -1362,6 +1464,8 @@ void ShutdownVk(bool deviceAlive)
     DestroyImage(g_vk.proxy);
     DestroyImage(g_vk.proxySmall);
     DestroyImage(g_vk.outputNative);
+    DestroyImage(g_vk.preUpscale);
+    g_vk.preUpscaleReadPending = false;
     DestroyImage(g_vk.keep);
     DestroyImage(g_vk.meter);
     DestroyMeterReadback();

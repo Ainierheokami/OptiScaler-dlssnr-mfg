@@ -6,8 +6,10 @@
 
 #include "NVNGX_DLSS.h"
 #include "NVNGX_Parameter.h"
+#include "NgxFeatureRegistry.h"
 #include "proxies/NVNGX_Proxy.h"
 
+#include "dlssnr/DlssNrFeature_Dx12.h"
 #include "upscalers/FeatureProvider_Vk.h"
 
 #include <upscaler_time/UpscalerTime_Vk.h>
@@ -42,6 +44,39 @@ class ScopedInitVk
     }
 
     ~ScopedInitVk() { _skipInit = previousState; }
+};
+
+struct PreUpscaleNrVk
+{
+    NVSDK_NGX_Parameter* params = nullptr;
+    NVSDK_NGX_Resource_VK* original = nullptr;
+    bool substituted = false;
+
+    void Run(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* parameters, VkInstance instance,
+             VkPhysicalDevice physicalDevice, VkDevice device)
+    {
+        if (!DlssNr::ShouldRunBeforeSR() || !Config::Instance()->DlssNrEnabled.value_or_default() ||
+            cmdBuffer == VK_NULL_HANDLE || parameters == nullptr)
+            return;
+
+        if (parameters->Get(NVSDK_NGX_Parameter_Color, (void**) &original) != NVSDK_NGX_Result_Success ||
+            original == nullptr)
+            return;
+
+        auto* edited = DlssNr::EvaluateBeforeUpscaleVk(cmdBuffer, parameters, instance, physicalDevice, device);
+        if (edited == nullptr)
+            return;
+
+        params = parameters;
+        params->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+        substituted = true;
+    }
+
+    ~PreUpscaleNrVk()
+    {
+        if (substituted && params != nullptr)
+            params->Set(NVSDK_NGX_Parameter_Color, (void*) original);
+    }
 };
 
 static void UpdateInitPaths(NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
@@ -790,8 +825,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
             NVNGXProxy::InitVulkan(vkInstance, vkPD, vkDevice, vkGIPA, vkGDPA) &&
             NVNGXProxy::VULKAN_CreateFeature1() != nullptr)
         {
+            NgxFeatureRegistry::Vulkan().ObserveCreate();
             auto result =
                 NVNGXProxy::VULKAN_CreateFeature1()(InDevice, InCmdList, InFeatureID, InParameters, OutHandle);
+            if (result == NVSDK_NGX_Result_Success && OutHandle != nullptr && *OutHandle != nullptr)
+                NgxFeatureRegistry::Vulkan().Record((*OutHandle)->Id, InFeatureID);
             LOG_INFO("VULKAN_CreateFeature1 result for ({0}): {1:X}", (int) InFeatureID, (UINT) result);
             return result;
         }
@@ -854,6 +892,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
         ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
         if (deviceContext->Init(vkInstance, vkPD, InDevice, InCmdList, vkGIPA, vkGDPA, InParameters))
         {
+            NgxFeatureRegistry::Vulkan().ObserveCreate();
+            NgxFeatureRegistry::Vulkan().Record(handleId, InFeatureID);
             State::Instance().currentFeature = deviceContext;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             evalCounter = 0;
@@ -879,7 +919,10 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature(VkCommandBuffer In
             NVNGXProxy::InitVulkan(vkInstance, vkPD, vkDevice, vkGIPA, vkGDPA) &&
             NVNGXProxy::VULKAN_CreateFeature() != nullptr)
         {
+            NgxFeatureRegistry::Vulkan().ObserveCreate();
             auto result = NVNGXProxy::VULKAN_CreateFeature()(InCmdBuffer, InFeatureID, InParameters, OutHandle);
+            if (result == NVSDK_NGX_Result_Success && OutHandle != nullptr && *OutHandle != nullptr)
+                NgxFeatureRegistry::Vulkan().Record((*OutHandle)->Id, InFeatureID);
             LOG_INFO("VULKAN_CreateFeature result for ({0}): {1:X}", (int) InFeatureID, (UINT) result);
             return result;
         }
@@ -900,6 +943,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*
         {
             auto result = NVNGXProxy::VULKAN_ReleaseFeature()(InHandle);
 
+            if (result == NVSDK_NGX_Result_Success)
+                NgxFeatureRegistry::Vulkan().Forget(handleId);
+
             if (!shutdown)
                 LOG_INFO("VULKAN_ReleaseFeature result for ({0}): {1:X}", handleId, (UINT) result);
 
@@ -912,6 +958,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*
     }
     if (!shutdown)
         LOG_INFO("releasing feature with id {0}", handleId);
+
+    NgxFeatureRegistry::Vulkan().Forget(handleId);
 
     if (auto deviceContext = VkContexts[handleId].feature.get(); deviceContext)
     {
@@ -956,6 +1004,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     }
 
     auto handleId = InFeatureHandle->Id;
+    const auto tracked = NgxFeatureRegistry::Vulkan().ObserveEvaluate(handleId);
+    const auto feature = tracked.feature;
+    const bool nrUpscale = NgxFeatureRegistry::IsUpscalerFeature(tracked);
     if (VkContexts[handleId].feature == nullptr) // prevent source api name flicker when dlssg is active
         state.setInputApiName = state.currentInputApiName;
 
@@ -972,13 +1023,17 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::VULKAN_EvaluateFeature() != nullptr)
         {
             LOG_DEBUG("VULKAN_EvaluateFeature for ({0})", handleId);
+            PreUpscaleNrVk preNr;
+            if (nrUpscale)
+                preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+
             auto result = NVNGXProxy::VULKAN_EvaluateFeature()(InCmdList, InFeatureHandle, InParameters, InCallback);
             LOG_INFO("VULKAN_EvaluateFeature result for ({0}): {1:X}", handleId, (UINT) result);
 
-            // Neural Rendering over what the upscaler just wrote, on the same command buffer -- the
-            // same placement as the D3D12 path, so frame generation interpolates from enhanced frames
-            // and the model still costs one run per rendered frame.
-            if (result == NVSDK_NGX_Result_Success)
+            // A native NGX table also carries FrameGeneration handles, whose output is already
+            // interpolated. NR belongs to SR/RR only; editing generated frames here makes motion
+            // expose a stale-frame overlay. Preserve the original evaluate for every other feature.
+            if (result == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
                 DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
 
             return result;
@@ -1014,6 +1069,14 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     deviceContext = VkContexts[handleId].feature.get();
     state.currentFeature = deviceContext;
 
+    const auto backend = deviceContext != nullptr ? deviceContext->GetUpscalerType() : Upscaler::FSR22;
+    const bool bridged = backend == Upscaler::XeSS_on12 || backend == Upscaler::FSR21_on12 ||
+                         backend == Upscaler::FSR22_on12 || backend == Upscaler::FFX_on12;
+
+    PreUpscaleNrVk preNr;
+    if (nrUpscale && !bridged)
+        preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+
     UpscalerTimeVk::UpscaleStart(InCmdList);
 
     auto upscaleResult = deviceContext->Evaluate(InCmdList, InParameters);
@@ -1044,11 +1107,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     // Asked of the live feature rather than of the config: the config is what was requested and the
     // feature is what is actually running, and they differ for a frame after any backend change and
     // permanently after a fallback.
-    const auto backend = deviceContext != nullptr ? deviceContext->GetUpscalerType() : Upscaler::FSR22;
-    const bool bridged = backend == Upscaler::XeSS_on12 || backend == Upscaler::FSR21_on12 ||
-                         backend == Upscaler::FSR22_on12 || backend == Upscaler::FFX_on12;
-
-    if (upscaleResult && !bridged)
+    if (upscaleResult && nrUpscale && !bridged && !preNr.substituted)
         DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
 
     return upscaleResult ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;

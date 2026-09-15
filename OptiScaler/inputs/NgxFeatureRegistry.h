@@ -23,6 +23,12 @@ class NgxFeatureRegistry
         bool frameGenerationCreated = false;
     };
 
+    static bool IsUpscalerFeature(const Snapshot& snapshot)
+    {
+        return snapshot.feature == NVSDK_NGX_Feature_SuperSampling ||
+               snapshot.feature == NVSDK_NGX_Feature_RayReconstruction;
+    }
+
   private:
     std::mutex mutex;
     std::unordered_map<unsigned int, NVSDK_NGX_Feature> features;
@@ -54,6 +60,12 @@ class NgxFeatureRegistry
         return registry;
     }
 
+    static NgxFeatureRegistry& Vulkan()
+    {
+        static NgxFeatureRegistry registry;
+        return registry;
+    }
+
     void ObserveCreate()
     {
         std::lock_guard lock(mutex);
@@ -76,8 +88,7 @@ class NgxFeatureRegistry
         {
             ++unknownEvaluateCalls;
         }
-        else if (*snapshot.feature == NVSDK_NGX_Feature_SuperSampling ||
-                 *snapshot.feature == NVSDK_NGX_Feature_RayReconstruction)
+        else if (IsUpscalerFeature(snapshot))
             ++upscalerEvaluateCalls;
 
         return snapshot;
