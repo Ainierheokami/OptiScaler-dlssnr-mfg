@@ -30,8 +30,8 @@ set "UI_LANG=zh"
 cls
 if "%UI_LANG%"=="zh" (
     echo 即将卸载 OptiScaler。
-    echo [1] 完全清理：删除程序文件、OptiScaler.ini、日志和多帧生成配置
-    echo [2] 卸载程序文件，但保留配置和日志
+    echo [1] 完全清理：程序文件、配置、日志和多帧设置
+    echo [2] 卸载程序文件，保留配置和日志
     echo [3] 取消
     echo 按 1、2 或 3（无需回车）:
 ) else (
@@ -136,26 +136,28 @@ call :removeIfEmpty "docs"
 echo.
 if "%CLEANUP_FAILED%"=="1" (
     if "%UI_LANG%"=="zh" (
-        echo 部分文件无法删除，可能正在被游戏占用或权限不足。关闭游戏后可再次运行此卸载程序。
+        echo 部分文件无法删除，可能正在被游戏占用或权限不足。
+        echo 关闭游戏后可再次运行卸载程序。
         echo 卸载程序已保留，方便重试。
     ) else (
         echo Some files could not be removed, possibly because the game is running or access was denied.
         echo Close the game and rerun this uninstaller. It has been kept for retry.
     )
-    pause
+    call :pauseForKey
     goto finish
 )
 
 if "%UI_LANG%"=="zh" (
     echo OptiScaler 文件清理完成。
-    echo 注意：自备的 nvngx_dlssnr.dll 及未识别的用户文件/插件均已保留。
-    echo 卸载程序本身会保留，方便再次运行；如不需要，可手动删除 Remove_OptiScaler.bat。
+    echo 注意：自备的 nvngx_dlssnr.dll 和未识别的用户文件/插件均已保留。
+    echo 卸载程序会保留，方便再次运行。
+    echo 如不需要，可手动删除 Remove_OptiScaler.bat。
 ) else (
     echo OptiScaler cleanup completed.
     echo Your nvngx_dlssnr.dll and unrecognized user files/plugins were preserved.
     echo This uninstaller is kept for future use; delete Remove_OptiScaler.bat manually if no longer needed.
 )
-pause
+call :pauseForKey
 goto finish
 
 :deleteOptiScalerProxy
@@ -188,13 +190,23 @@ exit /b 0
 
 :cancelled
 if "%UI_LANG%"=="zh" (echo 已取消，未删除任何文件。) else echo Cancelled. No files were removed.
-pause
+call :pauseForKey
 goto finish
 
 :folder_error
 echo Could not open the folder containing this uninstaller.
-pause
+echo Press any key to exit...
+pause >nul
 exit /b 1
+
+:pauseForKey
+if "%UI_LANG%"=="zh" (
+    echo 按任意键继续……
+) else (
+    echo Press any key to continue...
+)
+pause >nul
+exit /b 0
 
 :finish
 if defined PREVIOUS_CODEPAGE chcp %PREVIOUS_CODEPAGE% >nul 2>&1

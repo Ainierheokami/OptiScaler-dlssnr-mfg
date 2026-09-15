@@ -44,7 +44,8 @@ set "configFile=OptiScaler.ini"
 if exist OptiScaler.sln (
     if /i "!INSTALL_LANG!"=="zh" (
         echo 检测到 OptiScaler.sln 或 .git 文件^^!
-        echo 这看起来是源代码目录，请从 GitHub Releases 下载已编译的安装包。
+        echo 这看起来是源代码目录。
+        echo 请从 GitHub Releases 下载已编译的安装包。
     ) else (
         echo Detected OptiScaler.sln or .git files^^!
         echo This looks like the source tree. Please download a compiled package from GitHub Releases.
@@ -56,7 +57,8 @@ if exist OptiScaler.sln (
 if not exist OptiScaler.dll (
     if /i "!INSTALL_LANG!"=="zh" (
         echo 未找到 OptiScaler.dll。请确认已将完整安装包解压到游戏目录。
-        echo 如果文件确实存在，请检查文件夹权限；也可以手动将其重命名为 dxgi.dll 或 winmm.dll。
+        echo 如果文件确实存在，请检查文件夹权限。
+        echo 也可手动将其重命名为 dxgi.dll 或 winmm.dll。
     ) else (
         echo OptiScaler.dll was not found. Extract the complete package into the game folder.
         echo If the file exists, check folder permissions or manually rename it to dxgi.dll or winmm.dll.
@@ -108,10 +110,17 @@ if "!OLD_FILES_FOUND!"=="1" (
     if /i "!INSTALL_LANG!"=="zh" (echo 检测到旧版 OptiScaler 文件：) else echo Possible old OptiScaler files were detected:
     if exist OptiScaler.asi echo   - OptiScaler.asi
     if exist "Remove OptiScaler.bat" echo   - Remove OptiScaler.bat
-    for %%F in (!OPTI_DLL_LIST!) do echo   - %%F ^(original filename: OptiScaler.dll^)
+    for %%F in (!OPTI_DLL_LIST!) do (
+        if /i "!INSTALL_LANG!"=="zh" (
+            echo   - %%F（原文件名：OptiScaler.dll）
+        ) else (
+            echo   - %%F ^(original filename: OptiScaler.dll^)
+        )
+    )
     echo.
     if /i "!INSTALL_LANG!"=="zh" (
-        echo 删除这些旧版文件可避免冲突；未确认属于 OptiScaler 的 NVIDIA 文件会保留。
+        echo 删除这些旧版文件可避免冲突。
+        echo 未确认属于 OptiScaler 的 NVIDIA 文件会保留。
         echo 是否删除上面列出的旧版文件？
         echo [1] 是
         echo [2] 否
@@ -129,17 +138,17 @@ if "!OLD_FILES_FOUND!"=="1" (
     if /i "!USER_CHOICE!"=="1" (
         if exist OptiScaler.asi (
             del OptiScaler.asi
-            echo Deleted OptiScaler.asi
+            if /i "!INSTALL_LANG!"=="zh" (echo 已删除 OptiScaler.asi。) else echo Deleted OptiScaler.asi
         )
 		if exist "Remove OptiScaler.bat" (
             del "Remove OptiScaler.bat"
-            echo Deleted Remove OptiScaler.bat
+            if /i "!INSTALL_LANG!"=="zh" (echo 已删除 Remove OptiScaler.bat。) else echo Deleted Remove OptiScaler.bat
         )
         for %%F in (!OPTI_DLL_LIST!) do (
             del "%%F"
-            echo Deleted %%F
+            if /i "!INSTALL_LANG!"=="zh" (echo 已删除 %%F。) else echo Deleted %%F
         )
-        echo Done^^!
+        if /i "!INSTALL_LANG!"=="zh" (echo 旧版文件清理完成。) else echo Done^^!
     ) else (
         if /i "!INSTALL_LANG!"=="zh" (echo 已跳过旧版文件清理。) else echo Skipping old-file cleanup.
     )
@@ -154,8 +163,9 @@ set setupSuccess=false
 REM Check if the Engine folder exists
 if exist ".\Engine" (
     if /i "!INSTALL_LANG!"=="zh" (
-        echo 检测到 Engine 文件夹。如果这是虚幻引擎游戏，请解压到游戏目录下的 #CODENAME#\Binaries\Win64。
-        echo 不要解压到 Engine 文件夹本身。示例：游戏名\Binaries\Win64。
+        echo 检测到 Engine 文件夹。虚幻引擎游戏请解压到：
+        echo #CODENAME#\Binaries\Win64（不要放在 Engine 文件夹本身）。
+        echo 示例：游戏名\Binaries\Win64。
         echo 是否仍在当前文件夹继续安装？
         echo [1] 是
         echo [2] 否
@@ -179,7 +189,8 @@ REM Prompt user to select a filename for OptiScaler
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
     echo 选择 OptiScaler 的代理文件名（默认 dxgi.dll，兼容性较好）：
-    echo Vulkan 通常选择 winmm.dll；XGP / Microsoft Store 可尝试 winmm.dll 或 version.dll。
+    echo Vulkan 游戏通常选择 winmm.dll。
+    echo XGP / Microsoft Store 可尝试 winmm.dll 或 version.dll。
 ) else (
     echo Choose a proxy filename for OptiScaler ^(default: dxgi.dll, most compatible^):
     echo For Vulkan, use winmm.dll. For XGP / Microsoft Store, try winmm.dll or version.dll.
@@ -264,7 +275,7 @@ if %errorlevel%==0 (
         echo To disable spoofing later, set Dxgi=false in OptiScaler.ini.
     )
     echo.
-    pause
+    call :pauseForKey
     goto completeSetup
 ) 
 
@@ -307,7 +318,8 @@ if "%gpuChoice%"=="2" (
 REM Query user for DLSS
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
-    echo 是否尝试将 DLSS 输入替换为 FSR / XeSS？这会启用 NVIDIA 伪装，DLSS-FG 和 Reflex-^>Anti-Lag 2 需要此选项。
+    echo 是否尝试将 DLSS 输入替换为 FSR / XeSS？
+    echo 这会启用 NVIDIA 伪装；DLSS-FG 和 Reflex-^>Anti-Lag 2 需要此选项。
     echo 之后可在 OptiScaler.ini 中将 Dxgi 设为 false 关闭伪装。
     echo [1] 是
     echo [2] 否
@@ -325,7 +337,7 @@ set "enablingSpoofing=%errorlevel%"
 if "%enablingSpoofing%"=="2" (
     if not exist "%configFile%" (
         if /i "!INSTALL_LANG!"=="zh" (echo 未找到配置文件：%configFile%) else echo Config file not found: %configFile%
-        pause
+            call :pauseForKey
     )
 
     powershell -Command "(Get-Content '%configFile%') -replace 'Dxgi=auto', 'Dxgi=false' | Set-Content '%configFile%'"
@@ -364,7 +376,7 @@ if defined foundOptiPatcher (
         
     if /i "!optiRedownload!"=="1" (
         echo.
-        echo Deleting !foundOptiPatcher!...
+        if /i "!INSTALL_LANG!"=="zh" (echo 正在删除 !foundOptiPatcher!……) else echo Deleting !foundOptiPatcher!...
         del "!foundOptiPatcher!"
         goto checkOptiPatcher
     ) else (
@@ -403,7 +415,8 @@ if "!OPTI_MATCH!"=="YES" (
     echo.
     if /i "!INSTALL_LANG!"=="zh" (
         echo 此游戏支持 OptiPatcher。
-        echo 它可在部分游戏中解锁 DLSS / DLSS-FG 输入，减少伪装及其性能开销。
+        echo 它可在部分游戏中解锁 DLSS / DLSS-FG 输入，
+        echo 减少伪装及其性能开销。
         echo 下载 OptiPatcher.asi？
         echo [1] 是
         echo [2] 否
@@ -445,7 +458,7 @@ if "!OPTI_MATCH!"=="YES" (
         ) else (
             if /i "!INSTALL_LANG!"=="zh" (echo OptiPatcher.asi 下载失败。) else echo Failed to download OptiPatcher.asi.
         )
-     timeout /t 3
+     timeout /t 3 >nul
     )
 )
 echo.
@@ -456,17 +469,17 @@ goto completeSetup
 REM Rename OptiScaler file
 echo.
 if "!overwriteChoice!"=="1" (
-    echo Removing previous %selectedFilename%...
+    if /i "!INSTALL_LANG!"=="zh" (echo 正在移除旧文件 %selectedFilename%……) else echo Removing previous %selectedFilename%...
     del /F %selectedFilename% 
 )
 
-echo Renaming OptiScaler file to %selectedFilename%...
+if /i "!INSTALL_LANG!"=="zh" (echo 正在将 OptiScaler 文件重命名为 %selectedFilename%……) else echo Renaming OptiScaler file to %selectedFilename%...
 rename "%optiScalerFile%" %selectedFilename%
 if errorlevel 1 (
     echo.
     if /i "!INSTALL_LANG!"=="zh" (
-        echo 错误：无法将 OptiScaler.dll 重命名为 %selectedFilename%。请检查文件夹权限。
-        echo 也可手动重命名；无需再次运行安装脚本。
+        echo 错误：无法将 OptiScaler.dll 重命名为 %selectedFilename%。
+        echo 请检查文件夹权限；也可手动重命名，无需再次运行安装脚本。
     ) else (
         echo ERROR: Failed to rename OptiScaler.dll to %selectedFilename%. Check folder permissions.
         echo You can rename it manually; there is no need to run setup again.
@@ -496,7 +509,8 @@ if not exist "%~dp0set_menu_language.ps1" (
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0set_menu_language.ps1" -Language !OPTI_MENU_LANGUAGE!
 if errorlevel 1 (
     if /i "!INSTALL_LANG!"=="zh" (
-        echo 警告：写入菜单语言失败。请在 OptiScaler.ini 的 [Menu] 中设置 Language=0（英文）或 Language=1（简体中文）。
+        echo 警告：写入菜单语言失败。请在 OptiScaler.ini 的 [Menu]
+        echo 中设置 Language=0（英文）或 Language=1（简体中文）。
     ) else (
         echo Warning: Could not save the in-game language. Set [Menu] Language=0 ^(English^) or 1 ^(Chinese^) in OptiScaler.ini.
     )
@@ -507,6 +521,15 @@ if errorlevel 1 (
         if "!OPTI_MENU_LANGUAGE!"=="1" (echo In-game menu language after installation: Simplified Chinese.) else echo In-game menu language after installation: English.
     )
 )
+exit /b 0
+
+:pauseForKey
+if /i "!INSTALL_LANG!"=="zh" (
+    echo 按任意键继续……
+) else (
+    echo Press any key to continue...
+)
+pause >nul
 exit /b 0
 
 :create_uninstaller
@@ -536,15 +559,17 @@ REM to supply it. Saying where it goes, and whether it is already there, heads o
 REM common reason for the feature to sit silently disabled.
 echo.
 echo  ------------------------------------------------------------------
-echo   DLSS 5 Neural Rendering
+if /i "!INSTALL_LANG!"=="zh" (echo   DLSS 5 神经渲染) else echo   DLSS 5 Neural Rendering
 echo  ------------------------------------------------------------------
 echo.
 if exist "nvngx_dlssnr.dll" (
     if /i "!INSTALL_LANG!"=="zh" (echo   已找到 nvngx_dlssnr.dll，可尝试启用神经渲染。) else echo   nvngx_dlssnr.dll found here. Neural Rendering can run.
 ) else (
     if /i "!INSTALL_LANG!"=="zh" (
-        echo   当前目录未找到 nvngx_dlssnr.dll。神经渲染需要该 NVIDIA 驱动模型文件，OptiScaler 不会随包分发。
-        echo   请将模型复制到此游戏目录，也就是刚才放置代理 DLL 的位置；每个游戏目录单独放置。
+        echo   当前目录未找到 nvngx_dlssnr.dll。
+        echo   神经渲染需要 NVIDIA 驱动模型文件，安装包不包含该文件。
+        echo   请将模型复制到游戏目录，与代理 DLL 放在一起。
+        echo   每个游戏目录都需要单独放置一份。
     ) else (
         echo   nvngx_dlssnr.dll was NOT found in this folder.
         echo   Neural Rendering needs this NVIDIA driver model, which is not distributed here.
@@ -554,8 +579,13 @@ if exist "nvngx_dlssnr.dll" (
 echo.
 if /i "!INSTALL_LANG!"=="zh" (echo   注意区分下面两个名称相近的文件：) else echo   Two similarly named files matter here:
 echo.
-echo     nvngx.dll_dlssnr.dll   ships in this package  ^(about 13 KB^)
-echo     nvngx_dlssnr.dll       you supply it          ^(about 165 MB^)
+if /i "!INSTALL_LANG!"=="zh" (
+    echo     nvngx.dll_dlssnr.dll   本安装包附带，约 13 KB
+    echo     nvngx_dlssnr.dll       需自行提供，约 165 MB
+) else (
+    echo     nvngx.dll_dlssnr.dll   ships in this package  ^(about 13 KB^)
+    echo     nvngx_dlssnr.dll       you supply it          ^(about 165 MB^)
+)
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
     echo   正确模型的文件属性应显示 NVIDIA DLSSNR，大小约 165 MB。
@@ -566,14 +596,16 @@ if /i "!INSTALL_LANG!"=="zh" (
 )
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
-    echo   神经渲染默认关闭。可在游戏内 OptiScaler 菜单中启用，或在 OptiScaler.ini 的 [DlssNr] 下设置 Enabled=true。
+    echo   神经渲染默认关闭。可在游戏内 OptiScaler 菜单启用，
+    echo   或在 OptiScaler.ini 的 [DlssNr] 中设置 Enabled=true。
 ) else (
     echo   Neural Rendering is OFF by default. Enable it in the OptiScaler overlay
     echo   under "DLSS Neural Rendering", or set Enabled=true under [DlssNr] in OptiScaler.ini.
 )
 echo.
 if /i "!INSTALL_LANG!"=="zh" (
-    echo   需要 RTX 50 系列显卡和包含该模型的新版驱动；若无法运行，菜单会显示原因。
+    echo   需要 RTX 50 系列显卡和包含该模型的新版驱动。
+    echo   如果无法运行，菜单会显示原因。
 ) else (
     echo   Requires an RTX 50-series GPU and a driver that includes the model.
     echo   The overlay reports why if it cannot run.
@@ -581,10 +613,10 @@ if /i "!INSTALL_LANG!"=="zh" (
 echo.
 
 :end
-pause
+call :pauseForKey
 
 if "%setupSuccess%"=="true" (
-    del "setup_linux.sh"
+    del /f /q "setup_linux.sh" >nul 2>&1
 )
 
 if defined PREVIOUS_CODEPAGE chcp !PREVIOUS_CODEPAGE! >nul 2>&1
