@@ -1792,6 +1792,22 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     {
         DisableThreadLibraryCalls(hModule);
 
+        // The game may unload the d3d12 proxy during early startup and then
+        // continue calling cached D3D12 entry points. Pin the proxy for the
+        // lifetime of the process so those calls cannot target an unloaded
+        // module.
+        HMODULE pinnedModule = nullptr;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_PIN,
+                               reinterpret_cast<LPCWSTR>(hModule), &pinnedModule))
+        {
+            LOG_DEBUG("Pinned OptiScaler proxy module");
+        }
+        else
+        {
+            LOG_WARN("Failed to pin OptiScaler proxy module: {}", GetLastError());
+        }
+
         HMODULE handle = nullptr;
         OSVERSIONINFOW winVer { 0 };
 
