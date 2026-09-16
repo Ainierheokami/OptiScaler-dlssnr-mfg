@@ -260,6 +260,14 @@ void FinishedPictureColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE 
 void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
 {
     std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
+    if (DlssNr::IsFrameGenerationPaused())
+    {
+        // Do not consume or edit a menu/backbuffer frame while the FG provider is paused. The next
+        // real frame will be handled after EvaluateInternal resets the temporal history.
+        Late::Cancel();
+        Late::Say("Frame generation is paused; holding the clean frame.");
+        return;
+    }
     const bool afterFg = DlssNr::ShouldRunAfterFG();
     if ((!Config::Instance()->DlssNrFinishedPicture.value_or_default() && !afterFg) ||
         !Config::Instance()->DlssNrEnabled.value_or_default())

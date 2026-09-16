@@ -77,6 +77,7 @@ class IFGFeature
 
     bool _isActive = false;
     UINT64 _targetFrame = 0;
+    bool _pauseRequested = false;
     FG_Constants _constants {};
 
     std::unordered_map<FG_ResourceType, bool> _resourceReady[BUFFER_COUNT] {};
@@ -125,6 +126,10 @@ class IFGFeature
 
     bool IsActive();
     bool IsPaused();
+    // True only for a deliberate target-frame pause (menus, resize, or FG context
+    // recreation). A game disabling FG calls ResetCounters instead and must not
+    // freeze unrelated post-upscale effects such as DLSS-NR.
+    bool IsPauseRequested();
     bool IsDispatched();
     bool IsLowResMV();
     bool IsAsync();

@@ -2410,8 +2410,9 @@ void MenuCommon::RenderMainMenuHeaderMessages(RenderMenuContext& ctx)
 
             std::string joinedUpscalers(joined.begin(), joined.end());
 
-            ImGui::Text("Please select %s as upscaler from game\noptions and load a save game "
-                        "to enable Opti settings.\nUpscalers don't always work in menus.",
+            ImGui::Text(MENU_TEXT("Please select %s as upscaler from game\noptions and load a save game "
+                                  "to enable Opti settings.\nUpscalers don't always work in menus.",
+                                  u8"\u8BF7\u5728\u6E38\u620F\u4E2D\u9009\u62E9 %s \u4F5C\u4E3A\u8D85\u5206\u65B9\u6848\uFF0C\n\u52A0\u8F7D\u5B58\u6863\u540E\u624D\u80FD\u542F\u7528 Opti \u8BBE\u7F6E\u3002\n\u8D85\u5206\u529F\u80FD\u4E0D\u4E00\u5B9A\u80FD\u5728\u83DC\u5355\u4E2D\u5DE5\u4F5C\u3002"),
                         joinedUpscalers.c_str());
 
             if (config->UseHQFont.value_or_default())
@@ -2423,34 +2424,44 @@ void MenuCommon::RenderMainMenuHeaderMessages(RenderMenuContext& ctx)
 
             if (primaryGpu.dlssCapable)
             {
-                ImGui::Text("nvngx_dlss : %s", state.NVNGX_DLSS_Path.has_value() ? "Exists" : "Doesn't Exist");
+                ImGui::Text("nvngx_dlss : %s", state.NVNGX_DLSS_Path.has_value() ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                   : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
                 ImGui::SameLine(0.0f, 16.0f);
-                ImGui::Text("nvngx_dlssd : %s", state.NVNGX_DLSSD_Path.has_value() ? "Exists" : "Doesn't Exist");
+                ImGui::Text("nvngx_dlssd : %s", state.NVNGX_DLSSD_Path.has_value() ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                     : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
             }
             else
             {
-                ImGui::Text("nvngx.dll: %s", state.nvngxExists ? "Exists" : "Doesn't Exist");
+                ImGui::Text("nvngx.dll: %s", state.nvngxExists ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
                 ImGui::SameLine(0.0f, 16.0f);
-                ImGui::Text("nvngx replacement: %s", state.nvngxReplacement.has_value() ? "Exists" : "Doesn't Exist");
+                ImGui::Text("nvngx replacement: %s", state.nvngxReplacement.has_value() ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                         : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
             }
 
             ImGui::Text("libxess: %s",
-                        (state.libxessExists || XeSSProxy::Module() != nullptr) ? "Exists" : "Doesn't Exist");
+                        (state.libxessExists || XeSSProxy::Module() != nullptr) ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
 
-            ImGui::Text("FSR Hooks: %s", state.fsrHooks ? "Exist" : "Don't Exist");
+            ImGui::Text("FSR Hooks: %s", state.fsrHooks ? MENU_TEXT("Exist", u8"\u5B58\u5728")
+                                                         : MENU_TEXT("Don't Exist", u8"\u4E0D\u5B58\u5728"));
             ImGui::SameLine(0.0f, 16.0f);
-            ImGui::Text("FSR 3.1: %s", FfxApiProxy::Dx12Module() != nullptr ? "Exists" : "Doesn't Exist");
+            ImGui::Text("FSR 3.1: %s", FfxApiProxy::Dx12Module() != nullptr ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                             : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
             ImGui::SameLine(0.0f, 16.0f);
-            ImGui::Text("FSR 3.1 SR: %s", FfxApiProxy::Dx12Module_SR() != nullptr ? "Exists" : "Doesn't Exist");
+            ImGui::Text("FSR 3.1 SR: %s", FfxApiProxy::Dx12Module_SR() != nullptr ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
             ImGui::SameLine(0.0f, 16.0f);
-            ImGui::Text("FSR 3.1 FG: %s", FfxApiProxy::Dx12Module_FG() != nullptr ? "Exists" : "Doesn't Exist");
+            ImGui::Text("FSR 3.1 FG: %s", FfxApiProxy::Dx12Module_FG() != nullptr ? MENU_TEXT("Exists", u8"\u5B58\u5728")
+                                                                                : MENU_TEXT("Doesn't Exist", u8"\u4E0D\u5B58\u5728"));
 
             ImGui::Spacing();
         }
         else
         {
             ImGui::Spacing();
-            ImGui::Text("Can't find nvngx.dll and libxess.dll and FSR inputs\nUpscaling support will NOT work.");
+            ImGui::TextUnformatted(MENU_TEXT("Can't find nvngx.dll and libxess.dll and FSR inputs\nUpscaling support will NOT work.",
+                                             u8"\u627E\u4E0D\u5230 nvngx.dll\u3001libxess.dll \u6216 FSR \u8F93\u5165\n\u8D85\u5206\u529F\u80FD\u5C06\u65E0\u6CD5\u5DE5\u4F5C\u3002"));
             ImGui::Spacing();
 
             if (config->UseHQFont.value_or_default())
@@ -2468,7 +2479,8 @@ void MenuCommon::RenderMainMenuHeaderMessages(RenderMenuContext& ctx)
         else
             ImGui::SetWindowFontScale(menuResScale * 3.0f);
 
-        ImGui::Text("%s is active, but not currently used by the game\nPlease enter the game",
+        ImGui::Text(MENU_TEXT("%s is active, but not currently used by the game\nPlease enter the game",
+                              u8"%s \u5DF2\u6FC0\u6D3B\uFF0C\u4F46\u5F53\u524D\u672A\u88AB\u6E38\u620F\u4F7F\u7528\n\u8BF7\u8FDB\u5165\u6E38\u620F\u573A\u666F"),
                     currentFeature->Name().c_str());
 
         if (config->UseHQFont.value_or_default())
@@ -2489,8 +2501,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
     if (currentFeature != nullptr && !currentFeature->IsFrozen())
     {
         // UPSCALERS -----------------------------
-        ImGui::SeparatorText("Upscalers");
-        ShowTooltip("Which copium do you choose?");
+        ImGui::SeparatorText(MENU_TEXT("Upscalers", u8"\u8D85\u5206\u9009\u9879"));
+        ShowTooltip(MENU_TEXT("Which copium do you choose?", u8"\u9009\u62E9\u54EA\u4E2A\u8D85\u5206\u65B9\u6848\uFF1F"));
 
         GetCurrentBackendInfo(state.api, currentBackend, &currentBackendName);
 
@@ -2511,11 +2523,13 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         currentFeature->Version().minor, currentFeature->Version().patch,
                         usesDx12CompatLayer ? " w/Dx12" : "");
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::Text("| Input: %s", ApiUpscalerInputName(state.currentInputApiName).c_str());
+            ImGui::Text("%s %s", MENU_TEXT("| Input:", u8"| \u8F93\u5165\uFF1A"),
+                        ApiUpscalerInputName(state.currentInputApiName).c_str());
 
             ImGui::SameLine(0.0f, 6.0f);
-            spoofingText = config->DxgiSpoofing.value_or_default() ? "On" : "Off";
-            ImGui::Text("| Spoof: %s", spoofingText.c_str());
+            spoofingText = config->DxgiSpoofing.value_or_default() ? MENU_TEXT("On", u8"\u5F00\u542F")
+                                                                    : MENU_TEXT("Off", u8"\u5173\u95ED");
+            ImGui::Text("%s %s", MENU_TEXT("| Spoof:", u8"| \u6B3A\u9A97\uFF1A"), spoofingText.c_str());
 
             if (!usesDlssd)
                 AddDx11Backends(currentBackend);
@@ -2529,11 +2543,13 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         currentFeature->ShortName().c_str(), currentFeature->Version().major,
                         currentFeature->Version().minor, currentFeature->Version().patch);
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::Text("| Input: %s", ApiUpscalerInputName(state.currentInputApiName).c_str());
+            ImGui::Text("%s %s", MENU_TEXT("| Input:", u8"| \u8F93\u5165\uFF1A"),
+                        ApiUpscalerInputName(state.currentInputApiName).c_str());
 
             ImGui::SameLine(0.0f, 6.0f);
-            spoofingText = config->DxgiSpoofing.value_or_default() ? "On" : "Off";
-            ImGui::Text("| Spoof: %s", spoofingText.c_str());
+            spoofingText = config->DxgiSpoofing.value_or_default() ? MENU_TEXT("On", u8"\u5F00\u542F")
+                                                                    : MENU_TEXT("Off", u8"\u5173\u95ED");
+            ImGui::Text("%s %s", MENU_TEXT("| Spoof:", u8"| \u6B3A\u9A97\uFF1A"), spoofingText.c_str());
 
             if (!usesDlssd)
                 AddDx12Backends(currentBackend);
@@ -2548,22 +2564,23 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         currentFeature->Version().minor, currentFeature->Version().patch,
                         usesDx12CompatLayer ? " w/Dx12" : "");
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::Text("| Input: %s", ApiUpscalerInputName(state.currentInputApiName).c_str());
+            ImGui::Text("%s %s", MENU_TEXT("| Input:", u8"| \u8F93\u5165\uFF1A"),
+                        ApiUpscalerInputName(state.currentInputApiName).c_str());
 
             auto vlkSpoof = config->VulkanSpoofing.value_or_default();
             auto vlkExtSpoof = config->VulkanExtensionSpoofing.value_or_default();
 
             if (vlkSpoof && vlkExtSpoof)
-                spoofingText = "On + Ext";
+                spoofingText = MENU_TEXT("On + Ext", u8"\u5F00\u542F + \u6269\u5C55");
             else if (vlkSpoof)
-                spoofingText = "On";
+                spoofingText = MENU_TEXT("On", u8"\u5F00\u542F");
             else if (vlkExtSpoof)
-                spoofingText = "Just Ext";
+                spoofingText = MENU_TEXT("Just Ext", u8"\u4EC5\u6269\u5C55");
             else
-                spoofingText = "Off";
+                spoofingText = MENU_TEXT("Off", u8"\u5173\u95ED");
 
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::Text("| Spoof: %s", spoofingText.c_str());
+            ImGui::Text("%s %s", MENU_TEXT("| Spoof:", u8"| \u6B3A\u9A97\uFF1A"), spoofingText.c_str());
 
             if (!usesDlssd)
                 AddVulkanBackends(currentBackend);
@@ -2575,7 +2592,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         {
             ImGui::SameLine(0.0f, 6.0f);
 
-            if (ImGui::Button("Change Upscaler##2") && state.newBackend != Upscaler::Reset &&
+            if (ImGui::Button(MENU_TEXT("Change Upscaler##2", u8"\u66F4\u6362\u8D85\u5206##2")) && state.newBackend != Upscaler::Reset &&
                 state.newBackend != currentBackend)
             {
                 if (state.newBackend == Upscaler::XeSS)
@@ -2594,7 +2611,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             ImGui::BeginDisabled(config->DisableReactiveMask.value_or(false));
 
             auto useAsTransparency = config->FsrUseMaskForTransparency.value_or_default();
-            if (ImGui::Checkbox("Use Reactive Mask as Transparency Mask", &useAsTransparency))
+            if (ImGui::Checkbox(MENU_TEXT("Use Reactive Mask as Transparency Mask",
+                                           u8"\u5C06\u53CD\u5E94\u8499\u7248\u7528\u4F5C\u900F\u660E\u5EA6\u8499\u7248"),
+                                &useAsTransparency))
                 config->FsrUseMaskForTransparency = useAsTransparency;
 
             ImGui::EndDisabled();
@@ -2603,7 +2622,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         if (primaryGpu.dlssCapable && !state.NVNGX_DLSS_Path.has_value())
         {
             ImGui::Spacing();
-            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)), "nvngx_dlss.dll not found, DLSS disabled!");
+            ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)), "%s",
+                               MENU_TEXT("nvngx_dlss.dll not found, DLSS disabled!",
+                                         u8"\u672A\u627E\u5230 nvngx_dlss.dll\uFF0CDLSS \u5DF2\u7981\u7528\uFF01"));
         }
     }
 
@@ -2625,7 +2646,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 if (bool delayedInit = config->Dx11DelayedInit.value_or_default();
                     ImGui::Checkbox(MENU_TEXT("Use delayed initialization", u8"\u4F7F\u7528\u5EF6\u8FDF\u521D\u59CB\u5316"), &delayedInit))
                     config->Dx11DelayedInit = delayedInit;
-                ShowHelpMarker("Delay some DX11-on-DX12 operations during feature creation. Startup-only; save and restart the game after changing it.");
+                ShowHelpMarker(MENU_TEXT(
+                    "Delay some DX11-on-DX12 operations during feature creation. Startup-only; save and restart the game after changing it.",
+                    u8"\u5EF6\u540E\u90E8\u5206 DX11-on-DX12 \u64CD\u4F5C\u7684\u521B\u5EFA\u3002\u4EC5\u542F\u52A8\u65F6\u751F\u6548\uFF1B\u66F4\u6539\u540E\u8BF7\u4FDD\u5B58\u5E76\u91CD\u542F\u6E38\u620F\u3002"));
 
                 if (bool dontUseNTShared = config->DontUseNTShared.value_or_default();
                     ImGui::Checkbox(MENU_TEXT("Don't Use NTShared", u8"\u4E0D\u4F7F\u7528 NTShared"), &dontUseNTShared))
@@ -2679,12 +2702,16 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                                                u8"\u542F\u52A8\u65F6\u6784\u5EFA\u7BA1\u7EBF"),
                                     &buildPipelines))
                     config->BuildPipelines = buildPipelines;
-                ShowHelpMarker("Build XeSS pipelines while the context is created. This can reduce the first-use hitch, at the cost of startup time.");
+                ShowHelpMarker(MENU_TEXT(
+                    "Build XeSS pipelines while the context is created. This can reduce the first-use hitch, at the cost of startup time.",
+                    u8"\u521B\u5EFA XeSS \u4E0A\u4E0B\u6587\u65F6\u540C\u65F6\u6784\u5EFA\u7BA1\u7EBF\u3002\u53EF\u51CF\u5C11\u7B2C\u4E00\u6B21\u4F7F\u7528\u65F6\u7684\u5361\u987F\uFF0C\u4F46\u4F1A\u589E\u52A0\u542F\u52A8\u8017\u65F6\u3002"));
 
                 bool createHeaps = config->CreateHeaps.value_or_default();
                 if (ImGui::Checkbox(MENU_TEXT("Create heaps at startup", u8"\u542F\u52A8\u65F6\u521B\u5EFA\u5806"), &createHeaps))
                     config->CreateHeaps = createHeaps;
-                ShowHelpMarker("Create XeSS resource heaps during initialization. This is a startup-only compatibility/performance option.");
+                ShowHelpMarker(MENU_TEXT(
+                    "Create XeSS resource heaps during initialization. This is a startup-only compatibility/performance option.",
+                    u8"\u521D\u59CB\u5316\u65F6\u521B\u5EFA XeSS \u8D44\u6E90\u5806\u3002\u8FD9\u662F\u4EC5\u5728\u542F\u52A8\u65F6\u751F\u6548\u7684\u517C\u5BB9\u6027\uFF0F\u6027\u80FD\u9009\u9879\u3002"));
                 ImGui::TextDisabled("%s", MENU_TEXT("Save and restart after changing startup options.",
                                                      u8"\u4FEE\u6539\u542F\u52A8\u9009\u9879\u540E\u8BF7\u4FDD\u5B58\u5E76\u91CD\u542F\u3002"));
 
@@ -2710,7 +2737,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                     ImGui::EndCombo();
                 }
-                ShowHelpMarker("Likely doesn't do much");
+                ShowHelpMarker(MENU_TEXT("Likely doesn't do much", u8"\u901A\u5E38\u4E0D\u4F1A\u4EA7\u751F\u660E\u663E\u5F71\u54CD"));
 
                 if (bool dbg = state.xessDebug;
                     ImGui::Checkbox(MENU_TEXT("Dump (Shift+Del)", u8"\u5BFC\u51FA (Shift+Del)"), &dbg))
@@ -2740,7 +2767,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         // FFX -----------------
         if (!usesDlssd && (currentBackend == Upscaler::FFX || currentBackend == Upscaler::FFX_on12))
         {
-            ImGui::SeparatorText("FFX Settings");
+            ImGui::SeparatorText(MENU_TEXT("FFX Settings", u8"FFX \u8BBE\u7F6E"));
 
             if (_ffxUpscalerIndex < 0)
                 _ffxUpscalerIndex = config->FfxUpscalerIndex.value_or_default();
@@ -2751,7 +2778,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 ImGui::PushItemWidth(135.0f * menuResScale);
 
                 auto currentName = StrFmt("FSR %s", state.ffxUpscalerVersionNames[_ffxUpscalerIndex]);
-                if (ImGui::BeginCombo("FFX Upscaler", currentName.c_str()))
+                if (ImGui::BeginCombo(MENU_TEXT("FFX Upscaler", u8"FFX \u8D85\u5206"), currentName.c_str()))
                 {
                     for (int n = 0; n < state.ffxUpscalerVersionIds.size(); n++)
                     {
@@ -2764,11 +2791,12 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 }
                 ImGui::PopItemWidth();
 
-                ShowHelpMarker("List of upscalers reported by FFX SDK");
+                ShowHelpMarker(MENU_TEXT("List of upscalers reported by FFX SDK",
+                                         u8"FFX SDK \u62A5\u544A\u7684\u8D85\u5206\u5B9E\u73B0\u5217\u8868"));
 
                 ImGui::SameLine(0.0f, 6.0f);
 
-                if (ImGui::Button("Change Upscaler") &&
+                if (ImGui::Button(MENU_TEXT("Change Upscaler", u8"\u66F4\u6362\u8D85\u5206")) &&
                     _ffxUpscalerIndex != config->FfxUpscalerIndex.value_or_default())
                 {
                     config->FfxUpscalerIndex = _ffxUpscalerIndex;
@@ -2783,8 +2811,10 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     ImGui::Spacing();
 
                     // Colorspaces
-                    const char* colorSpaces[] = { "Linear (Default)", "Non-Linear", "Non-Linear sRGB",
-                                                  "Non-Linear PQ" };
+                    const char* colorSpaces[] = { MENU_TEXT("Linear (Default)", u8"\u7EBF\u6027\uFF08\u9ED8\u8BA4\uFF09"),
+                                                  MENU_TEXT("Non-Linear", u8"\u975E\u7EBF\u6027"),
+                                                  MENU_TEXT("Non-Linear sRGB", u8"\u975E\u7EBF\u6027 sRGB"),
+                                                  MENU_TEXT("Non-Linear PQ", u8"\u975E\u7EBF\u6027 PQ") };
                     int currentColorSpace = 0;
                     if (config->FsrNonLinearPQ.value_or_default())
                         currentColorSpace = 3;
@@ -2794,7 +2824,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         currentColorSpace = 1;
 
                     ImGui::SetNextItemWidth(150.0f * menuResScale);
-                    if (ImGui::Combo("Input Color Space", &currentColorSpace, colorSpaces, IM_ARRAYSIZE(colorSpaces)))
+                    if (ImGui::Combo(MENU_TEXT("Input Color Space", u8"\u8F93\u5165\u8272\u5F69\u7A7A\u95F4"),
+                                     &currentColorSpace, colorSpaces, IM_ARRAYSIZE(colorSpaces)))
                     {
                         bool isSrgb = (currentColorSpace == 2);
                         bool isPq = (currentColorSpace == 3);
@@ -2818,20 +2849,30 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         state.newBackend = currentBackend;
                         MARK_ALL_BACKENDS_CHANGED();
                     }
-                    ShowHelpMarker("Select the input color space that the game uses.\n"
-                                   "Non-Linear / sRGB: Might improve FSR4 upscaling quality, might increase ghosting.\n"
-                                   "PQ: Rarest, might increase ghosting and break lights.");
+                    ShowHelpMarker(MENU_TEXT(
+                        "Select the input color space that the game uses.\n"
+                        "Non-Linear / sRGB: Might improve FSR4 upscaling quality, might increase ghosting.\n"
+                        "PQ: Rarest, might increase ghosting and break lights.",
+                        u8"\u9009\u62E9\u6E38\u620F\u4F7F\u7528\u7684\u8F93\u5165\u8272\u5F69\u7A7A\u95F4\u3002\n"
+                        u8"\u975E\u7EBF\u6027 / sRGB\uFF1A\u53EF\u80FD\u6539\u5584 FSR4 \u8D85\u5206\u8D28\u91CF\uFF0C\u4F46\u53EF\u80FD\u589E\u52A0\u62D6\u5F71\u3002\n"
+                        u8"PQ\uFF1A\u6781\u5C11\u4F7F\u7528\uFF0C\u53EF\u80FD\u589E\u52A0\u62D6\u5F71\u6216\u4F7F\u706F\u5149\u5F02\u5E38\u3002"));
 
                     // FSR 4 Presets
-                    const char* presets[] = { "Default",  "Preset 0", "Preset 1", "Preset 2",
-                                              "Preset 3", "Preset 4", "Preset 5" };
+                    const char* presets[] = { MENU_TEXT("Default", u8"\u9ED8\u8BA4"),
+                                              MENU_TEXT("Preset 0", u8"\u9884\u8BBE 0"),
+                                              MENU_TEXT("Preset 1", u8"\u9884\u8BBE 1"),
+                                              MENU_TEXT("Preset 2", u8"\u9884\u8BBE 2"),
+                                              MENU_TEXT("Preset 3", u8"\u9884\u8BBE 3"),
+                                              MENU_TEXT("Preset 4", u8"\u9884\u8BBE 4"),
+                                              MENU_TEXT("Preset 5", u8"\u9884\u8BBE 5") };
                     int currentPresetIdx = config->Fsr4Preset.has_value() ? config->Fsr4Preset.value() + 1 : 0;
 
                     if (currentPresetIdx < 0 || currentPresetIdx >= IM_ARRAYSIZE(presets))
                         currentPresetIdx = 0;
 
                     ImGui::SetNextItemWidth(150.0f * menuResScale);
-                    if (ImGui::Combo("FSR4 Preset", &currentPresetIdx, presets, IM_ARRAYSIZE(presets)))
+                    if (ImGui::Combo(MENU_TEXT("FSR4 Preset", u8"FSR4 \u9884\u8BBE"), &currentPresetIdx, presets,
+                                     IM_ARRAYSIZE(presets)))
                     {
                         if (currentPresetIdx == 0)
                             config->Fsr4Preset.reset();
@@ -2841,14 +2882,23 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         state.newBackend = currentBackend;
                         MARK_ALL_BACKENDS_CHANGED();
                     }
-                    ShowHelpMarker("Each internal FSR4 preset is tuned for a specific resolution.\n"
-                                   "Selecting an FSR4 preset won't change the in-game\nupscaler preset!!!\n\n"
-                                   "Preset 0 is meant for FSR Native AA\n"
-                                   "Preset 1 is meant for Quality/Ultra Quality\n"
-                                   "Preset 2 is meant for Balanced\n"
-                                   "Preset 3 is meant for Performance\n"
-                                   "Preset 4 is meant for DRS\n"
-                                   "Preset 5 is meant for Ultra Performance");
+                    ShowHelpMarker(MENU_TEXT(
+                        "Each internal FSR4 preset is tuned for a specific resolution.\n"
+                        "Selecting an FSR4 preset won't change the in-game\nupscaler preset!!!\n\n"
+                        "Preset 0 is meant for FSR Native AA\n"
+                        "Preset 1 is meant for Quality/Ultra Quality\n"
+                        "Preset 2 is meant for Balanced\n"
+                        "Preset 3 is meant for Performance\n"
+                        "Preset 4 is meant for DRS\n"
+                        "Preset 5 is meant for Ultra Performance",
+                        u8"\u6BCF\u4E2A FSR4 \u5185\u90E8\u9884\u8BBE\u9488\u5BF9\u7279\u5B9A\u5206\u8FA8\u7387\u8C03\u4F18\u3002\n"
+                        u8"\u9009\u62E9 FSR4 \u9884\u8BBE\u4E0D\u4F1A\u6539\u53D8\u6E38\u620F\u5185\u7684\u8D85\u5206\u9884\u8BBE\uFF01\uFF01\uFF01\n\n"
+                        u8"\u9884\u8BBE 0\uFF1AFSR \u539F\u751F AA\n"
+                        u8"\u9884\u8BBE 1\uFF1A\u8D28\u91CF\uFF0F\u8D85\u9AD8\u8D28\u91CF\n"
+                        u8"\u9884\u8BBE 2\uFF1A\u5747\u8861\n"
+                        u8"\u9884\u8BBE 3\uFF1A\u6027\u80FD\n"
+                        u8"\u9884\u8BBE 4\uFF1ADRS\n"
+                        u8"\u9884\u8BBE 5\uFF1A\u8D85\u9AD8\u6027\u80FD"));
 
                     // Display the active preset right next to the combo box instead of using a table
                     ImGui::SameLine();
@@ -2865,7 +2915,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     ImGui::Spacing();
 
                     bool debugView = config->FsrDebugView.value_or_default();
-                    if (ImGui::Checkbox("Upscaler Debug View", &debugView))
+                    if (ImGui::Checkbox(MENU_TEXT("Upscaler Debug View", u8"\u8D85\u5206\u8C03\u8BD5\u89C6\u56FE"), &debugView))
                     {
                         config->FsrDebugView = debugView;
 
@@ -2879,32 +2929,43 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                     if (majorFsrVersion > 3)
                     {
-                        ShowHelpMarker("Top left: Dilated Motion Vectors\n"
-                                       "Top right: Predicted Blend Factor");
+                        ShowHelpMarker(MENU_TEXT("Top left: Dilated Motion Vectors\n"
+                                                 "Top right: Predicted Blend Factor",
+                                                 u8"\u5DE6\u4E0A\uFF1A\u81A8\u80C0\u8FD0\u52A8\u77E2\u91CF\n"
+                                                 u8"\u53F3\u4E0A\uFF1A\u9884\u6D4B\u6DF7\u5408\u56E0\u5B50"));
                     }
                     else
                     {
-                        ShowHelpMarker("Top left: Dilated Motion Vectors\n"
+                        ShowHelpMarker(MENU_TEXT("Top left: Dilated Motion Vectors\n"
                                        "Top middle: Protected Areas\n"
                                        "Top right: Dilated Depth\n"
                                        "Middle: Upscaled frame\n"
                                        "Bottom left: Disocclusion mask\n"
                                        "Bottom middle: Reactiveness\n"
-                                       "Bottom right: Detail Protection Takedown");
+                                       "Bottom right: Detail Protection Takedown",
+                                       u8"\u5DE6\u4E0A\uFF1A\u81A8\u80C0\u8FD0\u52A8\u77E2\u91CF\n"
+                                       u8"\u4E0A\u4E2D\uFF1A\u4FDD\u62A4\u533A\u57DF\n"
+                                       u8"\u53F3\u4E0A\uFF1A\u81A8\u80C0\u6DF1\u5EA6\n"
+                                       u8"\u4E2D\u95F4\uFF1A\u653E\u5927\u540E\u753B\u9762\n"
+                                       u8"\u5DE6\u4E0B\uFF1A\u906E\u6321\u89E3\u9664\u8499\u7248\n"
+                                       u8"\u4E0B\u4E2D\uFF1A\u53CD\u5E94\u6027\n"
+                                       u8"\u53F3\u4E0B\uFF1A\u7EC6\u8282\u4FDD\u62A4\u51CF\u5F31"));
                     }
 
                     if (majorFsrVersion > 3)
                     {
                         ImGui::SameLine(0.0f, 20.0f * menuResScale);
                         bool fsr4wm = config->Fsr4EnableWatermark.value_or_default();
-                        if (ImGui::Checkbox("Watermark", &fsr4wm))
+                        if (ImGui::Checkbox(MENU_TEXT("Watermark", u8"\u6C34\u5370"), &fsr4wm))
                         {
                             LOG_DEBUG("FSR4 Watermark set to {}", fsr4wm);
                             config->Fsr4EnableWatermark = fsr4wm;
                         }
 
-                        ShowHelpMarker("After changing this option, please Save Settings.\n"
-                                       "It will be applied on next launch.");
+                        ShowHelpMarker(MENU_TEXT("After changing this option, please Save Settings.\n"
+                                                 "It will be applied on next launch.",
+                                                 u8"\u66F4\u6539\u6B64\u9009\u9879\u540E\u8BF7\u4FDD\u5B58\u8BBE\u7F6E\u3002\n"
+                                                 u8"\u4E0B\u6B21\u542F\u52A8\u65F6\u751F\u6548\u3002"));
                     }
                 }
 
@@ -2915,12 +2976,12 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                     if (currentFeature != nullptr)
                     {
-                        ImGui::Text("FSR 3.1 Presets:");
+                        ImGui::TextUnformatted(MENU_TEXT("FSR 3.1 Presets:", u8"FSR 3.1 \u9884\u8BBE\uFF1A"));
 
                         ImGui::SameLine(0.0f, 6.0f);
 
                         // This will be applied by default
-                        if (ImGui::Button("Stability"))
+                        if (ImGui::Button(MENU_TEXT("Stability", u8"\u7A33\u5B9A")))
                         {
                             auto const scaleRatioX =
                                 (float) currentFeature->TargetWidth() / (float) currentFeature->RenderWidth();
@@ -2941,7 +3002,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         ImGui::SameLine(0.0f, 6.0f);
 
-                        if (ImGui::Button("Motion"))
+                        if (ImGui::Button(MENU_TEXT("Motion", u8"\u52A8\u6001")))
                         {
                             auto const scaleRatioX =
                                 (float) currentFeature->TargetWidth() / (float) currentFeature->RenderWidth();
@@ -2962,7 +3023,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         ImGui::SameLine(0.0f, 6.0f);
 
-                        if (ImGui::Button("Default"))
+                        if (ImGui::Button(MENU_TEXT("Default", u8"\u9ED8\u8BA4")))
                         {
                             config->FsrVelocity = 1.0f;
                             config->FsrReactiveScale = 1.0f;
@@ -2974,7 +3035,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                     ImGui::Spacing();
 
-                    if (auto ch = ScopedCollapsingHeader("FSR 3 Upscaler Manual Tuning"); ch.IsHeaderOpen())
+                    if (auto ch = ScopedCollapsingHeader(MENU_TEXT("FSR 3 Upscaler Manual Tuning",
+                                                                   u8"FSR 3 \u8D85\u5206\u624B\u52A8\u8C03\u53C2"));
+                        ch.IsHeaderOpen())
                     {
                         ScopedIndent indent {};
                         ImGui::Spacing();
@@ -2983,7 +3046,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         ImGui::PushItemWidth(220.0f * menuResScale);
 
                         float velocity = config->FsrVelocity.value_or_default();
-                        if (ImGui::SliderFloat("Velocity Factor", &velocity, 0.00f, 1.0f, "%.2f"))
+                        if (ImGui::SliderFloat(MENU_TEXT("Velocity Factor", u8"\u901F\u5EA6\u56E0\u5B50"), &velocity,
+                                               0.00f, 1.0f, "%.2f"))
                             config->FsrVelocity = velocity;
 
                         ShowHelpMarker("Value of 0.0f can improve temporal stability of bright pixels\n"
@@ -2994,7 +3058,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         {
                             // Reactive Scale
                             float reactiveScale = config->FsrReactiveScale.value_or_default();
-                            if (ImGui::SliderFloat("Reactive Scale", &reactiveScale, 0.0f, 1.0f, "%.3f"))
+                            if (ImGui::SliderFloat(MENU_TEXT("Reactive Scale", u8"\u53CD\u5E94\u7F29\u653E"), &reactiveScale,
+                                                   0.0f, 1.0f, "%.3f"))
                                 config->FsrReactiveScale = reactiveScale;
 
                             ShowHelpMarker("Meant for development purpose to test if\n"
@@ -3002,7 +3067,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                             // Shading Scale
                             float shadingScale = config->FsrShadingScale.value_or_default();
-                            if (ImGui::SliderFloat("Shading Scale", &shadingScale, 0.0f, 1.0f, "%.3f"))
+                            if (ImGui::SliderFloat(MENU_TEXT("Shading Scale", u8"\u7740\u8272\u7F29\u653E"), &shadingScale,
+                                                   0.0f, 1.0f, "%.3f"))
                                 config->FsrShadingScale = shadingScale;
 
                             ShowHelpMarker("Increasing this scales FSR3.1 computed shading\n"
@@ -3010,7 +3076,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                             // Accumulation Added Per Frame
                             float accAddPerFrame = config->FsrAccAddPerFrame.value_or_default();
-                            if (ImGui::SliderFloat("Acc. Added Per Frame", &accAddPerFrame, 0.0f, 1.0f, "%.3f"))
+                            if (ImGui::SliderFloat(MENU_TEXT("Acc. Added Per Frame", u8"\u6BCF\u5E27\u589E\u52A0\u7D2F\u79EF"),
+                                                   &accAddPerFrame, 0.0f, 1.0f, "%.3f"))
                                 config->FsrAccAddPerFrame = accAddPerFrame;
 
                             ShowHelpMarker("Corresponds to amount of accumulation added per frame\n"
@@ -3022,7 +3089,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                             // Min Disocclusion Accumulation
                             float minDisOccAcc = config->FsrMinDisOccAcc.value_or_default();
-                            if (ImGui::SliderFloat("Min. Disocclusion Acc.", &minDisOccAcc, -1.0f, 1.0f, "%.3f"))
+                            if (ImGui::SliderFloat(MENU_TEXT("Min. Disocclusion Acc.", u8"\u6700\u5C0F\u906E\u6321\u89E3\u9664\u7D2F\u79EF"),
+                                                   &minDisOccAcc, -1.0f, 1.0f, "%.3f"))
                                 config->FsrMinDisOccAcc = minDisOccAcc;
 
                             ShowHelpMarker("Increasing this value may reduce white pixel temporal\n"
@@ -3046,16 +3114,18 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         {
 
             if (usesDlssd)
-                ImGui::SeparatorText("DLSSD Settings");
+                ImGui::SeparatorText(MENU_TEXT("DLSSD Settings", u8"DLSSD \u8BBE\u7F6E"));
             else
-                ImGui::SeparatorText("DLSS Settings");
+                ImGui::SeparatorText(MENU_TEXT("DLSS Settings", u8"DLSS \u8BBE\u7F6E"));
 
             auto overridden =
                 usesDlssd ? state.dlssdPresetsOverriddenExternally : state.dlssPresetsOverriddenExternally;
 
             if (overridden)
             {
-                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)), "Presets are overridden externally");
+                ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)), "%s",
+                                   MENU_TEXT("Presets are overridden externally",
+                                             u8"\u9884\u8BBE\u5DF2\u88AB\u5916\u90E8\u5DE5\u5177\u8986\u76D6"));
                 ShowHelpMarker("This usually happens due to using tools\n"
                                "such as Nvidia App or Nvidia Inspector");
                 // ImGui::Text("Selecting setting below will disable that external override\n"
@@ -3067,7 +3137,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             if (usesDlssd)
             {
                 if (bool pOverride = config->DLSSDRenderPresetOverride.value_or_default();
-                    ImGui::Checkbox("Render Presets Override", &pOverride))
+                    ImGui::Checkbox(MENU_TEXT("Render Presets Override", u8"\u8986\u76D6\u6E32\u67D3\u9884\u8BBE"), &pOverride))
                     config->DLSSDRenderPresetOverride = pOverride;
 
                 ShowHelpMarker("Each render preset has it strengths and weaknesses\n"
@@ -3094,7 +3164,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             else
             {
                 if (bool pOverride = config->RenderPresetOverride.value_or_default();
-                    ImGui::Checkbox("Render Presets Override", &pOverride))
+                    ImGui::Checkbox(MENU_TEXT("Render Presets Override", u8"\u8986\u76D6\u6E32\u67D3\u9884\u8BBE"), &pOverride))
                     config->RenderPresetOverride = pOverride;
 
                 ShowHelpMarker("Each render preset has it strengths and weaknesses\n"
@@ -3122,7 +3192,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
             ImGui::SameLine(0.0f, 6.0f);
 
-            if (ImGui::Button("Apply Changes"))
+            if (ImGui::Button(MENU_TEXT("Apply Changes", u8"\u5E94\u7528\u66F4\u6539")))
             {
                 LOG_DEBUG("Applying DLSS/DLSSD preset override changes, preset index: {}",
                           comboPreset.value_or_default());
@@ -3143,14 +3213,16 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
             ImGui::Spacing();
 
-            if (auto ch = ScopedCollapsingHeader(usesDlssd ? "Advanced DLSSD Settings" : "Advanced DLSS Settings");
+            if (auto ch = ScopedCollapsingHeader(usesDlssd ? MENU_TEXT("Advanced DLSSD Settings", u8"\u9AD8\u7EA7 DLSSD \u8BBE\u7F6E")
+                                                           : MENU_TEXT("Advanced DLSS Settings", u8"\u9AD8\u7EA7 DLSS \u8BBE\u7F6E"));
                 ch.IsHeaderOpen())
             {
                 ScopedIndent indent {};
                 ImGui::Spacing();
 
                 bool appIdOverride = config->UseGenericAppIdWithDlss.value_or_default();
-                if (ImGui::Checkbox("Use Generic App Id with DLSS", &appIdOverride))
+                if (ImGui::Checkbox(MENU_TEXT("Use Generic App Id with DLSS", u8"\u4F7F\u7528 DLSS \u901A\u7528\u5E94\u7528 ID"),
+                                    &appIdOverride))
                     config->UseGenericAppIdWithDlss = appIdOverride;
 
                 ShowHelpMarker("Use generic appid with NGX\n"

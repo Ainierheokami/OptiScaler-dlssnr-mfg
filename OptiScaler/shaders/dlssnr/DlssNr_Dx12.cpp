@@ -257,6 +257,10 @@ struct NrState
     unsigned int preHeight = 0;
     DXGI_FORMAT preFormat = DXGI_FORMAT_UNKNOWN;
     bool wroteTarget = false;
+    // When the provider keeps presenting its last frame while the game is in a menu, do not keep
+    // feeding that frozen picture through NR. The upscaler/FG seam can still be called, but the
+    // model must wait until a real FG frame resumes or its temporal history will flash on every tick.
+    bool frameGenerationPaused = false;
 
     // The in-place compatibility path can overwrite Color when that allocation has no UAV flag. Keep
     // a compact copy of the untouched active rectangle until the caller has consumed preOut, so the
@@ -3522,6 +3526,24 @@ bool ShouldRunAfterFG()
            state.swapchainInteropApi == SwapchainInteropApi::None;
 }
 
+bool IsFrameGenerationPaused()
+{
+    auto* fg = State::Instance().currentFG;
+    const auto& state = State::Instance();
+
+    // Streamline deliberately deactivates FG while the game reports
+    // `notRenderingGameFrames` (menus, loading screens and similar UI).  In that
+    // state IsActive() is false, but UpdateTarget() leaves IsPaused() true so the
+    // feature can be reactivated after the UI frame ends.  Requiring IsActive()
+    // here missed exactly that path and allowed the temporal NR pass to keep
+    // rewriting the held picture every present.
+    if (fg == nullptr || !Config::Instance()->FGEnabled.value_or_default() ||
+        state.activeFgInput == FGInput::NoFG || state.activeFgOutput == FGOutput::NoFG)
+        return false;
+
+    return fg->IsPauseRequested();
+}
+
 bool ShouldRunAfterSRBeforeFG() { return !ShouldRunBeforeSR() && !ShouldRunAfterFG(); }
 
 // Kept as an API compatibility query for older callers. The unstable two-pass placement is
@@ -3546,6 +3568,7 @@ void RetryAfterFailure()
     g_nr.reset = true;
     g_nr.wroteTarget = false;
     g_nr.preOriginalReady = false;
+    g_nr.frameGenerationPaused = false;
 
 }
 
@@ -3638,6 +3661,43 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     DlssNrNative::SetPrecision(precision);
     const bool runBeforeSr = ShouldRunBeforeSR();
     const bool runAfterFg = ShouldRunAfterFG();
+
+    // A paused FG provider can leave the game presenting a menu or a held backbuffer while the
+    // upscaler seam continues to receive callbacks. NR is a temporal model, so repeatedly editing
+    // that stale image produces the exact flashing overlay seen when opening an in-game menu.
+    // Freeze the whole NR path for the pause and invalidate its histories before resuming.
+    const bool frameGenerationPaused = IsFrameGenerationPaused();
+    if (frameGenerationPaused)
+    {
+        if (!g_nr.frameGenerationPaused)
+        {
+            g_nr.frameGenerationPaused = true;
+            LOG_INFO("DLSS-NR: frame generation paused; holding the clean upscaler frame");
+        }
+
+        g_nr.reset = true;
+        g_nr.wroteTarget = false;
+        g_nr.preOriginalReady = false;
+        g_nr.residualPair.Cancel();
+        g_nr.residualStoreValid = false;
+        g_nr.residualHistoryPrimed = false;
+        Late::Cancel();
+        DeferredSr::Cancel();
+        return;
+    }
+
+    if (g_nr.frameGenerationPaused)
+    {
+        g_nr.frameGenerationPaused = false;
+        g_nr.reset = true;
+        g_nr.residualPair.Cancel();
+        g_nr.residualStoreValid = false;
+        g_nr.residualHistoryPrimed = false;
+        Late::Cancel();
+        DeferredSr::Cancel();
+        LOG_INFO("DLSS-NR: frame generation resumed; resetting NR temporal history");
+    }
+
     // After-FG placement owns the late queue itself. Do not let the older FinishedPicture switch
     // arm a second, pre-FG late pass when both settings happen to be enabled in an existing profile.
     const bool legacyFinishedPicture = cfg.DlssNrFinishedPicture.value_or_default() && !runAfterFg;
@@ -4380,6 +4440,7 @@ void Shutdown()
     g_nr.preHeight = 0;
     g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
     g_nr.wroteTarget = false;
+    g_nr.frameGenerationPaused = false;
 
     if (g_nr.preOriginal != nullptr)
     {

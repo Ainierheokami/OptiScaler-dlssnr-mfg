@@ -30,6 +30,7 @@ bool ShouldRunBeforeSR();
 bool ShouldRunAfterSRBeforeFG();
 bool IsAfterFGConfigured();
 bool ShouldRunAfterFG();
+bool IsFrameGenerationPaused();
 bool UsesTwoNrPasses();
 const char* PipelineOrderDescription();
 

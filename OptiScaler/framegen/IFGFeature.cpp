@@ -164,6 +164,8 @@ bool IFGFeature::IsActive() { return _isActive || _waitingNewFrameData; }
 
 bool IFGFeature::IsPaused() { return _targetFrame != 0 && _targetFrame >= _frameCount; }
 
+bool IFGFeature::IsPauseRequested() { return _pauseRequested && IsPaused(); }
+
 bool IFGFeature::IsDispatched() { return _lastDispatchedFrame == _frameCount; }
 
 bool IFGFeature::IsLowResMV() { return !_constants.flags[FG_Flags::DisplayResolutionMVs]; }
@@ -298,11 +300,16 @@ void IFGFeature::GetInterpolationPos(UINT& left, UINT& top, int index)
         top = 0;
 }
 
-void IFGFeature::ResetCounters() { _targetFrame = _frameCount; }
+void IFGFeature::ResetCounters()
+{
+    _targetFrame = _frameCount;
+    _pauseRequested = false;
+}
 
 void IFGFeature::UpdateTarget()
 {
     _targetFrame = _frameCount + 10;
+    _pauseRequested = true;
     //_lastDispatchedFrame = 0;
     LOG_DEBUG("Current frame: {} target frame: {}", _frameCount, _targetFrame);
 }

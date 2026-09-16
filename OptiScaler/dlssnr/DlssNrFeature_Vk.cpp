@@ -144,6 +144,7 @@ struct VkState
     std::array<unsigned int, MaxPassCount> builtPreset {};
     std::array<unsigned int, MaxPassCount> builtStyle {};
     unsigned int activePasses = 0;
+    bool frameGenerationPaused = false;
     bool builtBeforeUpscale = false;
     NVSDK_NGX_Parameter* capabilityParams = nullptr;
 
@@ -597,6 +598,7 @@ void RetryAfterFailureVk()
     g_vk.reset = true;
     g_vk.passNeedsReset.fill(true);
     g_vk.activePasses = 0;
+    g_vk.frameGenerationPaused = false;
 }
 
 bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }
@@ -645,10 +647,34 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     std::lock_guard<std::mutex> lock(g_vkMutex);
 
     ++g_vk.evaluateCalls;
-    g_vk.waitingReason = "initialising the Vulkan model";
 
     if (g_vk.failed)
         return;
+
+    if (IsFrameGenerationPaused())
+    {
+        if (!g_vk.frameGenerationPaused)
+        {
+            g_vk.frameGenerationPaused = true;
+            LOG_INFO("DLSS-NR Vulkan: frame generation paused; holding the clean upscaler frame");
+        }
+        g_vk.reset = true;
+        g_vk.passNeedsReset.fill(true);
+        g_vk.preUpscaleReadPending = false;
+        g_vk.waitingReason = "frame generation is paused; holding the clean frame";
+        return;
+    }
+
+    if (g_vk.frameGenerationPaused)
+    {
+        g_vk.frameGenerationPaused = false;
+        g_vk.reset = true;
+        g_vk.passNeedsReset.fill(true);
+        g_vk.preUpscaleReadPending = false;
+        LOG_INFO("DLSS-NR Vulkan: frame generation resumed; resetting NR temporal history");
+    }
+
+    g_vk.waitingReason = "initialising the Vulkan model";
 
     // The game's own resources, already wrapped: NGX hands Vulkan resources over as
     // NVSDK_NGX_Resource_VK, so only this pass's own images need building.
@@ -1661,6 +1687,7 @@ void ShutdownVk(bool deviceAlive)
         g_vk.createdEvents.fill(VK_NULL_HANDLE);
         g_vk.passNeedsReset.fill(true);
         g_vk.activePasses = 0;
+        g_vk.frameGenerationPaused = false;
         g_vk.capabilityParams = nullptr;
         g_vk.queryPool = VK_NULL_HANDLE;
         g_vk.output = OwnedImage {};
@@ -1720,6 +1747,7 @@ void ShutdownVk(bool deviceAlive)
     }
     g_vk.passNeedsReset.fill(true);
     g_vk.activePasses = 0;
+    g_vk.frameGenerationPaused = false;
     DestroyImage(g_vk.output);
     DestroyImage(g_vk.passScratch);
     DestroyImage(g_vk.proxy);

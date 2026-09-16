@@ -84,6 +84,8 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
         else
             *opt = def;
         pending.erase(id);
+        DlssNr::RetryAfterFailure();
+        DlssNr::RetryAfterFailureVk();
         changed = true;
     }
 
@@ -108,6 +110,8 @@ static bool InheritedProfileCombo(const char* label, CustomOptional<uint32_t, No
     else
         *opt = (uint32_t) (selected - 1);
 
+    DlssNr::RetryAfterFailure();
+    DlssNr::RetryAfterFailureVk();
     return true;
 }
 
@@ -119,6 +123,8 @@ static bool ResetOptionButton(const char* id, CustomOptional<T, defaultState>* o
         return false;
 
     *option = defaultValue;
+    DlssNr::RetryAfterFailure();
+    DlssNr::RetryAfterFailureVk();
     return true;
 }
 
@@ -130,6 +136,8 @@ static bool ResetInheritedOptionButton(const char* id, CustomOptional<T, NoDefau
         return false;
 
     *option = std::optional<T> {};
+    DlssNr::RetryAfterFailure();
+    DlssNr::RetryAfterFailureVk();
     return true;
 }
 
@@ -304,7 +312,10 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextWrapped("%s", MENU_TEXT("This option needs a native DirectX 12 game.",
                                                    u8"\u6B64\u9009\u9879\u9700\u8981\u539F\u751F DirectX 12 \u6E38\u620F\u3002"));
             else
-                ImGui::TextWrapped("%s", DlssNr::FinishedPictureStatus().c_str());
+            {
+                const auto status = DlssNr::FinishedPictureStatus();
+                ImGui::TextWrapped("%s", MenuText::Translate(status.c_str()));
+            }
         }
 
         int pipelineChoice = beforeSrConfigured ? 0 : (afterFgConfigured ? 2 : 1);
@@ -408,6 +419,8 @@ void RenderMenu(Config* config, float menuResScale)
                                            u8"\u5C06 SR \u524D\u7F16\u8F91\u8DE8\u8D8A RR\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualAcrossRr))
                 config->DlssNrResidualAcrossRr = residualAcrossRr;
+            ResetOptionButton(MENU_TEXT("Reset##nr-residual-across-rr", u8"\u91CD\u7F6E##nr-residual-across-rr"),
+                              &config->DlssNrResidualAcrossRr, false);
             ImGui::EndDisabled();
             HelpMarker(MENU_TEXT(
                 "Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\n"
@@ -422,6 +435,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::SliderFloat(MENU_TEXT("Detail accumulation rate", u8"\u7EC6\u8282\u7D2F\u79EF\u901F\u7387"),
                                    &residualBlend, 0.01f, 1.0f, "%.2f"))
                 config->DlssNrResidualAcrossRrBlend = std::clamp(residualBlend, 0.01f, 1.0f);
+            ResetOptionButton(MENU_TEXT("Reset##nr-residual-blend", u8"\u91CD\u7F6E##nr-residual-blend"),
+                              &config->DlssNrResidualAcrossRrBlend, 0.08f);
             ImGui::EndDisabled();
             HelpMarker(MENU_TEXT(
                 "How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.",
@@ -443,7 +458,7 @@ void RenderMenu(Config* config, float menuResScale)
         const auto hybridStatus = DlssNrNative::Status();
         if (hybridStatus.rfind("Restart required:", 0) == 0 ||
             (precisionChoice == 1 && hybridStatus.find("fallback") != std::string::npos))
-            ImGui::TextWrapped("%s", hybridStatus.c_str());
+            ImGui::TextWrapped("%s", MenuText::Translate(hybridStatus.c_str()));
 
         ImGui::Spacing();
         ImGui::SeparatorText(MENU_TEXT("Model resolution and passes", u8"\u6a21\u578b\u5206\u8fa8\u7387\u4e0e\u6b21\u6570"));
@@ -467,7 +482,8 @@ void RenderMenu(Config* config, float menuResScale)
 
         int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
         if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
-                             (int) DlssNr::MaxPassCount, passes == 1 ? "%d" : "%dx model cost"))
+                             (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
+                             MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
             config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
         if (ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"),
                               &config->DlssNrPasses, 1u))
@@ -512,7 +528,7 @@ void RenderMenu(Config* config, float menuResScale)
                                  u8"\n\u5b9e\u9a8c\u65f6\u8bf7\u5173\u95ed\u753b\u9762\u4fdd\u6301\u3001\u8c03\u8bd5\u89c6\u56fe\u548c\u5bf9\u6bd4\u6a21\u5f0f\u3002"));
             if (deferredDlss)
                 ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", u8"\u6B8B\u5DEE DLSS\uFF1A"),
-                                   DlssNr::DeferredDlssStatus().c_str());
+                                   MENU_AUTO(DlssNr::DeferredDlssStatus().c_str()));
             ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
             bool residualFg = config->DlssNrResidualFg.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("NR every second frame (NVIDIA FG, experimental)",
@@ -541,6 +557,8 @@ void RenderMenu(Config* config, float menuResScale)
                                            u8"\u5141\u8BB8\u8FD1\u4F3C FG \u76F8\u673A\u5F15\u5BFC\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &approxCamera))
                 config->DlssNrResidualFgApproxCamera = approxCamera;
+            ResetOptionButton(MENU_TEXT("Reset##nr-approx-camera", u8"\u91CD\u7F6E##nr-approx-camera"),
+                              &config->DlssNrResidualFgApproxCamera, false);
             HelpMarker(MENU_TEXT("Explicit fallback for games/bridges without full camera transforms."
                                  "\nUses real motion vectors, but approximate projection and camera transforms."
                                  "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.",
@@ -551,7 +569,7 @@ void RenderMenu(Config* config, float menuResScale)
         }
         else if (beforeSr)
             ImGui::TextWrapped("%s %s", MENU_TEXT("Pre-SR changes:", u8"SR \u524D\u53D8\u66F4\uFF1A"),
-                               DlssNr::DeferredDlssStatus().c_str());
+                               MENU_AUTO(DlssNr::DeferredDlssStatus().c_str()));
 
         bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
@@ -581,9 +599,13 @@ void RenderMenu(Config* config, float menuResScale)
             config->DlssNrRRWorkingScale = rrScale;
         ResetOptionButton(MENU_TEXT("Reset##nr-rr-scale", u8"\u91CD\u7F6E##nr-rr-scale"),
                           &config->DlssNrRRWorkingScale, 0.5f);
-        HelpMarker("Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
-                   "\nRR itself remains full quality. The NR edit is resized for final composition."
-                   "\nPasses 2 and 3 use the same per-pass model profiles as the SR path.");
+        HelpMarker(MENU_TEXT(
+            "Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
+            "\nRR itself remains full quality. The NR edit is resized for final composition."
+            "\nPasses 2 and 3 use the same per-pass model profiles as the SR path.",
+            u8"\u76F8\u5BF9\u4E8E RR \u8F93\u51FA\u5206\u8FA8\u7387\uFF1A4K \u4E0B\u8BBE\u4E3A 0.50x \u65F6\uFF0CNR \u5C06\u4EE5 1920x1080 \u8FD0\u884C\u3002"
+            u8"\nRR \u672C\u8EAB\u4ECD\u4FDD\u6301\u5B8C\u6574\u8D28\u91CF\uFF0CNR \u4FEE\u6539\u4F1A\u5728\u6700\u7EC8\u5408\u6210\u524D\u7F29\u653E\u3002"
+            u8"\n\u7B2C 2 \u548C\u7B2C 3 \u6B21\u4F7F\u7528\u4E0E SR \u8DEF\u5F84\u76F8\u540C\u7684\u6BCF\u6B21\u6A21\u578B\u914D\u7F6E."));
 
         // The toggle can be bound to a key, and nobody would think to look for it under Keybinds
         // unless told. Dimmed, because it is a note rather than a setting.
@@ -596,10 +618,14 @@ void RenderMenu(Config* config, float menuResScale)
         ResetOptionButton(MENU_TEXT("Reset##nr-apply-model", u8"\u91CD\u7F6E##nr-apply-model"),
                           &config->DlssNrApplyModel, true);
 
-        HelpMarker("Whether the model's edit is applied. Off shows the clean upscaler frame while the"
-                       "\npass keeps running -- so with Hold frame (under Compare) you can freeze a"
-                       "\nframe and toggle this to see the same frozen frame with and without Neural"
-                       "\nRendering. Leave it on for normal use.");
+        HelpMarker(MENU_TEXT(
+            "Whether the model's edit is applied. Off shows the clean upscaler frame while the"
+            "\npass keeps running -- so with Hold frame (under Compare) you can freeze a"
+            "\nframe and toggle this to see the same frozen frame with and without Neural"
+            "\nRendering. Leave it on for normal use.",
+            u8"\u662F\u5426\u5E94\u7528\u6A21\u578B\u7684\u4FEE\u6539\u3002\u5173\u95ED\u65F6\u663E\u793A\u5E72\u51C0\u7684\u653E\u5927\u5668\u753B\u9762\uFF0C\u4F46\u6A21\u578B\u4ECD\u4F1A\u8FD0\u884C\u3002"
+            u8"\n\u4F7F\u7528\u201C\u51BB\u7ED3\u5E27\u201D\u53EF\u51BB\u7ED3\u540C\u4E00\u753B\u9762\uFF0C\u5207\u6362\u6B64\u9879\u5BF9\u6BD4\u5F00\u5173\u795E\u7ECF\u6E32\u67D3\u524D\u540E\u6548\u679C\u3002"
+            u8"\n\u6B63\u5E38\u4F7F\u7528\u65F6\u8BF7\u4FDD\u6301\u5F00\u542F."));
 
         if (ImGui::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
         {
@@ -608,7 +634,9 @@ void RenderMenu(Config* config, float menuResScale)
                 config->DlssNrAutoCapture = autoCapture;
             ResetOptionButton(MENU_TEXT("Reset##nr-auto-capture", u8"\u91CD\u7F6E##nr-auto-capture"),
                               &config->DlssNrAutoCapture, true);
-            HelpMarker("After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.");
+            HelpMarker(MENU_TEXT(
+                "After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.",
+                u8"NR \u7A33\u5B9A\u540E\uFF0C\u5C06\u4E00\u7EC4\u6709\u9650\u5927\u5C0F\u7684\u5904\u7406\u524D\u540E\u6837\u672C\u5199\u5165 dlssnr-capture \u6587\u4EF6\u5939\u3002\u6587\u4EF6\u5939\u4F4D\u4E8E OptiScaler \u65C1\u8FB9\uFF0C\u6BCF\u6B21\u8FD0\u884C\u4F1A\u66FF\u6362\u3002"));
 
             if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
                 RequestCapture(8);
@@ -623,7 +651,9 @@ void RenderMenu(Config* config, float menuResScale)
                 config->DlssNrScanExposure = scanExposure;
             ResetOptionButton(MENU_TEXT("Reset##nr-scan", u8"\u91CD\u7F6E##nr-scan"),
                               &config->DlssNrScanExposure, false);
-            HelpMarker("Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.");
+            HelpMarker(MENU_TEXT(
+                "Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.",
+                u8"\u76D1\u89C6\u53EF\u80FD\u662F\u66DD\u5149\u503C\u7684 GPU \u7F13\u51B2\u533A\u3002\u8FD9\u662F\u8BCA\u65AD\u626B\u63CF\uFF1B\u8BF7\u5148\u6821\u51C6\u5E76\u68C0\u67E5\u7ED3\u679C\uFF0C\u518D\u5C06\u626B\u63CF\u7ED3\u679C\u9009\u4E3A\u767D\u70B9\u6765\u6E90."));
 
             bool useProxy = config->DlssNrUseProxy.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
@@ -639,6 +669,8 @@ void RenderMenu(Config* config, float menuResScale)
             bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
                 config->DlssNrProbeD3D11 = probeD3D11;
+            ResetOptionButton(MENU_TEXT("Reset##nr-d3d11-probe", u8"\u91CD\u7F6E##nr-d3d11-probe"),
+                              &config->DlssNrProbeD3D11, false);
             ImGui::TextDisabled("%s", MENU_TEXT("Restart required for proxy and D3D11 probes.",
                                                 u8"\u4EE3\u7406\u548C D3D11 \u6D4B\u8BD5\u9700\u8981\u91CD\u542F\u3002"));
             ImGui::TreePop();
@@ -665,6 +697,12 @@ void RenderMenu(Config* config, float menuResScale)
         {
             ImGui::TextDisabled("%s", MENU_TEXT("Off. The model stays loaded, so turning this back on is immediate.",
                                                 u8"\u5DF2\u5173\u95ED\u3002\u6A21\u578B\u4ECD\u5728\u5185\u5B58\u4E2D\uFF0C\u91CD\u65B0\u5F00\u542F\u4F1A\u7ACB\u5373\u751F\u6548\u3002"));
+        }
+        else if (DlssNr::IsFrameGenerationPaused())
+        {
+            ImGui::TextWrapped("%s", MENU_TEXT(
+                "Frame generation is paused; NR is holding the clean upscaler frame and will reset its history when it resumes.",
+                u8"\u5E27\u751F\u6210\u5DF2\u6682\u505C\uFF1BNR \u6B63\u5728\u4FDD\u7559\u5E72\u51C0\u7684\u653E\u5927\u5668\u753B\u9762\uFF0C\u6062\u590D\u540E\u4F1A\u91CD\u7F6E\u65F6\u95F4\u5386\u53F2\u3002"));
         }
         else if (!DlssNr::IsRunning() && !vulkan)
         {
@@ -802,9 +840,12 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::SeparatorText(MENU_TEXT("Output and appearance", u8"\u8f93\u51fa\u4e0e\u753b\u9762\u6548\u679c"));
 
         if (scalePercent > 100)
-            ImGui::TextDisabled("Supersampling %.2fx: the model runs ABOVE native, then\n"
-                                "is sampled back down. Experimental, and costly -- time grows with the area.",
-                                scalePercent / 100.0f);
+            ImGui::TextDisabled(MENU_TEXT(
+                "Supersampling %.2fx: the model runs ABOVE native, then\n"
+                "is sampled back down. Experimental, and costly -- time grows with the area.",
+                u8"\u8D85\u91C7\u6837 %.2fx\uFF1A\u6A21\u578B\u5728\u539F\u751F\u5206\u8FA8\u7387\u4EE5\u4E0A\u8FD0\u884C\uFF0C\u7136\u540E\u518D\u7F29\u56DE\u3002\n"
+                u8"\u8FD9\u662F\u5B9E\u9A8C\u529F\u80FD\uFF0C\u5F00\u9500\u8F83\u9AD8\uFF1B\u8017\u65F6\u4F1A\u968F\u5904\u7406\u9762\u79EF\u589E\u52A0\u3002"),
+                scalePercent / 100.0f);
 
         if (scalePercent > 100)
         {
@@ -820,31 +861,38 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-downscaler", u8"\u91CD\u7F6E##nr-downscaler"),
                               &config->DlssNrScalingDownscaler, Scaler::Lanczos3);
 
-            HelpMarker("The filter that averages the model's above-native answer back to display size --"
-                           "\nthis is what turns supersampling into LESS noise rather than more. Sharper"
-                           "\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,"
-                           "\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling"
-                           "\ndownscaler, so the two can differ and run at the same time.");
+            HelpMarker(MENU_TEXT(
+                "The filter that averages the model's above-native answer back to display size --"
+                "\nthis is what turns supersampling into LESS noise rather than more. Sharper"
+                "\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,"
+                "\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling"
+                "\ndownscaler, so the two can differ and run at the same time.",
+                u8"\u5C06\u6A21\u578B\u7684\u8D85\u91C7\u6837\u7ED3\u679C\u5E73\u5747\u7F29\u56DE\u663E\u793A\u5C3A\u5BF8\u7684\u6EE4\u955C\u2014\u2014\u5B83\u80FD\u8BA9\u8D85\u91C7\u6837\u51CF\u5C11\u566A\u58F0\uFF0C\u800C\u4E0D\u662F\u589E\u52A0\u566A\u58F0\u3002"
+                u8"\nLanczos3\u3001Kaiser3 \u7B49\u9510\u5229\u6EE4\u955C\u4FDD\u7559\u66F4\u591A\u7EC6\u8282\uFF1BBicubic\u3001Catmull-Rom \u66F4\u67D4\u548C\uFF0C\u80FD\u51CF\u8F7B\u632F\u94C3\u3002"
+                u8"\n\u5B83\u72EC\u7ACB\u4E8E\u8F93\u51FA\u7F29\u653E\u6EE4\u955C\uFF0C\u4E24\u8005\u53EF\u4EE5\u540C\u65F6\u4F7F\u7528\u4E0D\u540C\u8BBE\u7F6E\u3002"));
         }
 
-        HelpMarker("What fraction of the frame the model works at. Cost falls with the square of"
-                       "\nthis, so half resolution is roughly a quarter of the time."
-                       "\n\nThe frame is never reduced. Only the model's contribution is computed small"
-                       "\nand enlarged, so the picture underneath is untouched whatever this says."
-                       "\n\nWhat it trades: the shading the model adds is broad and survives enlargement;"
-                       "\nthe fine structure it synthesises does not, and softens. Worth having when the"
-                       "\npass costs more than you want to pay for the detail it returns."
-                       "\n\nThe frame itself stays at full detail whatever this says -- only the"
-                       "\nmodel's own work is done small.");
+        HelpMarker(MENU_TEXT(
+            "What fraction of the frame the model works at. Cost falls with the square of"
+            "\nthis, so half resolution is roughly a quarter of the time."
+            "\n\nThe frame is never reduced. Only the model's contribution is computed small"
+            "\nand enlarged, so the picture underneath is untouched whatever this says."
+            "\n\nWhat it trades: the shading the model adds is broad and survives enlargement;"
+            "\nthe fine structure it synthesises does not, and softens. Worth having when the"
+            "\npass costs more than you want to pay for the detail it returns."
+            "\n\nThe frame itself stays at full detail whatever this says -- only the"
+            "\nmodel's own work is done small.",
+            u8"\u6A21\u578B\u5B9E\u9645\u5904\u7406\u7684\u753B\u9762\u6BD4\u4F8B\u3002\u5F00\u9500\u5927\u81F4\u968F\u6BD4\u4F8B\u7684\u5E73\u65B9\u4E0B\u964D\uFF0C\u56E0\u6B64\u534A\u5206\u8FA8\u7387\u7EA6\u4E3A\u56DB\u5206\u4E4B\u4E00\u8017\u65F6\u3002"
+            u8"\n\n\u6E38\u620F\u753B\u9762\u672C\u8EAB\u4E0D\u4F1A\u7F29\u5C0F\uFF0C\u53EA\u6709\u6A21\u578B\u7684\u8D21\u732E\u4EE5\u8F83\u5C0F\u5C3A\u5BF8\u8BA1\u7B97\u540E\u518D\u653E\u5927\uFF0C\u5E95\u5C42\u753B\u9762\u59CB\u7EC8\u4FDD\u6301\u5B8C\u6574\u3002"
+            u8"\n\n\u4EE3\u4EF7\u662F\uFF1A\u6A21\u578B\u6DFB\u52A0\u7684\u5BBD\u8303\u56F4\u5149\u7167\u4ECD\u80FD\u4FDD\u7559\uFF0C\u800C\u5B83\u751F\u6210\u7684\u7EC6\u5C0F\u7ED3\u6784\u4F1A\u5728\u653E\u5927\u65F6\u53D8\u8F6F\u3002"
+            u8"\n\u753B\u9762\u59CB\u7EC8\u662F\u5168\u5C3A\u5BF8\uFF0C\u53EA\u6709\u6A21\u578B\u81EA\u8EAB\u7684\u5DE5\u4F5C\u5C3A\u5BF8\u4F1A\u6539\u53D8\u3002"));
 
         // Meaningful only when the model runs BELOW the frame's size. At 100% -- and above, where
         // supersampling composites its down-legged answer at native -- the residual collapses to the
-        // model's own picture and the two modes are identical, so the control says so by going grey.
+        // model's own picture and the two modes are identical. Keep the combo selectable so the
+        // saved choice is explicit; explain the no-op instead of making the control look broken.
         {
             const bool reduced = config->DlssNrWorkingScale.value_or_default() < 0.999f;
-
-            if (!reduced)
-                ImGui::BeginDisabled();
 
             static const char* enlargeNames[] = {
                 MENU_TEXT("Classic", u8"\u7ECF\u5178"),
@@ -852,27 +900,51 @@ void RenderMenu(Config* config, float menuResScale)
             };
             int enlarge = config->DlssNrTransfer.value_or_default() == 1 ? 1 : 0;
 
-            if (ImGui::Combo(MENU_TEXT("Enlargement", u8"\u653E\u5927\u65B9\u5F0F"), &enlarge, enlargeNames,
-                             IM_ARRAYSIZE(enlargeNames)))
-                config->DlssNrTransfer = (uint32_t) enlarge;
+            // Keep both modes visible. A combo only showed the current value, which made the
+            // Classic path look as if it had disappeared when the default was Matched residual.
+            ImGui::TextUnformatted(MENU_TEXT("Enlargement", u8"\u653E\u5927\u65B9\u5F0F"));
+            ImGui::SameLine();
+            if (ImGui::RadioButton(enlargeNames[0], enlarge == 0))
+            {
+                enlarge = 0;
+                config->DlssNrTransfer = 0u;
+                DlssNr::RetryAfterFailure();
+                DlssNr::RetryAfterFailureVk();
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton(enlargeNames[1], enlarge == 1))
+            {
+                enlarge = 1;
+                config->DlssNrTransfer = 1u;
+                DlssNr::RetryAfterFailure();
+                DlssNr::RetryAfterFailureVk();
+            }
             ResetOptionButton(MENU_TEXT("Reset##nr-enlargement", u8"\u91CD\u7F6E##nr-enlargement"),
                               &config->DlssNrTransfer, 1u);
 
             if (!reduced)
-                ImGui::EndDisabled();
+                ImGui::TextDisabled("%s", MENU_TEXT(
+                    "At 100% or above, both enlargement modes are equivalent; lower NR render scale to compare them.",
+                    u8"NR \u6E32\u67D3\u6BD4\u4F8B\u4E3A 100% \u6216\u66F4\u9AD8\u65F6\uFF0C\u4E24\u79CD\u653E\u5927\u65B9\u5F0F\u7ED3\u679C\u76F8\u540C\uFF1B\u964D\u4F4E NR \u6E32\u67D3\u6BD4\u4F8B\u540E\u624D\u80FD\u8FDB\u884C\u5BF9\u6BD4\u3002"));
 
-            HelpMarker("How the model's work is brought back up when it ran below the frame's size."
-                       "\n\nClassic composes the model's small picture directly against the full-size"
-                       "\nframe. Those two disagree by the shrink's blur as well as by the model's edit,"
-                       "\nand the composition cannot tell them apart -- it reads the blur as brightness"
-                       "\nthe frame has and the model never saw. The lower the model resolution the"
-                       "\nlarger that error, and it is the colour shift that shows up at 50%."
-                       "\n\nMatched residual carries up only the model's difference and lays it on the"
-                       "\nframe's own proxy, so both pictures being compared are full size and the only"
-                       "\nthing that came from the small raster is the edit itself."
-                       "\n\nNo effect at 100% or above: there is no residual to carry and the two are"
-                       "\nidentical (supersampling brings its answer down to frame size before this)."
-                       "\n\nFrom hhkbble's multi-pass work on this fork.");
+            HelpMarker(MENU_TEXT(
+                "How the model's work is brought back up when it ran below the frame's size."
+                "\n\nClassic composes the model's small picture directly against the full-size"
+                "\nframe. Those two disagree by the shrink's blur as well as by the model's edit,"
+                "\nand the composition cannot tell them apart -- it reads the blur as brightness"
+                "\nthe frame has and the model never saw. The lower the model resolution the"
+                "\nlarger that error, and it is the colour shift that shows up at 50%."
+                "\n\nMatched residual carries up only the model's difference and lays it on the"
+                "\nframe's own proxy, so both pictures being compared are full size and the only"
+                "\nthing that came from the small raster is the edit itself."
+                "\n\nNo effect at 100% or above: there is no residual to carry and the two are"
+                "\nidentical (supersampling brings its answer down to frame size before this)."
+                "\n\nFrom hhkbble's multi-pass work on this fork.",
+                u8"\u6A21\u578B\u4EE5\u4F4E\u4E8E\u753B\u9762\u5C3A\u5BF8\u8FD0\u884C\u65F6\uFF0C\u5982\u4F55\u628A\u7ED3\u679C\u653E\u5927\u56DE\u6765\u3002"
+                u8"\n\nClassic \u4F1A\u628A\u5C0F\u5C3A\u5BF8\u6A21\u578B\u753B\u9762\u76F4\u63A5\u4E0E\u5168\u5C3A\u5BF8\u753B\u9762\u5408\u6210\uFF1B\u7F29\u5C0F\u9020\u6210\u7684\u6A21\u7CCA\u4F1A\u88AB\u8BEF\u8BA4\u4E3A\u6A21\u578B\u5E26\u6765\u7684\u4EAE\u5EA6\u53D8\u5316\uFF0C"
+                u8"\u6BD4\u4F8B\u8D8A\u4F4E\uFF0C\u8272\u504F\u8D8A\u660E\u663E\u3002"
+                u8"\n\nMatched residual \u53EA\u653E\u5927\u6A21\u578B\u4EA7\u751F\u7684\u5DEE\u5F02\uFF0C\u518D\u53E0\u52A0\u5230\u753B\u9762\u81EA\u8EAB\u7684\u4EE3\u7406\u56FE\u50CF\u4E0A\uFF0C\u56E0\u6B64\u4E0D\u4F1A\u628A\u7F29\u5C0F\u6A21\u7CCA\u5E26\u56DE\u53BB\u3002"
+                u8"\n\n100% \u6216\u66F4\u9AD8\u65F6\u4E24\u8005\u7B49\u4EF7\uFF1B\u8D85\u91C7\u6837\u7ED3\u679C\u4F1A\u5148\u56DE\u5230\u753B\u9762\u5C3A\u5BF8\u3002"));
         }
 
         ImGui::SeparatorText(MENU_TEXT("How much of it lands", u8"\u5E94\u7528\u5F3A\u5EA6"));
@@ -882,56 +954,68 @@ void RenderMenu(Config* config, float menuResScale)
                                "%.2f"))
             config->DlssNrTransferStrength = transfer;
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Reset##detail", u8"\u91CD\u7F6E##detail")))
-            config->DlssNrTransferStrength = 1.0f;
+        ResetOptionButton(MENU_TEXT("Reset##detail", u8"\u91CD\u7F6E##detail"),
+                          &config->DlssNrTransferStrength, 1.0f);
 
-        HelpMarker("How far the frame moves toward the model's picture, and how strongly its local detail lands."
-                       "\n\nThe model's answer is not added to the frame -- it is a complete picture of its"
-                       "\nown, rescaled so its luminance sits where the original says it should. This"
-                       "\nblends between the two, so both ends are real pictures and everything between"
-                       "\nthem is one too."
-                       "\n\n0 gives back exactly what the upscaler produced. 1 is the model's picture."
-                       "\n\nAbove 1 also boosts only the model-vs-proxy high-frequency residual, so edges and"
-                       "\ntexture become more visible without multiplying the broad colour grade. The residual"
-                       "\nis capped per pixel to avoid turning unstable model samples into flashing specks."
-                       "\n\nStart at 1.25; 1.5 is a stronger comparison. Intensity still controls the model itself.");
+        HelpMarker(MENU_TEXT(
+            "How far the frame moves toward the model's picture, and how strongly its local detail lands."
+            "\n\nThe model's answer is not added to the frame -- it is a complete picture of its"
+            "\nown, rescaled so its luminance sits where the original says it should. This"
+            "\nblends between the two, so both ends are real pictures and everything between"
+            "\nthem is one too."
+            "\n\n0 gives back exactly what the upscaler produced. 1 is the model's picture."
+            "\n\nAbove 1 also boosts only the model-vs-proxy high-frequency residual, so edges and"
+            "\ntexture become more visible without multiplying the broad colour grade. The residual"
+            "\nis capped per pixel to avoid turning unstable model samples into flashing specks."
+            "\n\nStart at 1.25; 1.5 is a stronger comparison. Intensity still controls the model itself.",
+            u8"\u63A7\u5236\u753B\u9762\u5411\u6A21\u578B\u7ED3\u679C\u9760\u62E2\u591A\u5C11\uFF0C\u4EE5\u53CA\u6A21\u578B\u7EC6\u8282\u7684\u5E94\u7528\u5F3A\u5EA6\u3002"
+            u8"\n\n0 \u5B8C\u5168\u8FD4\u56DE\u653E\u5927\u5668\u8F93\u51FA\uFF0C1 \u662F\u6A21\u578B\u7ED3\u679C\u3002"
+            u8"\n\n\u5927\u4E8E 1 \u65F6\u8FD8\u4F1A\u589E\u5F3A\u6A21\u578B\u4E0E\u4EE3\u7406\u56FE\u4E4B\u95F4\u7684\u9AD8\u9891\u6B8B\u5DEE\uFF0C\u8BA9\u8FB9\u7F18\u548C\u7EB9\u7406\u66F4\u660E\u663E\uFF0C\u4F46\u4F1A\u6309\u50CF\u7D20\u9650\u5236\u4E0D\u7A33\u5B9A\u7684\u95EA\u70C1\u3002"
+            u8"\n\n\u5EFA\u8BAE\u4ECE 1.25 \u5F00\u59CB\uFF1B1.5 \u9002\u5408\u5BF9\u6BD4\u3002\u5F3A\u5EA6\u4ECD\u63A7\u5236\u6A21\u578B\u672C\u8EAB\u3002"));
 
         float colour = config->DlssNrColourStrength.value_or_default();
         if (ImGui::SliderFloat(MENU_TEXT("Colour strength", u8"\u989C\u8272\u5F3A\u5EA6"), &colour, 0.0f, 4.0f,
                                "%.2f"))
             config->DlssNrColourStrength = colour;
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Reset##colour", u8"\u91CD\u7F6E##colour")))
-            config->DlssNrColourStrength = 1.0f;
+        ResetOptionButton(MENU_TEXT("Reset##colour", u8"\u91CD\u7F6E##colour"),
+                          &config->DlssNrColourStrength, 1.0f);
 
-        HelpMarker("Whether the model's colour arrives with its light."
-                       "\n\n0 keeps the game's own hue exactly -- every pixel is the original colour with"
-                       "\nonly its brightness carrying the model's verdict. Game-accurate colour, with"
-                       "\nthe detail. 1 brings the model's colour as well, in its own hue, clamped into"
-                       "\nAP1 so nothing unreachable is asked for."
-                       "\n\nThis cannot shift hue on its own: it interpolates between two finished"
-                       "\npictures rather than adding a colour difference to one, which is what used to"
-                       "\nlet a warm subject come back green."
-                       "\n\nAbove 1 it OVER-SATURATES: the colour keeps its hue but grows more vivid,"
-                       "\nand rolls off at the edge of what the display can show rather than clipping"
-                       "\ninto a flat blown patch. 1 is the model's own colour; push past it for punch.");
+        HelpMarker(MENU_TEXT(
+            "Whether the model's colour arrives with its light."
+            "\n\n0 keeps the game's own hue exactly -- every pixel is the original colour with"
+            "\nonly its brightness carrying the model's verdict. Game-accurate colour, with"
+            "\nthe detail. 1 brings the model's colour as well, in its own hue, clamped into"
+            "\nAP1 so nothing unreachable is asked for."
+            "\n\nThis cannot shift hue on its own: it interpolates between two finished"
+            "\npictures rather than adding a colour difference to one, which is what used to"
+            "\nlet a warm subject come back green."
+            "\n\nAbove 1 it OVER-SATURATES: the colour keeps its hue but grows more vivid,"
+            "\nand rolls off at the edge of what the display can show rather than clipping"
+            "\ninto a flat blown patch. 1 is the model's own colour; push past it for punch.",
+            u8"\u63A7\u5236\u6A21\u578B\u7684\u989C\u8272\u662F\u5426\u968F\u4EAE\u5EA6\u4E00\u8D77\u5E94\u7528\u3002"
+            u8"\n\n0 \u5B8C\u5168\u4FDD\u7559\u6E38\u620F\u539F\u8272\uFF0C\u53EA\u5C06\u6A21\u578B\u7684\u4EAE\u5EA6\u548C\u7EC6\u8282\u7ED3\u679C\u52A0\u5165\uFF1B1 \u540C\u65F6\u91C7\u7528\u6A21\u578B\u7684\u989C\u8272\uFF0C\u5E76\u9650\u5236\u5728 AP1 \u8303\u56F4\u5185\u3002"
+            u8"\n\n\u6B64\u9879\u4E0D\u4F1A\u5355\u72EC\u6539\u53D8\u8272\u76F8\uFF0C\u800C\u662F\u5728\u4E24\u5F20\u5B8C\u6210\u753B\u9762\u4E4B\u95F4\u63D2\u503C\u3002"
+            u8"\n\n\u5927\u4E8E 1 \u4F1A\u589E\u52A0\u9971\u548C\u5EA6\uFF0C\u4F46\u4ECD\u4FDD\u6301\u8272\u76F8\uFF1B1 \u662F\u6A21\u578B\u81EA\u8EAB\u989C\u8272\u3002"));
 
         float chroma = config->DlssNrChromaGuard.value_or_default();
         if (ImGui::SliderFloat(MENU_TEXT("Colour guard", u8"\u989C\u8272\u4FDD\u62A4"), &chroma, 0.0f, 4.0f,
-                               chroma < 1.0f ? "off" : "%.2f x"))
+                               chroma < 1.0f ? MENU_TEXT("off", u8"\u5173\u95ED") : "%.2f x"))
             config->DlssNrChromaGuard = std::clamp(chroma, 0.0f, 4.0f);
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Reset##chroma", u8"\u91CD\u7F6E##chroma")))
-            config->DlssNrChromaGuard = 0.0f;
+        ResetOptionButton(MENU_TEXT("Reset##chroma", u8"\u91CD\u7F6E##chroma"),
+                          &config->DlssNrChromaGuard, 0.0f);
 
-        HelpMarker("Bounds how far the model's hue and saturation may travel from the game's own frame."
-                   "\n\n1.00 keeps the frame's chroma exactly and lets only the model's luminance/detail land."
-                   "\n1.01 is a subtle stabiliser; 1.50 allows 50% travel. The model's luminance is"
-                   "\nleft intact, so this targets colour drift and magenta/shimmer in multi-pass output."
-                   "\n\nBelow 1.00 it is off. Start around 1.01 and increase only if colour drift remains.");
+        HelpMarker(MENU_TEXT(
+            "Bounds how far the model's hue and saturation may travel from the game's own frame."
+            "\n\n1.00 keeps the frame's chroma exactly and lets only the model's luminance/detail land."
+            "\n1.01 is a subtle stabiliser; 1.50 allows 50% travel. The model's luminance is"
+            "\nleft intact, so this targets colour drift and magenta/shimmer in multi-pass output."
+            "\n\nBelow 1.00 it is off. Start around 1.01 and increase only if colour drift remains.",
+            u8"\u9650\u5236\u6A21\u578B\u8272\u76F8\u548C\u9971\u548C\u5EA6\u76F8\u5BF9\u6E38\u620F\u539F\u753B\u9762\u7684\u504F\u79FB\u8303\u56F4\u3002"
+            u8"\n\n1.00 \u5B8C\u5168\u4FDD\u7559\u539F\u753B\u9762\u8272\u5EA6\uFF0C\u53EA\u5E94\u7528\u6A21\u578B\u7684\u4EAE\u5EA6\u548C\u7EC6\u8282\u3002"
+            u8"\n1.01 \u662F\u8F7B\u5FAE\u9650\u5236\uFF1B1.50 \u5141\u8BB8 50% \u7684\u989C\u8272\u504F\u79FB\u3002\u8FD9\u53EF\u51CF\u5C11\u591A pass \u8F93\u51FA\u7684\u8272\u504F\u3001\u54C1\u7EA2\u548C\u95EA\u70C1\u3002"
+            u8"\n\n\u4F4E\u4E8E 1.00 \u65F6\u5173\u95ED\u3002\u5EFA\u8BAE\u4ECE 1.01 \u5F00\u59CB\uFF0C\u4EC5\u5728\u4ECD\u6709\u8272\u504F\u65F6\u9010\u6B65\u589E\u52A0."));
 
         // Experimental. 0 off (soft knee), 1 Neutwo + our composition, 2 Neutwo + pure-inverse replace,
         // 3 hybrid+composed, 4 hybrid+replace (identity midtones + unclipped highlights). Always shown.
@@ -951,25 +1035,31 @@ void RenderMenu(Config* config, float menuResScale)
         ResetOptionButton(MENU_TEXT("Reset##nr-reversible", u8"\u91CD\u7F6E##nr-reversible"),
                           &config->DlssNrReversibleMode, 3u);
 
-        HelpMarker("What the model is shown, and how its answer comes back."
-                       "\n\nOff (soft knee): the conservative legacy path. It rolls highlights off so hard the model"
-                       "\ncannot resolve detail in them -- fine in soft-lit scenes, weak in bright ones."
-                       "\n\nNeutwo composed: an unclipped curve so the model sees highlight detail, then"
-                       "\neverything above (Detail/Colour strength, highlight guard, palette). It wins in"
-                       "\nbright scenes, but the curve compresses MIDTONES too, so in soft-lit content it"
-                       "\ncan be worse than Off. It also shifts paper white -- re-check it when you switch."
-                       "\n\nHybrid composed: the recommended stable detail path. Identity in the"
-                       "\nmidtones -- as good as Off there -- and the unclipped roll only in the"
-                       "\nhighlights, so it recovers the detail Off crushes without giving up the"
-                       "\nmidtones Neutwo does. It barely shifts paper white."
-                       "\n\nReplace: the raw model straight back through the exact inverse, none of the"
-                       "\ncomposition -- no guard, no palette, no strengths. Gorgeous where there are no"
-                       "\nbright lights, but they FLASH in motion. A reference, not a daily setting."
-                       "\n\nHybrid replace: the raw model like Replace, but on the hybrid curve -- the"
-                       "\ndecode is identity in the midtones, so the flashing is confined to genuine"
-                       "\nbright highlights instead of everywhere. Most of Replace's detail, far more"
-                       "\nstable. If you love the Replace look but the flicker bothers you, use this."
-                       "\n\nOff is byte-identical to before.");
+        HelpMarker(MENU_TEXT(
+            "What the model is shown, and how its answer comes back."
+            "\n\nOff (soft knee): the conservative legacy path. It rolls highlights off so hard the model"
+            "\ncannot resolve detail in them -- fine in soft-lit scenes, weak in bright ones."
+            "\n\nNeutwo composed: an unclipped curve so the model sees highlight detail, then"
+            "\neverything above (Detail/Colour strength, highlight guard, palette). It wins in"
+            "\nbright scenes, but the curve compresses MIDTONES too, so in soft-lit content it"
+            "\ncan be worse than Off. It also shifts paper white -- re-check it when you switch."
+            "\n\nHybrid composed: the recommended stable detail path. Identity in the"
+            "\nmidtones -- as good as Off there -- and the unclipped roll only in the"
+            "\nhighlights, so it recovers the detail Off crushes without giving up the"
+            "\nmidtones Neutwo does. It barely shifts paper white."
+            "\n\nReplace: the raw model straight back through the exact inverse, none of the"
+            "\ncomposition -- no guard, no palette, no strengths. Gorgeous where there are no"
+            "\nbright lights, but they FLASH in motion. A reference, not a daily setting."
+            "\n\nHybrid replace: the raw model like Replace, but on the hybrid curve -- the"
+            "\ndecode is identity in the midtones, so the flashing is confined to genuine"
+            "\nbright highlights instead of everywhere. Most of Replace's detail, far more"
+            "\nstable. If you love the Replace look but the flicker bothers you, use this."
+            "\n\nOff is byte-identical to before.",
+            u8"\u8BF4\u660E\u6A21\u578B\u770B\u5230\u7684\u8F93\u5165\u66F2\u7EBF\uFF0C\u4EE5\u53CA\u6A21\u578B\u7ED3\u679C\u5982\u4F55\u8FD8\u539F\u3002"
+            u8"\n\n\u5173\u95ED\uFF08\u8F6F\u819D\uFF09\u662F\u4FDD\u5B88\u65E7\u8DEF\u5F84\uFF1BNeutwo \u80FD\u770B\u5230\u9AD8\u5149\u7EC6\u8282\uFF0C\u4F46\u53EF\u80FD\u538B\u7F29\u4E2D\u95F4\u8C03\u3002"
+            u8"\n\n\u6DF7\u5408\u5408\u6210\u662F\u63A8\u8350\u7684\u7A33\u5B9A\u8DEF\u5F84\uFF1A\u4E2D\u95F4\u8C03\u4FDD\u6301\u8FD1\u4F3C\u539F\u6837\uFF0C\u4EC5\u5728\u9AD8\u5149\u6062\u590D\u88AB\u538B\u6389\u7684\u7EC6\u8282\u3002"
+            u8"\n\n\u66FF\u6362\u6A21\u5F0F\u4F1A\u7ECF\u8FC7\u7CBE\u786E\u9006\u53D8\u76F4\u63A5\u8F93\u51FA\u6A21\u578B\uFF0C\u8FD0\u52A8\u4E2D\u53EF\u80FD\u95EA\u70C1\uFF0C\u66F4\u9002\u5408\u53C2\u8003\u3002"
+            u8"\n\n\u6DF7\u5408\u66FF\u6362\u5728\u4E2D\u95F4\u8C03\u4FDD\u6301\u7A33\u5B9A\uFF0C\u95EA\u70C1\u4E3B\u8981\u9650\u5236\u5728\u771F\u6B63\u7684\u9AD8\u5149\u533A\u3002"));
 
         ImGui::SeparatorText(MENU_TEXT("Model passes", u8"\u6A21\u578B\u6B21\u6570"));
         ImGui::TextWrapped("%s", MENU_TEXT("Each pass has its own style and model strengths. Changes apply when you release a slider.",
@@ -997,14 +1087,21 @@ void RenderMenu(Config* config, float menuResScale)
             DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
             DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
             DeferredSlider(MENU_TEXT("Skin structure", u8"\u76AE\u80A4\u7ED3\u6784"), &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
-            HelpMarker("-1 follows local structure; 0 reduces skin structure independently."
-                       "\nThis is not a skin-colour/tone off switch. Use the final skin/scene controls below for that.");
+            HelpMarker(MENU_TEXT(
+                "-1 follows local structure; 0 reduces skin structure independently."
+                "\nThis is not a skin-colour/tone off switch. Use the final skin/scene controls below for that.",
+                u8"-1 \u8DDF\u968F\u5C40\u90E8\u7ED3\u6784\uFF1B0 \u5355\u72EC\u964D\u4F4E\u76AE\u80A4\u7ED3\u6784\u3002"
+                u8"\n\u8FD9\u4E0D\u662F\u5173\u95ED\u76AE\u80A4\u8272\u8C03\u7684\u5F00\u5173\uFF0C\u8BF7\u4F7F\u7528\u4E0B\u65B9\u6700\u7EC8\u76AE\u80A4\u4E0E\u573A\u666F\u63A7\u5236\u3002"));
             bool mask = config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrAutoMask = mask;
-            HelpMarker("NVIDIA's internal automatic mask, not the colour-based preview below."
-                       "\nWith Skin structure=-1 it follows general structure, so the difference may be subtle."
-                       "\nTry Skin structure=0 versus Local structure=1 to compare. Mask accuracy is model-dependent.");
+            HelpMarker(MENU_TEXT(
+                "NVIDIA's internal automatic mask, not the colour-based preview below."
+                "\nWith Skin structure=-1 it follows general structure, so the difference may be subtle."
+                "\nTry Skin structure=0 versus Local structure=1 to compare. Mask accuracy is model-dependent.",
+                u8"NVIDIA \u5185\u90E8\u81EA\u52A8\u8499\u7248\uFF0C\u4E0D\u662F\u4E0B\u65B9\u57FA\u4E8E\u989C\u8272\u7684\u9884\u89C8\u8499\u7248\u3002"
+                u8"\n\u76AE\u80A4\u7ED3\u6784\u4E3A -1 \u65F6\u4F1A\u8DDF\u968F\u6574\u4F53\u7ED3\u6784\uFF0C\u56E0\u6B64\u5DEE\u5F02\u53EF\u80FD\u4E0D\u660E\u663E\u3002"
+                u8"\n\u53EF\u5C06\u76AE\u80A4\u7ED3\u6784\u8BBE\u4E3A 0\u3001\u5C40\u90E8\u7ED3\u6784\u8BBE\u4E3A 1 \u8FDB\u884C\u5BF9\u6BD4\uFF1B\u8499\u7248\u51C6\u786E\u5EA6\u53D6\u51B3\u4E8E\u6A21\u578B\u3002"));
             ImGui::TreePop();
         }
 
@@ -1054,11 +1151,13 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped("%s", MENU_TEXT("These hints are passed to NVIDIA at creation, but their visual effect is unverified. Use Style for model profile selection. Existing INI hints are preserved.",
                                                u8"\u8FD9\u4E9B\u63D0\u793A\u4F1A\u5728\u521B\u5EFA\u65F6\u4F20\u7ED9 NVIDIA\uFF0C\u4F46\u89C6\u89C9\u6548\u679C\u5C1A\u672A\u9A8C\u8BC1\u3002\u8BF7\u4F7F\u7528\u98CE\u683C\u9009\u62E9\u6A21\u578B\u914D\u7F6E\u3002\u73B0\u6709 INI \u63D0\u793A\u4F1A\u4FDD\u7559\u3002"));
             static const char* presets[] = {
-                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), "Preset 1", "Preset 2", "Preset 3"
+                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), MENU_TEXT("Preset 1", u8"\u9884\u8BBE 1"),
+                MENU_TEXT("Preset 2", u8"\u9884\u8BBE 2"), MENU_TEXT("Preset 3", u8"\u9884\u8BBE 3")
             };
             static const char* inheritedPresets[] = {
                 MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u6B21\uFF09"),
-                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), "Preset 1", "Preset 2", "Preset 3"
+                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), MENU_TEXT("Preset 1", u8"\u9884\u8BBE 1"),
+                MENU_TEXT("Preset 2", u8"\u9884\u8BBE 2"), MENU_TEXT("Preset 3", u8"\u9884\u8BBE 3")
             };
             int preset = (int) std::min(config->DlssNrPreset.value_or_default(), 3u);
             if (ImGui::Combo(MENU_TEXT("Pass 1 preset hint", u8"\u7B2C 1 \u6B21\u9884\u8BBE\u63D0\u793A"), &preset, presets, IM_ARRAYSIZE(presets)))
@@ -1100,30 +1199,50 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Checkbox(MENU_TEXT("Allow skin tone / colour changes",
                                            u8"\u5141\u8BB8\u6539\u53D8\u76AE\u80A4\u8272\u8C03\u002F\u989C\u8272"), &tone))
                 config->DlssNrSkinToneEnabled = tone;
-            HelpMarker("Off preserves colour in selected pixels; lighting/detail can still change."
-                       "\nAlso set Skin detail / lighting to 0 to suppress both.");
-            const auto slider = [](const char* label, auto& option) {
+            ResetOptionButton(MENU_TEXT("Reset##nr-skin-tone", u8"\u91CD\u7F6E##nr-skin-tone"),
+                              &config->DlssNrSkinToneEnabled, true);
+            HelpMarker(MENU_TEXT(
+                "Off preserves colour in selected pixels; lighting/detail can still change."
+                "\nAlso set Skin detail / lighting to 0 to suppress both.",
+                u8"\u5173\u95ED\u540E\u4F1A\u4FDD\u7559\u9009\u4E2D\u50CF\u7D20\u7684\u989C\u8272\uFF0C\u4F46\u5149\u7167\u548C\u7EC6\u8282\u4ECD\u53EF\u4EE5\u53D8\u5316\u3002"
+                u8"\n\u5982\u9700\u540C\u65F6\u6291\u5236\u4E24\u8005\uFF0C\u8BF7\u5C06\u201C\u76AE\u80A4\u7EC6\u8282 / \u5149\u7167\u201D\u4E5F\u8BBE\u4E3A 0."));
+            const auto slider = [](const char* label, const char* resetId, auto& option, float defaultValue) {
                 float v = option.value_or_default();
                 if (ImGui::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f"))
                     option = v;
+                ResetOptionButton(resetId, &option, defaultValue);
             };
-            slider(MENU_TEXT("Skin detail / lighting", u8"\u76AE\u80A4\u7EC6\u8282\u002F\u5149\u7167"), config->DlssNrSkinDetail);
+            slider(MENU_TEXT("Skin detail / lighting", u8"\u76AE\u80A4\u7EC6\u8282\u002F\u5149\u7167"),
+                   MENU_TEXT("Reset##nr-skin-detail", u8"\u91CD\u7F6E##nr-skin-detail"),
+                   config->DlssNrSkinDetail, 1.0f);
             ImGui::BeginDisabled(!tone);
-            slider(MENU_TEXT("Skin colour", u8"\u76AE\u80A4\u989C\u8272"), config->DlssNrSkinColour);
+            slider(MENU_TEXT("Skin colour", u8"\u76AE\u80A4\u989C\u8272"),
+                   MENU_TEXT("Reset##nr-skin-colour", u8"\u91CD\u7F6E##nr-skin-colour"),
+                   config->DlssNrSkinColour, 1.0f);
             ImGui::EndDisabled();
-            slider(MENU_TEXT("Environment detail / lighting", u8"\u73AF\u5883\u7EC6\u8282\u002F\u5149\u7167"), config->DlssNrEnvironmentDetail);
-            slider(MENU_TEXT("Environment colour", u8"\u73AF\u5883\u989C\u8272"), config->DlssNrEnvironmentColour);
+            slider(MENU_TEXT("Environment detail / lighting", u8"\u73AF\u5883\u7EC6\u8282\u002F\u5149\u7167"),
+                   MENU_TEXT("Reset##nr-environment-detail", u8"\u91CD\u7F6E##nr-environment-detail"),
+                   config->DlssNrEnvironmentDetail, 1.0f);
+            slider(MENU_TEXT("Environment colour", u8"\u73AF\u5883\u989C\u8272"),
+                   MENU_TEXT("Reset##nr-environment-colour", u8"\u91CD\u7F6E##nr-environment-colour"),
+                   config->DlssNrEnvironmentColour, 1.0f);
             bool preview = config->DlssNrShowSkinMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Preview colour-based mask", u8"\u9884\u89C8\u989C\u8272\u8499\u7248"), &preview))
                 config->DlssNrShowSkinMask = preview;
+            ResetOptionButton(MENU_TEXT("Reset##nr-skin-preview", u8"\u91CD\u7F6E##nr-skin-preview"),
+                              &config->DlssNrShowSkinMask, false);
             ImGui::EndDisabled();
             ImGui::TreePop();
         }
 
-        ImGui::TextDisabled("The model was trained on finished, sRGB-encoded frames. The upscaler's\n"
-                            "output is not one: it is linear and open-ended. These decide how it is\n"
-                            "mapped into something the model recognises. A frame the game reports as\n"
-                            "already tone-mapped is passed over untouched and none of this applies.");
+        ImGui::TextDisabled(MENU_TEXT(
+            "The model was trained on finished, sRGB-encoded frames. The upscaler's\n"
+            "output is not one: it is linear and open-ended. These decide how it is\n"
+            "mapped into something the model recognises. A frame the game reports as\n"
+            "already tone-mapped is passed over untouched and none of this applies.",
+            u8"\u6A21\u578B\u8BAD\u7EC3\u4F7F\u7528\u7684\u662F\u5B8C\u6210\u6E32\u67D3\u3001sRGB \u7F16\u7801\u7684\u753B\u9762\uFF0C\u800C\u653E\u5927\u5668\u8F93\u51FA\u5E76\u975E\u5982\u6B64\uFF1A\u5B83\u662F\u7EBF\u6027\u4E14\u65E0\u4E0A\u9650\u7684\u3002\n"
+            u8"\u4E0B\u9762\u7684\u9009\u9879\u51B3\u5B9A\u5982\u4F55\u5C06\u5176\u6620\u5C04\u5230\u6A21\u578B\u80FD\u8BC6\u522B\u7684\u8303\u56F4\u3002\u82E5\u6E38\u620F\u62A5\u544A\u753B\u9762\u5DF2\u7ECF\u5B8C\u6210\u8272\u8C03\u6620\u5C04\uFF0C\n"
+            u8"\u8BE5\u753B\u9762\u4F1A\u539F\u6837\u8DF3\u8FC7\uFF0C\u4EE5\u4E0B\u8BBE\u7F6E\u5747\u4E0D\u4F1A\u751F\u6548\u3002"));
 
         {
         // Logarithmic, because the useful range is not linear. A quarter to 240: the low end because
@@ -1174,19 +1293,24 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-white-point-source", u8"\u91CD\u7F6E##nr-white-point-source"),
                               &config->DlssNrWhitePointSource, 1u);
 
-            HelpMarker("Where the number that divides the frame comes from."
-                           "\n\nPaper white only -- the slider below and nothing else. Right for a"
-                           "\ngame whose exposure never moves, wrong the moment it does: one"
-                           "\nconstant cannot serve a cave and a field."
-                           "\n\nThe game's own exposure -- read from the texture the game hands"
-                           "\nthe upscaler. The best source there is, because it is decided"
-                           "\nupstream and nothing this pass does can move it. Not every game"
-                           "\nsupplies one."
-                           "\n\nA buffer the scan found -- for games that compute an exposure and"
-                           "\nnever pass it on. A GUESS: candidates are matched by shape, and in"
-                           "\nGTA V the best one tracks the real exposure but at its own scale,"
-                           "\nwhich the anchor's ratio cancels. Needs anchoring once, and checking"
-                           "\nafterwards.");
+            HelpMarker(MENU_TEXT(
+                "Where the number that divides the frame comes from."
+                "\n\nPaper white only -- the slider below and nothing else. Right for a"
+                "\ngame whose exposure never moves, wrong the moment it does: one"
+                "\nconstant cannot serve a cave and a field."
+                "\n\nThe game's own exposure -- read from the texture the game hands"
+                "\nthe upscaler. The best source there is, because it is decided"
+                "\nupstream and nothing this pass does can move it. Not every game"
+                "\nsupplies one."
+                "\n\nA buffer the scan found -- for games that compute an exposure and"
+                "\nnever pass it on. A GUESS: candidates are matched by shape, and in"
+                "\nGTA V the best one tracks the real exposure but at its own scale,"
+                "\nwhich the anchor's ratio cancels. Needs anchoring once, and checking"
+                "\nafterwards.",
+                u8"\u8BF4\u660E\u7528\u4E8E\u9664\u6570\u7684\u767D\u70B9\u6570\u503C\u6765\u81EA\u54EA\u91CC\u3002"
+                u8"\n\n\u4EC5\u4F7F\u7528\u7EB8\u767D\u53EA\u8BFB\u53D6\u4E0B\u65B9\u6ED1\u5757\uFF0C\u9002\u5408\u66DD\u5149\u4E0D\u53D8\u7684\u6E38\u620F\u3002"
+                u8"\n\n\u6E38\u620F\u81EA\u8EAB\u7684\u66DD\u5149\u4F7F\u7528\u6E38\u620F\u4EA4\u7ED9\u653E\u5927\u5668\u7684\u66DD\u5149\u7EB9\u7406\uFF0C\u5982\u679C\u6E38\u620F\u63D0\u4F9B\uFF0C\u8FD9\u901A\u5E38\u662F\u6700\u597D\u7684\u6765\u6E90\u3002"
+                 u8"\n\n\u626B\u63CF\u627E\u5230\u7684\u7F13\u51B2\u533A\u7528\u4E8E\u6E38\u620F\u5185\u90E8\u8BA1\u7B97\u4E86\u66DD\u5149\u5374\u6CA1\u6709\u4F20\u7ED9\u653E\u5927\u5668\u7684\u60C5\u51B5\u3002\u5B83\u662F\u731C\u6D4B\uFF1A\u9700\u5148\u6821\u51C6\uFF0C\u518D\u68C0\u67E5\u968F\u5149\u7167\u53D8\u5316\u7684\u7ED3\u679C."));
 
             // Availability, in colour, for the option currently chosen.
             if (source == 1)
@@ -1194,20 +1318,23 @@ void RenderMenu(Config* config, float menuResScale)
                 if (!vk && ex.seenFrames == 0)
                     ImGui::TextDisabled("%s", MENU_TEXT("Waiting for a frame...", u8"\u7B49\u5F85\u5E27\u6570\u636E\u2026"));
                 else if (!haveExposure)
-                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f),
-                                       "This game supplies no exposure -- paper white is in use. Try "
-                                       "the scan instead.");
+                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                        "This game supplies no exposure -- paper white is in use. Try the scan instead.",
+                        u8"\u6E38\u620F\u6CA1\u6709\u63D0\u4F9B\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u4F7F\u7528\u7EB8\u767D\u3002\u53EF\u6539\u7528\u626B\u63CF\u65B9\u5F0F\u3002"));
                 else if (vk)
                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                       "This game supplies an exposure and it is being read.");
+                                       "%s", MENU_TEXT("This game supplies an exposure and it is being read.",
+                                                        u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u6B63\u5728\u8BFB\u53D6\u3002"));
                 else if (ex.exposure > 1e-6f)
                 {
                     const float trim =
                         std::clamp(config->DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                       "Game exposure %.4f  ->  white point %.2f%s", ex.exposure,
-                                       ex.preExposure / ex.exposure * trim,
-                                       ex.offeredNow ? "" : "  (held: absent this frame)");
+                                       MENU_TEXT("Game exposure %.4f  ->  white point %.2f%s",
+                                                 u8"\u6E38\u620F\u66DD\u5149 %.4f  ->  \u767D\u70B9 %.2f%s"),
+                                       ex.exposure, ex.preExposure / ex.exposure * trim,
+                                       ex.offeredNow ? "" : MENU_TEXT("  (held: absent this frame)",
+                                                                       u8"  \uFF08\u6682\u505C\uFF1A\u672C\u5E27\u7F3A\u5931\uFF09"));
                 }
                 else
                     ImGui::TextDisabled("%s", MENU_TEXT("Reading the exposure...", u8"\u6B63\u5728\u8BFB\u53D6\u66DD\u5149\u2026"));
@@ -1223,24 +1350,27 @@ void RenderMenu(Config* config, float menuResScale)
                     const unsigned int watching = (unsigned int) DlssNr::ExposureScan::Report().size();
 
                     if (watching == 0)
-                        ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f),
-                                           "Nothing in this game is shaped like an exposure.");
+                        ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                            "Nothing in this game is shaped like an exposure.",
+                            u8"\u6E38\u620F\u4E2D\u6CA1\u6709\u5F62\u72B6\u50CF\u66DD\u5149\u503C\u7684\u7F13\u51B2\u533A\u3002"));
                     else
                         ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f),
-                                           "Watching %u, none moving yet -- go between light and shade.",
+                                           MENU_TEXT("Watching %u, none moving yet -- go between light and shade.",
+                                                     u8"\u6B63\u5728\u89C2\u5BDF %u \u4E2A\u5019\u9009\u7F13\u51B2\u533A\uFF0C\u6682\u65E0\u53D8\u5316\uFF1B\u8BF7\u5728\u660E\u6697\u73AF\u5883\u4E4B\u95F4\u79FB\u52A8\u3002"),
                                            watching);
                 }
                 else if (!haveAnchor)
-                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f),
-                                       "Found one. Set paper white below until the picture looks "
-                                       "right, then press Anchor here.");
+                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                        "Found one. Set paper white below until the picture looks right, then press Anchor here.",
+                        u8"\u627E\u5230\u4E00\u4E2A\u5019\u9009\u3002\u5148\u8C03\u6574\u4E0B\u65B9\u7EB8\u767D\uFF0C\u76F4\u5230\u753B\u9762\u6B63\u786E\uFF0C\u7136\u540E\u70B9\u51FB\u201C\u5728\u6B64\u6821\u51C6\u201D\u3002"));
                 // Once anchored, the scan -> white point readout sits above the sliders below; it is
                 // not repeated up here.
             }
             else if (haveExposure)
             {
-                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                   "This game supplies an exposure -- the option above would use it.");
+                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                    "This game supplies an exposure -- the option above would use it.",
+                    u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u4E0A\u65B9\u9009\u9879\u4F1A\u4F7F\u7528\u5B83\u3002"));
             }
         }
 
@@ -1313,8 +1443,10 @@ void RenderMenu(Config* config, float menuResScale)
                         config->DlssNrScanTrim.value_or_default());
 
                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                       "Scan %.5f  ->  white point %.2f   (%u point%s)", liveScan, w,
-                                       (unsigned) anchors.size(), anchors.size() == 1 ? "" : "s");
+                                       MENU_TEXT("Scan %.5f  ->  white point %.2f   (%u point%s)",
+                                                 u8"\u626B\u63CF %.5f  ->  \u767D\u70B9 %.2f   (%u \u4E2A\u6821\u51C6\u70B9%s)"),
+                                       liveScan, w, (unsigned) anchors.size(),
+                                       anchors.size() == 1 ? "" : MENU_TEXT("s", u8""));
                 }
             }
 
@@ -1329,11 +1461,13 @@ void RenderMenu(Config* config, float menuResScale)
                 float pw = editingRow ? anchors[selectedAnchor].white
                                       : config->DlssNrWhitePointScale.value_or_default();
 
-                char lbl[48];
+                char lbl[96];
                 if (editingRow)
-                    snprintf(lbl, sizeof(lbl), "Paper white (editing point %d)", selectedAnchor + 1);
+                    snprintf(lbl, sizeof(lbl), MENU_TEXT("Paper white (editing point %d)",
+                                                         u8"\u7EB8\u767D\uFF08\u7F16\u8F91\u7B2C %d \u4E2A\u6821\u51C6\u70B9\uFF09"),
+                             selectedAnchor + 1);
                 else
-                    snprintf(lbl, sizeof(lbl), "Paper white");
+                    snprintf(lbl, sizeof(lbl), "%s", MENU_TEXT("Paper white", u8"\u7EB8\u767D"));
 
                 if (ImGui::SliderFloat(lbl, &pw, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
                 {
@@ -1346,12 +1480,15 @@ void RenderMenu(Config* config, float menuResScale)
                         config->DlssNrWhitePointScale = pw;
                 }
 
-                HelpMarker("The white point for the selected calibration point, or -- with no row"
-                               "\nselected -- the value the next Anchor press captures."
-                               "\n\nSet it until the picture looks right here, then Anchor. Move to very"
-                               "\ndifferent light and do it again: two points fix the buffer's real"
-                               "\nrelationship and the white point holds between them. Click a row below"
-                               "\nto come back and adjust that point; click it again to let go.");
+                HelpMarker(MENU_TEXT(
+                    "The white point for the selected calibration point, or -- with no row"
+                    "\nselected -- the value the next Anchor press captures."
+                    "\n\nSet it until the picture looks right here, then Anchor. Move to very"
+                    "\ndifferent light and do it again: two points fix the buffer's real"
+                    "\nrelationship and the white point holds between them. Click a row below"
+                    "\nto come back and adjust that point; click it again to let go.",
+                    u8"\u5F53\u524D\u9009\u4E2D\u6821\u51C6\u70B9\u7684\u767D\u70B9\uFF1B\u672A\u9009\u884C\u65F6\u8868\u793A\u4E0B\u6B21\u70B9\u51FB\u201C\u5728\u6B64\u6821\u51C6\u201D\u65F6\u8981\u4FDD\u5B58\u7684\u503C\u3002"
+                    u8"\n\n\u5148\u8C03\u6574\u5230\u753B\u9762\u6B63\u786E\uFF0C\u518D\u6821\u51C6\u3002\u6362\u5230\u660E\u6697\u4E0D\u540C\u7684\u5149\u7167\u540E\u518D\u6B21\u64CD\u4F5C\uFF0C\u4E24\u4E2A\u70B9\u4F1A\u56FA\u5B9A\u7F13\u51B2\u533A\u7684\u771F\u5B9E\u5173\u7CFB\u3002\u70B9\u51FB\u4E0B\u65B9\u884C\u53EF\u56DE\u6765\u8C03\u6574\uFF0C\u518D\u6B21\u70B9\u51FB\u53EF\u91CA\u653E\u7F16\u8F91\u3002"));
             }
 
             // The trim multiplies the interpolated result, and in the steady state it is the control
@@ -1371,10 +1508,12 @@ void RenderMenu(Config* config, float menuResScale)
                 if (ImGui::SmallButton(MENU_TEXT("Reset##scantrim", u8"\u91CD\u7F6E##scantrim")))
                     config->DlssNrScanTrim = 1.0f;
 
-                HelpMarker("A multiplier on the scan's white point, and the control you adjust between"
-                               "\nanchor points: dial it until the picture looks right in the current"
-                               "\nlight, then press Anchor here -- it captures the trimmed value as a new"
-                               "\npoint and resets the trim to 1.");
+                HelpMarker(MENU_TEXT(
+                    "A multiplier on the scan's white point, and the control you adjust between"
+                    "\nanchor points: dial it until the picture looks right in the current"
+                    "\nlight, then press Anchor here -- it captures the trimmed value as a new"
+                    "\npoint and resets the trim to 1.",
+                    u8"\u5BF9\u626B\u63CF\u767D\u70B9\u7684\u500D\u6570\u4FEE\u6B63\uFF0C\u7528\u4E8E\u4E24\u4E2A\u6821\u51C6\u70B9\u4E4B\u95F4\u7684\u5149\u7167\u8C03\u6574\u3002\u5148\u8C03\u5230\u753B\u9762\u6B63\u786E\uFF0C\u518D\u70B9\u51FB\u201C\u5728\u6B64\u6821\u51C6\u201D\u4FDD\u5B58\u4E3A\u65B0\u70B9\uFF0C\u5E76\u5C06\u4FEE\u6B63\u6062\u590D\u4E3A 1."));
             }
         }
         else if (wpSource == 1)
@@ -1407,15 +1546,19 @@ void RenderMenu(Config* config, float menuResScale)
                     config->DlssNrWhitePointTrim = 1.0f;
             }
 
-            HelpMarker("A multiplier on the exposure the game supplied. 1.00x takes its number"
-                           "\nexactly, and that is the right answer here."
-                           "\n\nThis is not a fudge factor. If a game needs the trim far from 1 to look"
-                           "\nright, that is evidence the exposure being read is wrong for that game,"
-                           "\nnot that the game wants trimming. Somewhere around 0.8 to 1.25 is honest"
-                           "\ntuning; reaching for 4 means something upstream is broken and the trim is"
-                           "\nhiding it."
-                           "\n\nYour manual paper white is kept separately and comes back untouched if"
-                           "\nyou switch the option above off.");
+            HelpMarker(MENU_TEXT(
+                "A multiplier on the exposure the game supplied. 1.00x takes its number"
+                "\nexactly, and that is the right answer here."
+                "\n\nThis is not a fudge factor. If a game needs the trim far from 1 to look"
+                "\nright, that is evidence the exposure being read is wrong for that game,"
+                "\nnot that the game wants trimming. Somewhere around 0.8 to 1.25 is honest"
+                "\ntuning; reaching for 4 means something upstream is broken and the trim is"
+                "\nhiding it."
+                "\n\nYour manual paper white is kept separately and comes back untouched if"
+                "\nyou switch the option above off.",
+                u8"\u5BF9\u6E38\u620F\u63D0\u4F9B\u7684\u66DD\u5149\u503C\u8FDB\u884C\u500D\u6570\u4FEE\u6B63\u30021.00x \u8868\u793A\u5B8C\u5168\u4F7F\u7528\u539F\u503C\uFF0C\u901A\u5E38\u662F\u6B63\u786E\u9009\u62E9\u3002"
+                u8"\n\n\u5B83\u4E0D\u662F\u7528\u6765\u63A9\u76D6\u9519\u8BEF\u8BFB\u53D6\u7684\u6A21\u7CCA\u56E0\u5B50\uFF1B\u5982\u679C\u5FC5\u987B\u8FDC\u79BB 1 \u624D\u6B63\u786E\uFF0C\u8BF4\u660E\u6E38\u620F\u7684\u66DD\u5149\u7F13\u51B2\u533A\u53EF\u80FD\u4E0D\u6B63\u786E\u3002\u5EFA\u8BAE\u4FDD\u6301\u5728 0.8\uFF5E1.25 \u3002"
+                u8"\n\n\u624B\u52A8\u7EB8\u767D\u4F1A\u5355\u72EC\u4FDD\u5B58\uFF0C\u5207\u56DE\u624B\u52A8\u6A21\u5F0F\u65F6\u4ECD\u4FDD\u7559."));
         }
         else
         {
@@ -1430,26 +1573,30 @@ void RenderMenu(Config* config, float menuResScale)
                                    ImGuiSliderFlags_Logarithmic))
                 config->DlssNrWhitePointScale = wpScale;
 
-        HelpMarker("What the frame is divided by before the model sees it. There is no other white"
-                       "\npoint; this is the whole of it."
-                       "\n\nThe model was trained on finished frames where white sits at 1. The"
-                       "\nupscaler's output is linear and open-ended, so something has to say where"
-                       "\nwhite is -- and where the game's DLSS buffer is linear HDR, that number is"
-                       "\nrarely anywhere near 1. Measured in Monster Hunter Wilds it takes 16 or more"
-                       "\nbefore the model's detail reaches the frame at all, and the value that suits"
-                       "\na shaded camp is still too small for the same game out in daylight."
-                       "\n\nToo low and almost every pixel trips the soft knee: the model is shown a"
-                       "\nflat near-white picture, its answer is scaled away, and only its hue"
-                       "\nsurvives -- which reads as a colour cast rather than as lost detail. Too"
-                       "\nhigh and it is shown an underexposed one, its answer degrades, and this same"
-                       "\nnumber multiplies that error on the way out."
-                       "\n\nRaise it until the picture stops improving. Past that point it does not"
-                       "\nplateau, it gets worse in the other direction."
-                       "\n\nThis was once a multiplier on a measured white point. The measurement is"
-                       "\ngone: it read scene brightness rather than where white belongs, handed the"
-                       "\nmodel a picture three times too dark, and left the highlight path nothing to"
-                       "\ngive back."
-                       "\n\nAt strength zero the frame is still bit-identical whatever this says.");
+        HelpMarker(MENU_TEXT(
+            "What the frame is divided by before the model sees it. There is no other white"
+            "\npoint; this is the whole of it."
+            "\n\nThe model was trained on finished frames where white sits at 1. The"
+            "\nupscaler's output is linear and open-ended, so something has to say where"
+            "\nwhite is -- and where the game's DLSS buffer is linear HDR, that number is"
+            "\nrarely anywhere near 1. Measured in Monster Hunter Wilds it takes 16 or more"
+            "\nbefore the model's detail reaches the frame at all, and the value that suits"
+            "\na shaded camp is still too small for the same game out in daylight."
+            "\n\nToo low and almost every pixel trips the soft knee: the model is shown a"
+            "\nflat near-white picture, its answer is scaled away, and only its hue"
+            "\nsurvives -- which reads as a colour cast rather than as lost detail. Too"
+            "\nhigh and it is shown an underexposed one, its answer degrades, and this same"
+            "\nnumber multiplies that error on the way out."
+            "\n\nRaise it until the picture stops improving. Past that point it does not"
+            "\nplateau, it gets worse in the other direction."
+            "\n\nThis was once a multiplier on a measured white point. The measurement is"
+            "\ngone: it read scene brightness rather than where white belongs, handed the"
+            "\nmodel a picture three times too dark, and left the highlight path nothing to"
+            "\ngive back."
+            "\n\nAt strength zero the frame is still bit-identical whatever this says.",
+            u8"\u6A21\u578B\u8F93\u5165\u524D\u7528\u6765\u9664\u4EE5\u753B\u9762\u7684\u767D\u70B9\uFF0C\u6CA1\u6709\u5176\u4ED6\u767D\u70B9\u53C2\u6570\u3002\u6A21\u578B\u8BAD\u7EC3\u65F6\u767D\u8272\u7EA6\u4E3A 1\uFF0C\u800C DLSS \u8F93\u51FA\u5E38\u662F\u7EBF\u6027 HDR\uFF0C\u6240\u4EE5\u503C\u53EF\u80FD\u8FDC\u9AD8\u4E8E 1\u3002"
+            u8"\n\n\u592A\u4F4E\u4F1A\u8BA9\u6A21\u578B\u770B\u5230\u63A5\u8FD1\u7EAF\u767D\u7684\u753B\u9762\uFF0C\u4EC5\u5269\u8272\u76F8\uFF0C\u770B\u8D77\u6765\u50CF\u8C03\u8272\u6EE4\u955C\uFF1B\u592A\u9AD8\u5219\u4F1A\u8BA9\u8F93\u5165\u504F\u6697\u3002"
+            u8"\n\n\u4E00\u76F4\u63D0\u9AD8\uFF0C\u76F4\u5230\u753B\u9762\u4E0D\u518D\u6539\u5584\uFF1B\u8D85\u8FC7\u540E\u53CD\u800C\u4F1A\u53D8\u5DEE\u3002\u5F53\u5F3A\u5EA6\u4E3A 0 \u65F6\uFF0C\u753B\u9762\u4ECD\u4FDD\u6301\u9010\u50CF\u7D20\u4E00\u81F4."));
         }
 
         // Highlight guard, directly under the white point / trim -- it bounds the model's edit and
@@ -1463,12 +1610,15 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::SmallButton(MENU_TEXT("Reset##guard", u8"\u91CD\u7F6E##guard")))
             config->DlssNrMaxRatio = 2.0f;
 
-        HelpMarker("The most the pass may move any pixel, as a multiple of what it already was, in"
-                       "\nboth directions -- a pixel may not be brightened past this nor darkened past"
-                       "\nits reciprocal. Lights are where the model has least to say and rescaling its"
-                       "\nanswer does the most damage; 2x leaves detail intact while stopping a strip"
-                       "\nlight turning into a string of coloured cells. Raise it only if bright areas"
-                       "\nlook clipped.");
+        HelpMarker(MENU_TEXT(
+            "The most the pass may move any pixel, as a multiple of what it already was, in"
+            "\nboth directions -- a pixel may not be brightened past this nor darkened past"
+            "\nits reciprocal. Lights are where the model has least to say and rescaling its"
+            "\nanswer does the most damage; 2x leaves detail intact while stopping a strip"
+            "\nlight turning into a string of coloured cells. Raise it only if bright areas"
+            "\nlook clipped.",
+            u8"\u9650\u5236\u6BCF\u4E2A\u50CF\u7D20\u7684\u6700\u5927\u6539\u53D8\u500D\u6570\uFF0C\u540C\u65F6\u9650\u5236\u53D8\u4EAE\u548C\u53D8\u6697\u3002\u4F8B\u5982 2x \u8868\u793A\u4E0D\u8D85\u8FC7\u539F\u503C\u7684\u4E24\u500D\uFF0C\u4E5F\u4E0D\u4F4E\u4E8E\u5176\u4E00\u534A\u3002"
+            u8"\n\u9AD8\u5149\u533A\u6700\u5BB9\u6613\u53D7\u4FEE\u6539\u635F\u4F24\uFF1B2x \u53EF\u4EE5\u4FDD\u7559\u7EC6\u8282\u5E76\u9632\u6B62\u9AD8\u5149\u53D8\u6210\u5F69\u8272\u65B9\u5757\u3002\u4EC5\u5728\u9AD8\u5149\u88AB\u88C1\u5207\u65F6\u63D0\u9AD8."));
 
         // Directly under the white point, because that is the number it moves and the number the
         // anchor captures. It used to sit under Inspect, a whole section away from the slider it
@@ -1503,13 +1653,17 @@ void RenderMenu(Config* config, float menuResScale)
                                     &meter))
                     config->DlssNrScanMeter = meter;
 
-                HelpMarker("A lamp in the corner: red for dark, green for full light, and the"
-                               "\nshades between, with the reading beside it."
-                               "\n\nIt is how you see at a glance that the scan is TRACKING rather"
-                               "\nthan merely running. Walk into shade and it should slide toward"
-                               "\nred; step out and it should go green. If it moves the wrong way,"
-                               "\nthat is what the setting above is for."
-                               "\n\nPurely a readout. It changes nothing.");
+                HelpMarker(MENU_TEXT(
+                    "A lamp in the corner: red for dark, green for full light, and the"
+                    "\nshades between, with the reading beside it."
+                    "\n\nIt is how you see at a glance that the scan is TRACKING rather"
+                    "\nthan merely running. Walk into shade and it should slide toward"
+                    "\nred; step out and it should go green. If it moves the wrong way,"
+                    "\nthat is what the setting above is for."
+                    "\n\nPurely a readout. It changes nothing.",
+                    u8"\u89D2\u843D\u4E2D\u7684\u5149\u5EA6\u6307\u793A\uFF1A\u7EA2\u8272\u8868\u793A\u6697\uFF0C\u7EFF\u8272\u8868\u793A\u4EAE\uFF0C\u4E2D\u95F4\u4E3A\u8FC7\u6E21\u8272\u3002"
+                    u8"\n\n\u5B83\u53EF\u4EE5\u5E2E\u52A9\u5224\u65AD\u626B\u63CF\u662F\u5426\u5728\u8DDF\u968F\u66DD\u5149\uFF0C\u800C\u4E0D\u662F\u53EA\u6709\u8F93\u51FA\u3002\u8D70\u8FDB\u9634\u5F71\u5E94\u8BE5\u9760\u8FD1\u7EA2\u8272\uFF0C\u8D70\u5230\u9633\u5149\u5E94\u8BE5\u9760\u8FD1\u7EFF\u8272\uFF1B\u65B9\u5411\u9519\u65F6\u8BF7\u68C0\u67E5\u4E0A\u65B9\u9009\u9879\u3002"
+                    u8"\n\n\u4EC5\u7528\u4E8E\u663E\u793A\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u8F93\u51FA."));
 
             // Shown when the scan is actually running, whichever way it got switched on.
             if (DlssNr::ExposureScan::Scanning())
@@ -1560,21 +1714,26 @@ void RenderMenu(Config* config, float menuResScale)
 
                 ImGui::EndDisabled();
 
-                HelpMarker("Make the picture look right, then press this -- it captures the current look"
-                               "\nas a point. For the first point use the Paper white slider above; for"
-                               "\nevery point after, move to different light and use the Trim, which the"
-                               "\nAnchor then bakes into a new point."
-                               "\n\nThe first press calibrates one point -- the white point then"
-                               "\nfollows the scan by ratio from there, as before. Walk into very"
-                               "\ndifferent light, set paper white again, and press it again: the"
-                               "\nsecond point pins down the buffer's real curve and everything"
-                               "\nbetween the two is right, not just near one anchor. Up to eight."
-                               "\n\nThe table is per game and shareable: one person calibrates a game"
-                               "\nand the numbers are the same for everyone who takes the profile.");
+                HelpMarker(MENU_TEXT(
+                    "Make the picture look right, then press this -- it captures the current look"
+                    "\nas a point. For the first point use the Paper white slider above; for"
+                    "\nevery point after, move to different light and use the Trim, which the"
+                    "\nAnchor then bakes into a new point."
+                    "\n\nThe first press calibrates one point -- the white point then"
+                    "\nfollows the scan by ratio from there, as before. Walk into very"
+                    "\ndifferent light, set paper white again, and press it again: the"
+                    "\nsecond point pins down the buffer's real curve and everything"
+                    "\nbetween the two is right, not just near one anchor. Up to eight."
+                    "\n\nThe table is per game and shareable: one person calibrates a game"
+                    "\nand the numbers are the same for everyone who takes the profile.",
+                    u8"\u5148\u8C03\u6574\u753B\u9762\uFF0C\u7136\u540E\u70B9\u51FB\u6B64\u6309\u94AE\u5C06\u5F53\u524D\u6548\u679C\u4FDD\u5B58\u4E3A\u4E00\u4E2A\u6821\u51C6\u70B9\u3002\u7B2C\u4E00\u4E2A\u70B9\u4F7F\u7528\u4E0A\u65B9\u7EB8\u767D\uFF0C\u540E\u7EED\u70B9\u5728\u4E0D\u540C\u5149\u7167\u4E0B\u7528\u626B\u63CF\u4FEE\u6B63\u3002"
+                    u8"\n\n\u7B2C\u4E00\u4E2A\u70B9\u4F1A\u8BA9\u767D\u70B9\u968F\u626B\u63CF\u6BD4\u4F8B\u53D8\u5316\uFF1B\u518D\u5728\u5DEE\u5F02\u5149\u7167\u4E0B\u6DFB\u52A0\u7B2C\u4E8C\u4E2A\u70B9\uFF0C\u4E24\u70B9\u4E4B\u95F4\u4F1A\u63D2\u503C\uFF0C\u6700\u591A\u652F\u6301 8 \u4E2A\u70B9\u3002"
+                    u8"\n\n\u6821\u51C6\u8868\u6309\u6E38\u620F\u4FDD\u5B58\u5E76\u53EF\u5206\u4EAB\uFF0C\u540C\u4E00\u6E38\u620F\u4F7F\u7528\u540C\u4E00\u914D\u7F6E\u5373\u53EF."));
 
                 if (!isSource)
-                    ImGui::TextDisabled("(the scan is only watching -- the white point above comes "
-                                        "from somewhere else)");
+                    ImGui::TextDisabled("%s", MENU_TEXT(
+                        "(the scan is only watching -- the white point above comes from somewhere else)",
+                        u8"\uFF08\u626B\u63CF\u4EC5\u7528\u4E8E\u89C2\u5BDF\u2014\u2014\u4E0A\u65B9\u767D\u70B9\u6765\u81EA\u5176\u4ED6\u6765\u6E90\uFF09"));
 
                 if (!anchors.empty())
                 {
@@ -1616,9 +1775,11 @@ void RenderMenu(Config* config, float menuResScale)
 
                         const bool sel = (int) i == selectedAnchor;
                         char row[96];
-                        snprintf(row, sizeof(row), "%s scan %.4f  ->  white %.2f%s",
+                        snprintf(row, sizeof(row), MENU_TEXT("%s scan %.4f  ->  white %.2f%s",
+                                                             u8"%s \u626B\u63CF %.4f  ->  \u767D\u70B9 %.2f%s"),
                                  ((int) i == active && isSource) ? ">" : "  ", anchors[i].scan,
-                                 anchors[i].white, sel ? "   [editing]" : "");
+                                 anchors[i].white,
+                                 sel ? MENU_TEXT("   [editing]", u8"   [\u7F16\u8F91\u4E2D]") : "");
 
                         // Click selects the row (slider edits it); click again deselects (slider
                         // returns to the live unanchored point).
@@ -1628,8 +1789,9 @@ void RenderMenu(Config* config, float menuResScale)
                         ImGui::PopID();
                     }
 
-                    ImGui::TextDisabled("Click a row to edit it with the slider above; click it again"
-                                        " to control the live point. > is the point in use now.");
+                    ImGui::TextDisabled("%s", MENU_TEXT(
+                        "Click a row to edit it with the slider above; click it again to control the live point. > is the point in use now.",
+                        u8"\u70B9\u51FB\u67D0\u4E00\u884C\u540E\u53EF\u7528\u4E0A\u65B9\u6ED1\u5757\u7F16\u8F91\uFF1B\u518D\u6B21\u70B9\u51FB\u53EF\u6062\u590D\u63A7\u5236\u5B9E\u65F6\u6570\u503C\u3002> \u8868\u793A\u5F53\u524D\u6B63\u5728\u4F7F\u7528\u7684\u6821\u51C6\u70B9\u3002"));
                 }
 
                 // The direction flag only means anything with a single point; with two or more the
@@ -1641,11 +1803,14 @@ void RenderMenu(Config* config, float menuResScale)
                                                    u8"\u6570\u503C\u65B9\u5411\u76F8\u53CD"), &inverted))
                         config->DlssNrScanInverted = inverted;
 
-                    HelpMarker("Flip this if the picture gets worse in the direction it should be"
-                                   "\ngetting better. Most engines store an exposure that falls as"
-                                   "\nthe scene brightens; some store its reciprocal, and a buffer"
-                                   "\nfound by shape does not say which. Add a second anchor point in"
-                                   "\ndifferent light and this is decided for you, so it disappears.");
+                    HelpMarker(MENU_TEXT(
+                        "Flip this if the picture gets worse in the direction it should be"
+                        "\ngetting better. Most engines store an exposure that falls as"
+                        "\nthe scene brightens; some store its reciprocal, and a buffer"
+                        "\nfound by shape does not say which. Add a second anchor point in"
+                        "\ndifferent light and this is decided for you, so it disappears.",
+                        u8"\u5982\u753B\u9762\u5728\u5E94\u8BE5\u53D8\u597D\u7684\u65B9\u5411\u53CD\u800C\u53D8\u5DEE\uFF0C\u8BF7\u5207\u6362\u6B64\u9879\u3002\u5927\u591A\u6570\u5F15\u64CE\u5728\u573A\u666F\u53D8\u4EAE\u65F6\u5B58\u50A8\u4F1A\u4E0B\u964D\u7684\u66DD\u5149\u503C\uFF0C\u4F46\u4E5F\u6709\u5F15\u64CE\u5B58\u50A8\u5176\u5012\u6570\u3002"
+                        u8"\n\u5728\u4E0D\u540C\u5149\u7167\u4E0B\u6DFB\u52A0\u7B2C\u4E8C\u4E2A\u6821\u51C6\u70B9\u540E\uFF0C\u7A0B\u5E8F\u53EF\u4EE5\u81EA\u52A8\u5224\u65AD\u65B9\u5411\uFF0C\u6B64\u9009\u9879\u4F1A\u9690\u85CF."));
                 }
 
                 // The scan -> white point readout is shown above the sliders now, not here.
@@ -1661,9 +1826,10 @@ void RenderMenu(Config* config, float menuResScale)
 
                     if (found.empty())
                     {
-                        ImGui::TextDisabled("%s", why != nullptr && why[0] != 0
+                        const char* statusText = why != nullptr && why[0] != 0
                                                       ? why
-                                                      : "nothing matched yet.");
+                                                      : MENU_TEXT("nothing matched yet.", u8"\u6682\u65E0\u5339\u914D\u7ED3\u679C\u3002");
+                        ImGui::TextDisabled("%s", MENU_AUTO(statusText));
                     }
                     else
                     {
@@ -1673,20 +1839,28 @@ void RenderMenu(Config* config, float menuResScale)
 
                             if (c.reads == 0)
                             {
-                                ImGui::TextDisabled("%zu. %s -- not read yet", i + 1, c.shape.c_str());
+                                ImGui::TextDisabled(MENU_TEXT("%zu. %s -- not read yet",
+                                                               u8"%zu. %s -- \u5C1A\u672A\u8BFB\u53D6"),
+                                                     i + 1, c.shape.c_str());
                                 continue;
                             }
 
                             // Moving is the whole signal, so it is the thing that is coloured.
+                            const char* motionStatus = c.moves ? MENU_TEXT("MOVES", u8"\u53D8\u5316\u4E2D")
+                                                               : MENU_TEXT("flat so far", u8"\u6682\u65E0\u53D8\u5316");
                             ImGui::TextColored(c.moves ? ImVec4(0.45f, 0.8f, 0.45f, 1.0f)
                                                        : ImVec4(0.6f, 0.6f, 0.6f, 1.0f),
                                                "%zu. %s = %.5f  (seen %.5f..%.5f) %s", i + 1,
                                                c.shape.c_str(), c.latest, c.lowest, c.highest,
-                                               c.moves ? "MOVES" : "flat so far");
+                                               motionStatus);
                         }
 
-                        ImGui::TextDisabled("Walk from shade into daylight. A real exposure moves.");
-                        ImGui::TextDisabled("One that only ever climbs is a counter, not an exposure.");
+                        ImGui::TextDisabled("%s", MENU_TEXT(
+                            "Walk from shade into daylight. A real exposure moves.",
+                            u8"\u4ECE\u9634\u5F71\u8D70\u5411\u9633\u5149\uFF0C\u771F\u5B9E\u66DD\u5149\u503C\u5E94\u5F53\u53D8\u5316\u3002"));
+                        ImGui::TextDisabled("%s", MENU_TEXT(
+                            "One that only ever climbs is a counter, not an exposure.",
+                            u8"\u53EA\u4F1A\u5355\u5411\u589E\u957F\u7684\u6570\u503C\u66F4\u50CF\u8BA1\u6570\u5668\uFF0C\u800C\u4E0D\u662F\u66DD\u5149\u503C\u3002"));
                     }
 
                     ImGui::TreePop();
@@ -1706,15 +1880,18 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Checkbox(MENU_TEXT("Hold frame", u8"\u51BB\u7ED3\u5E27"), &held))
             config->DlssNrHoldFrame = held;
 
-        HelpMarker("Freezes the frame the model works on. While held, change paper white, the"
-                       "\nstrengths, the reversible mode, the model preset -- anything below the"
-                       "\nupscaler -- and only that setting moves; the scene does not."
-                       "\n\nWhat it CANNOT show: DLSS/FSR/XeSS upscaler presets or anything upstream"
-                       "\n(the upscaler is not re-run on a held frame), and the game's own HUD and"
-                       "\npost-processing, which run after this pass and keep updating. The white"
-                       "\npoint stops being measured and holds its value while frozen, so it cannot"
-                       "\ndrift and confound the comparison."
-                       "\n\nHide the menu and it stays held. Untoggle to resume.");
+        HelpMarker(MENU_TEXT(
+            "Freezes the frame the model works on. While held, change paper white, the"
+            "\nstrengths, the reversible mode, the model preset -- anything below the"
+            "\nupscaler -- and only that setting moves; the scene does not."
+            "\n\nWhat it CANNOT show: DLSS/FSR/XeSS upscaler presets or anything upstream"
+            "\n(the upscaler is not re-run on a held frame), and the game's own HUD and"
+            "\npost-processing, which run after this pass and keep updating. The white"
+            "\npoint stops being measured and holds its value while frozen, so it cannot"
+            "\ndrift and confound the comparison."
+            "\n\nHide the menu and it stays held. Untoggle to resume.",
+            u8"\u51BB\u7ED3\u6A21\u578B\u5904\u7406\u7684\u753B\u9762\u3002\u51BB\u7ED3\u65F6\u53EF\u8C03\u6574\u7EB8\u767D\u3001\u5F3A\u5EA6\u3001\u53EF\u9006\u4EE3\u7406\u548C\u6A21\u578B\u9884\u8BBE\uFF0C\u53EA\u8FD9\u4E9B\u8BBE\u7F6E\u6539\u53D8\uFF0C\u573A\u666F\u4E0D\u52A8\u3002"
+            u8"\n\n\u5B83\u4E0D\u4F1A\u91CD\u65B0\u8FD0\u884C\u6E38\u620F\u7684 DLSS/FSR/XeSS \u653E\u5927\u5668\uFF0C\u4E5F\u4E0D\u4F1A\u51BB\u7ED3\u6E38\u620F\u81EA\u8EAB\u7684 HUD \u548C\u540E\u5904\u7406\u3002\u51BB\u7ED3\u65F6\u767D\u70B9\u4E5F\u4F1A\u4FDD\u6301\u4E0D\u53D8\u3002\u5173\u95ED\u83DC\u5355\u4ECD\u4F1A\u4FDD\u6301\uFF0C\u53D6\u6D88\u52FE\u9009\u540E\u6062\u590D."));
 
         static const char* compareNames[] = {
             MENU_TEXT("Off", u8"\u5173\u95ED"),
@@ -1726,15 +1903,19 @@ void RenderMenu(Config* config, float menuResScale)
                          IM_ARRAYSIZE(compareNames)))
             config->DlssNrCompare = (uint32_t) compare;
 
-        HelpMarker("Shows the pass against itself, so the two can be seen at once rather than"
-                       "\ntoggled and remembered."
-                       "\n\nSide by side puts the whole frame in each half, untouched on the left and"
-                       "\nedited on the right. Both halves are squeezed horizontally to fit, so it is"
-                       "\nfor looking at rather than playing in."
-                       "\n\nWipe cuts a single frame at the split and resamples nothing, so the picture"
-                       "\nis the right shape and can be played normally. Drag the split below; it is a"
-                       "\nstored setting and stays put once the menu is closed."
-                       "\n\nNeither needs the menu open to keep working. A hairline marks the join.");
+        HelpMarker(MENU_TEXT(
+            "Shows the pass against itself, so the two can be seen at once rather than"
+            "\ntoggled and remembered."
+            "\n\nSide by side puts the whole frame in each half, untouched on the left and"
+            "\nedited on the right. Both halves are squeezed horizontally to fit, so it is"
+            "\nfor looking at rather than playing in."
+            "\n\nWipe cuts a single frame at the split and resamples nothing, so the picture"
+            "\nis the right shape and can be played normally. Drag the split below; it is a"
+            "\nstored setting and stays put once the menu is closed."
+            "\n\nNeither needs the menu open to keep working. A hairline marks the join.",
+            u8"\u5C06\u6A21\u578B\u5904\u7406\u4E0E\u672A\u5904\u7406\u753B\u9762\u540C\u65F6\u663E\u793A\uFF0C\u65B9\u4FBF\u5BF9\u6BD4\u3002"
+            u8"\n\n\u5E76\u6392\u4F1A\u5C06\u539F\u59CB\u753B\u9762\u653E\u5728\u5DE6\u534A\u3001\u4FEE\u6539\u540E\u753B\u9762\u653E\u5728\u53F3\u534A\uFF0C\u9002\u5408\u89C2\u5BDF\u800C\u4E0D\u9002\u5408\u6B63\u5E38\u6E38\u620F\u3002"
+            u8"\n\n\u64E6\u9664\u6A21\u5F0F\u5728\u5206\u754C\u5904\u663E\u793A\u539F\u59CB\u548C\u4FEE\u6539\u540E\u753B\u9762\uFF0C\u4E0D\u6539\u53D8\u6BD4\u4F8B\uFF0C\u53EF\u62D6\u52A8\u4E0B\u65B9\u5206\u754C\u3002\u9690\u85CF\u83DC\u5355\u540E\u4ECD\u7136\u751F\u6548."));
 
         if (compare != 0)
         {
@@ -1746,11 +1927,13 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Checkbox(MENU_TEXT("Label the sides", u8"\u6807\u8BB0\u4E24\u4FA7"), &tags))
                 config->DlssNrCompareTags = tags;
 
-            HelpMarker("Writes which side is which onto the frame itself, so a screenshot still"
-                           "\nsays so after it has left this machine. Drawn into the picture's own"
-                           "\nplane: in the wipe the split reveals and hides the label exactly as it"
-                           "\ndoes the images, and there is nothing to drag. Swap sides moves the"
-                           "\nlabels with their pictures.");
+            HelpMarker(MENU_TEXT(
+                "Writes which side is which onto the frame itself, so a screenshot still"
+                "\nsays so after it has left this machine. Drawn into the picture's own"
+                "\nplane: in the wipe the split reveals and hides the label exactly as it"
+                "\ndoes the images, and there is nothing to drag. Swap sides moves the"
+                "\nlabels with their pictures.",
+                u8"\u5C06\u5DE6\u53F3\u4FA7\u6807\u8BB0\u76F4\u63A5\u5199\u5165\u753B\u9762\uFF0C\u622A\u56FE\u65F6\u4ECD\u80FD\u770B\u51FA\u54EA\u4E00\u4FA7\u662F\u539F\u59CB\u3001\u54EA\u4E00\u4FA7\u662F\u4FEE\u6539\u540E\u3002\u6362\u4FA7\u65F6\u6807\u7B7E\u4F1A\u4E0E\u56FE\u50CF\u4E00\u8D77\u79FB\u52A8."));
 
             if (tags)
             {
@@ -1760,11 +1943,13 @@ void RenderMenu(Config* config, float menuResScale)
                     config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
             }
 
-            HelpMarker("Puts the edited frame on the other side."
-                           "\n\nWorth doing once you have decided which you prefer: the eye is not"
-                           "\neven-handed about left and right, and a difference can read as an"
-                           "\nimprovement purely from where it sits. If the same side still wins after"
-                           "\nswapping, it is the pass you are seeing and not the placement.");
+            HelpMarker(MENU_TEXT(
+                "Puts the edited frame on the other side."
+                "\n\nWorth doing once you have decided which you prefer: the eye is not"
+                "\neven-handed about left and right, and a difference can read as an"
+                "\nimprovement purely from where it sits. If the same side still wins after"
+                "\nswapping, it is the pass you are seeing and not the placement.",
+                u8"\u5C06\u4FEE\u6539\u540E\u7684\u753B\u9762\u653E\u5230\u53E6\u4E00\u4FA7\u3002\u5DE6\u53F3\u4F4D\u7F6E\u4F1A\u5F71\u54CD\u4E3B\u89C2\u5224\u65AD\uFF0C\u5EFA\u8BAE\u786E\u5B9A\u6548\u679C\u540E\u518D\u6362\u4FA7\u9A8C\u8BC1\u3002\u82E5\u6362\u4FA7\u540E\u540C\u4E00\u4FA7\u4ECD\u66F4\u597D\uFF0C\u8BF4\u660E\u662F\u5904\u7406\u6548\u679C\u800C\u4E0D\u662F\u4F4D\u7F6E\u9020\u6210\u7684\u9519\u89C9."));
         }
 
         if (compare == 1)
@@ -1773,12 +1958,14 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::SliderFloat(MENU_TEXT("Zoom", u8"\u7F29\u653E"), &zoom, 1.0f, 2.0f, "%.2f"))
                 config->DlssNrCompareZoom = std::clamp(zoom, 1.0f, 2.0f);
 
-            HelpMarker("How much of the frame each half shows."
-                           "\n\nA half is half as wide as the frame and just as tall, so the frame"
-                           "\ncannot fill it and keep its shape."
-                           "\n\nAt 1 the whole frame is there at its right proportions, with bars above"
-                           "\nand below. At 2 the half is filled and the sides are cropped away"
-                           "\ninstead. Anything between trades one for the other.");
+            HelpMarker(MENU_TEXT(
+                "How much of the frame each half shows."
+                "\n\nA half is half as wide as the frame and just as tall, so the frame"
+                "\ncannot fill it and keep its shape."
+                "\n\nAt 1 the whole frame is there at its right proportions, with bars above"
+                "\nand below. At 2 the half is filled and the sides are cropped away"
+                "\ninstead. Anything between trades one for the other.",
+                u8"\u8C03\u6574\u5E76\u6392\u6A21\u5F0F\u4E2D\u6BCF\u4E00\u534A\u663E\u793A\u7684\u753B\u9762\u8303\u56F4\u3002\u7F29\u653E\u4E3A 1 \u663E\u793A\u5B8C\u6574\u753B\u9762\uFF0C\u4FDD\u6301\u6BD4\u4F8B\u5E76\u7559\u9ED1\u8FB9\uFF1B2 \u4F1A\u586B\u6EE1\u534A\u5C4F\u4F46\u88C1\u6389\u4E24\u4FA7\u3002"));
         }
 
         if (compare == 2)
@@ -1787,8 +1974,10 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::SliderFloat(MENU_TEXT("Split", u8"\u5206\u5272\u4F4D\u7F6E"), &split, 0.0f, 1.0f, "%.2f"))
                 config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
 
-            HelpMarker("Where the wipe cuts. Left of it is the frame as the upscaler produced it,"
-                           "\nright of it is the frame the model edited.");
+            HelpMarker(MENU_TEXT(
+                "Where the wipe cuts. Left of it is the frame as the upscaler produced it,"
+                "\nright of it is the frame the model edited.",
+                u8"\u8BBE\u7F6E\u64E6\u9664\u5206\u754C\u4F4D\u7F6E\u3002\u5DE6\u4FA7\u662F\u653E\u5927\u5668\u8F93\u51FA\uFF0C\u53F3\u4FA7\u662F\u6A21\u578B\u4FEE\u6539\u540E\u7684\u753B\u9762."));
         }
 
         static const char* debugNames[] = {
@@ -1802,10 +1991,13 @@ void RenderMenu(Config* config, float menuResScale)
                          IM_ARRAYSIZE(debugNames)))
             config->DlssNrDebugView = (uint32_t) debugView;
 
-        HelpMarker("Proxy is the picture handed to the model -- if that looks wrong, the white point"
-                       "\nis wrong and nothing downstream can be judged."
-                       "\n\nDifference shows what the model actually changed, amplified twenty times and"
-                       "\ncentred on grey. A flat grey frame there means it is doing nothing.");
+        HelpMarker(MENU_TEXT(
+            "Proxy is the picture handed to the model -- if that looks wrong, the white point"
+            "\nis wrong and nothing downstream can be judged."
+            "\n\nDifference shows what the model actually changed, amplified twenty times and"
+            "\ncentred on grey. A flat grey frame there means it is doing nothing.",
+            u8"Proxy \u662F\u4F20\u7ED9\u6A21\u578B\u7684\u56FE\u50CF\uFF1B\u5982\u679C\u5B83\u4E0D\u6B63\u786E\uFF0C\u5E94\u5148\u68C0\u67E5\u767D\u70B9\uFF0C\u4E4B\u540E\u7684\u7ED3\u679C\u90FD\u65E0\u6CD5\u5224\u65AD\u3002"
+            u8"\n\n\u5DEE\u5F02\u89C6\u56FE\u5C55\u793A\u6A21\u578B\u5B9E\u9645\u6539\u53D8\u7684\u5185\u5BB9\uFF0C\u5DF2\u653E\u5927 20 \u500D\u5E76\u4EE5\u7070\u8272\u4E3A\u4E2D\u5FC3\u3002\u5982\u679C\u662F\u5E73\u5747\u7070\u8272\uFF0C\u8BF4\u660E\u6A21\u578B\u51E0\u4E4E\u6CA1\u6709\u4FEE\u6539."));
 
         ImGui::PopItemWidth();
     }
