@@ -300,6 +300,44 @@ float3 SrgbToLinear(float3 v)
     return lerp(v / 12.92, pow((v + 0.055) / 1.055, 2.4), step(0.04045, v));
 }
 
+float3 DecodeProxySample(float3 value)
+{
+    return gPassthrough != 0 ? value : SrgbToLinear(value);
+}
+
+// Return only the local detail the model added over the proxy.  Comparing the complete model and
+// proxy pictures directly makes a smooth grade look like detail; comparing their high-pass portions
+// leaves the grade behind and keeps the slider useful for the thing this pass is meant to synthesize.
+// The taps follow each texture's own texel size, so the same code remains meaningful for reduced and
+// super-native working scales.
+float3 ModelDetailResidualAt(float2 uvq)
+{
+    uint sourceW, sourceH, modelW, modelH;
+    gSource.GetDimensions(sourceW, sourceH);
+    gModel.GetDimensions(modelW, modelH);
+
+    const float2 sourceTexel = float2(1.0 / max((float) sourceW, 1.0),
+                                      1.0 / max((float) sourceH, 1.0));
+    const float2 modelTexel = float2(1.0 / max((float) modelW, 1.0),
+                                     1.0 / max((float) modelH, 1.0));
+
+    const float3 proxy = DecodeProxySample(gSource.SampleLevel(gLinear, uvq, 0).rgb);
+    const float3 model = DecodeProxySample(gModel.SampleLevel(gLinear, uvq, 0).rgb);
+
+    const float3 proxyBlur =
+        (DecodeProxySample(gSource.SampleLevel(gLinear, uvq + float2(sourceTexel.x, 0.0), 0).rgb) +
+         DecodeProxySample(gSource.SampleLevel(gLinear, uvq - float2(sourceTexel.x, 0.0), 0).rgb) +
+         DecodeProxySample(gSource.SampleLevel(gLinear, uvq + float2(0.0, sourceTexel.y), 0).rgb) +
+         DecodeProxySample(gSource.SampleLevel(gLinear, uvq - float2(0.0, sourceTexel.y), 0).rgb)) * 0.25;
+    const float3 modelBlur =
+        (DecodeProxySample(gModel.SampleLevel(gLinear, uvq + float2(modelTexel.x, 0.0), 0).rgb) +
+         DecodeProxySample(gModel.SampleLevel(gLinear, uvq - float2(modelTexel.x, 0.0), 0).rgb) +
+         DecodeProxySample(gModel.SampleLevel(gLinear, uvq + float2(0.0, modelTexel.y), 0).rgb) +
+         DecodeProxySample(gModel.SampleLevel(gLinear, uvq - float2(0.0, modelTexel.y), 0).rgb)) * 0.25;
+
+    return SanitizeFinite3((model - modelBlur) - (proxy - proxyBlur), 0.0);
+}
+
 // The edit at an arbitrary position, exactly as the resolve computes its own.
 float3 EditAt(float2 uvq)
 {
@@ -768,8 +806,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             display = NeutwoEncode(normalized);    // 1 composed, 2 replace -- both the full Neutwo proxy
 
         // The reversible proxy forces opaque alpha -- feature 18 expects an opaque colour input, and
-        // the frame's own alpha is not part of what the model reads. The knee path keeps the frame's
-        // alpha, so the default stays byte-identical.
+        // the frame's own alpha is not part of what the model reads. The conservative soft-knee path
+        // keeps the frame's alpha; reversible proxy modes use opaque alpha.
         float alpha = gReversibleMode != 0 ? 1.0 : source.a;
 
         gTarget[id.xy] = float4(LinearToSrgb(display), alpha);
@@ -945,6 +983,25 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         // At the same rate there is no residual to carry: the model's own picture is already at the
         // frame's resolution, and P + (m - p) collapses to m exactly.
         model = CubeScaleResidual(fullProxy, fullProxy + edit);
+    }
+
+    // TransferStrength is also the user-facing detail response.  At 1 the model's complete answer
+    // is used once, as before.  Above 1, add only the high-frequency part that differs from the proxy;
+    // do not amplify the model's broad colour/tone decision again.  The energy cap prevents a single
+    // unstable model pixel from becoming a bright speck, while still making genuine edges and texture
+    // materially easier to see.  Pure replace modes stay untouched because they are already the raw
+    // model A/B reference and are intentionally allowed to be more aggressive.
+    const float detailBoost = clamp(gTransferStrength - 1.0, 0.0, 1.0);
+    if (detailBoost > 0.0 && gReversibleMode != 2 && gReversibleMode != 4)
+    {
+        float3 detailResidual = ModelDetailResidualAt(cmpUv);
+        const float limit = 0.35 * max(length(model), 0.04);
+        const float energy = length(detailResidual);
+
+        if (energy > limit)
+            detailResidual *= limit / energy;
+
+        model = max(model + detailResidual * detailBoost, 0.0);
     }
 
     // The composition. The model's answer is not treated as a difference to add onto the frame -- it

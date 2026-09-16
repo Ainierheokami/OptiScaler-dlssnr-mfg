@@ -352,8 +352,8 @@ class Config
     CustomOptional<bool, NoDefault> DlssNrPass3AutoMask;
 
     // How much of the model's edit reaches the frame. Separated because detail synthesis is a luminance
-    // edit and any colour shift is usually the part you do not want, and allowed past 1.0 because
-    // exaggerating an edit is the only honest way to see whether there is one.
+    // edit and any colour shift is usually the part you do not want. Above 1.0 also exposes more of the
+    // model-vs-proxy high-frequency residual, making genuine reconstructed edges easier to inspect.
     CustomOptional<float> DlssNrTransferStrength { 1.0f };
     CustomOptional<float> DlssNrColourStrength { 1.0f };
     // Optional final chroma guard from the multi-pass DLSS-NR forks. Below 1.0 it is disabled; at
@@ -361,10 +361,11 @@ class Config
     // Luminance/detail is preserved, so this specifically targets hue and saturation drift.
     CustomOptional<float> DlssNrChromaGuard { 0.0f };
 
-    // The RenoDX reversible proxy mode. 0 = today's soft-knee encode + our composition (default,
-    // byte-identical); 1 = unclipped Neutwo proxy + our composition; 2 = Neutwo proxy + pure-inverse
-    // replace. An in-game A/B and a way back. Default 0 = byte-identical to before.
-    CustomOptional<uint32_t> DlssNrReversibleMode { 0 };
+    // The RenoDX reversible proxy mode. 0 = soft-knee encode + our composition; 1 = unclipped Neutwo
+    // proxy + our composition; 2 = Neutwo proxy + pure-inverse replace; 3 = hybrid proxy + composed.
+    // Hybrid keeps the soft-knee midtones while preserving highlight structure, so it is the stable
+    // detail-oriented default. Pure replace modes remain opt-in A/B references because they can flash.
+    CustomOptional<uint32_t> DlssNrReversibleMode { 3 };
 
     // Whether the model's edit is applied. Off keeps the pass running (so Hold frame works) but shows
     // the clean upscaler frame -- for A/B'ing NR on/off on a frozen frame. Default true.

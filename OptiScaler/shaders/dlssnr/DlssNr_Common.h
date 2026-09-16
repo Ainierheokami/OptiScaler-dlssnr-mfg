@@ -219,10 +219,10 @@ struct alignas(256) DlssNrConstants
     // is the user's own multiplier, which holds still while the meter works.
     float DebugScale;
 
-    // The reversible-proxy mode. 0 soft knee + our composition (default), 1 unclipped Neutwo proxy +
-    // our composition, 2 Neutwo proxy + pure-inverse replace (model's answer straight back, no
-    // composition). Trailing field, mirroring the shader's cbuffer, so the layout stays a flat run of
-    // 4-byte scalars that C++ and HLSL agree on.
+    // The reversible-proxy mode. 0 soft knee + our composition, 1 unclipped Neutwo proxy + our
+    // composition, 2 Neutwo proxy + pure-inverse replace, 3 hybrid proxy + composed (the stable
+    // detail-oriented default), and 4 hybrid proxy + pure-inverse replace. Trailing field, mirroring
+    // the shader's cbuffer, so the layout stays a flat run of 4-byte scalars that C++ and HLSL agree on.
     uint32_t ReversibleMode;
 
     // 0 = output the clean upscaler frame (the pass still runs, so Hold frame keeps a frozen frame

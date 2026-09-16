@@ -170,7 +170,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrTransferStrength = 1.0f;
     config->DlssNrColourStrength = 1.0f;
     config->DlssNrChromaGuard = 0.0f;
-    config->DlssNrReversibleMode = 0u;
+    config->DlssNrReversibleMode = 3u;
     config->DlssNrApplyModel = true;
     config->DlssNrHoldFrame = false;
     config->DlssNrMaxRatio = 2.0f;
@@ -886,16 +886,16 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::SmallButton(MENU_TEXT("Reset##detail", u8"\u91CD\u7F6E##detail")))
             config->DlssNrTransferStrength = 1.0f;
 
-        HelpMarker("How far the frame moves toward the model's picture."
+        HelpMarker("How far the frame moves toward the model's picture, and how strongly its local detail lands."
                        "\n\nThe model's answer is not added to the frame -- it is a complete picture of its"
                        "\nown, rescaled so its luminance sits where the original says it should. This"
                        "\nblends between the two, so both ends are real pictures and everything between"
                        "\nthem is one too."
                        "\n\n0 gives back exactly what the upscaler produced. 1 is the model's picture."
-                       "\n\nAbove 1 carries on past it in the same direction, which is not something the"
-                       "\nmodel asked for -- use it to see what it is doing, then come back down. This"
-                       "\nis the control to push if you want more effect: Intensity belongs to the model"
-                       "\nand it decides what to do with it.");
+                       "\n\nAbove 1 also boosts only the model-vs-proxy high-frequency residual, so edges and"
+                       "\ntexture become more visible without multiplying the broad colour grade. The residual"
+                       "\nis capped per pixel to avoid turning unstable model samples into flashing specks."
+                       "\n\nStart at 1.25; 1.5 is a stronger comparison. Intensity still controls the model itself.");
 
         float colour = config->DlssNrColourStrength.value_or_default();
         if (ImGui::SliderFloat(MENU_TEXT("Colour strength", u8"\u989C\u8272\u5F3A\u5EA6"), &colour, 0.0f, 4.0f,
@@ -949,16 +949,16 @@ void RenderMenu(Config* config, float menuResScale)
                          &reversible, reversibleNames, IM_ARRAYSIZE(reversibleNames)))
             config->DlssNrReversibleMode = (uint32_t) reversible;
         ResetOptionButton(MENU_TEXT("Reset##nr-reversible", u8"\u91CD\u7F6E##nr-reversible"),
-                          &config->DlssNrReversibleMode, 0u);
+                          &config->DlssNrReversibleMode, 3u);
 
         HelpMarker("What the model is shown, and how its answer comes back."
-                       "\n\nOff (soft knee): the default. It rolls highlights off so hard the model"
+                       "\n\nOff (soft knee): the conservative legacy path. It rolls highlights off so hard the model"
                        "\ncannot resolve detail in them -- fine in soft-lit scenes, weak in bright ones."
                        "\n\nNeutwo composed: an unclipped curve so the model sees highlight detail, then"
                        "\neverything above (Detail/Colour strength, highlight guard, palette). It wins in"
                        "\nbright scenes, but the curve compresses MIDTONES too, so in soft-lit content it"
                        "\ncan be worse than Off. It also shifts paper white -- re-check it when you switch."
-                       "\n\nHybrid composed: the best of both, and the one to use. Identity in the"
+                       "\n\nHybrid composed: the recommended stable detail path. Identity in the"
                        "\nmidtones -- as good as Off there -- and the unclipped roll only in the"
                        "\nhighlights, so it recovers the detail Off crushes without giving up the"
                        "\nmidtones Neutwo does. It barely shifts paper white."
