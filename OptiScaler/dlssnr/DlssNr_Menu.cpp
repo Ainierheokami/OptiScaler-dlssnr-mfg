@@ -110,6 +110,115 @@ static bool InheritedProfileCombo(const char* label, CustomOptional<uint32_t, No
     return true;
 }
 
+template <typename T, HasDefaultValue defaultState>
+static bool ResetOptionButton(const char* id, CustomOptional<T, defaultState>* option, const T& defaultValue)
+{
+    ImGui::SameLine();
+    if (!ImGui::SmallButton(id))
+        return false;
+
+    *option = defaultValue;
+    return true;
+}
+
+template <typename T>
+static bool ResetInheritedOptionButton(const char* id, CustomOptional<T, NoDefault>* option)
+{
+    ImGui::SameLine();
+    if (!ImGui::SmallButton(id))
+        return false;
+
+    *option = std::optional<T> {};
+    return true;
+}
+
+// Keep this alongside Config's global reset rather than relying on a partial set of UI defaults.
+// DLSS-NR has many experimental controls, several with inherited pass values; this gives players a
+// known, stable baseline without disturbing their upscaler, frame-generation, or game-specific setup.
+static void ResetDlssNrSettings(Config* config)
+{
+    config->DlssNrEnabled = false;
+    config->DlssNrSrPlacement = DlssNrStagePlacement::After;
+    config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
+    config->DlssNrRunBeforeSr = false;
+    config->DlssNrFinishedPicture = false;
+    config->DlssNrDeferredDlss = false;
+    config->DlssNrResidualAcrossRr = false;
+    config->DlssNrResidualAcrossRrBlend = 0.08f;
+    config->DlssNrResidualFg = false;
+    config->DlssNrPrecision = 0u;
+    config->DlssNrResidualFgApproxCamera = false;
+    config->DlssNrApplyAfterRR = false;
+    config->DlssNrRRPasses = 1u;
+    config->DlssNrRRWorkingScale = 0.5f;
+    config->DlssNrToggleKey = UnboundKey;
+    config->DlssNrPreset = 0u;
+    config->DlssNrIntensity = 1.0f;
+    config->DlssNrStyle = 0u;
+    config->DlssNrLocalStructure = 1.0f;
+    config->DlssNrLocalTone = 1.0f;
+    config->DlssNrSkinStructure = -1.0f;
+    config->DlssNrAutoMask = true;
+    config->DlssNrSkinProtection = false;
+    config->DlssNrSkinToneEnabled = true;
+    config->DlssNrSkinDetail = 1.0f;
+    config->DlssNrSkinColour = 1.0f;
+    config->DlssNrEnvironmentDetail = 1.0f;
+    config->DlssNrEnvironmentColour = 1.0f;
+    config->DlssNrShowSkinMask = false;
+    config->DlssNrTransferStrength = 1.0f;
+    config->DlssNrColourStrength = 1.0f;
+    config->DlssNrChromaGuard = 0.0f;
+    config->DlssNrReversibleMode = 0u;
+    config->DlssNrApplyModel = true;
+    config->DlssNrHoldFrame = false;
+    config->DlssNrMaxRatio = 2.0f;
+    config->DlssNrTransfer = 1u;
+    config->DlssNrWhitePointFromExposure = true;
+    config->DlssNrProbeD3D11 = false;
+    config->DlssNrDebugView = 0u;
+    config->DlssNrCompare = 0u;
+    config->DlssNrCompareSplit = 0.5f;
+    config->DlssNrCompareZoom = 1.0f;
+    config->DlssNrCompareSwap = false;
+    config->DlssNrCompareTags = false;
+    config->DlssNrTagScale = 1.5f;
+    config->DlssNrWorkingScale = 1.0f;
+    config->DlssNrScalingDownscaler = Scaler::Lanczos3;
+    config->DlssNrProxyProbe = false;
+    config->DlssNrUseProxy = false;
+    config->DlssNrScanExposure = false;
+    config->DlssNrWhitePointSource = 1u;
+    config->DlssNrScanMeter = false;
+    config->DlssNrScanAnchorValue = 0.0f;
+    config->DlssNrScanAnchorWhitePoint = 0.0f;
+    config->DlssNrScanAnchors = std::string {};
+    config->DlssNrScanInverted = false;
+    config->DlssNrWhitePointTrim = 1.0f;
+    config->DlssNrScanTrim = 1.0f;
+    config->DlssNrPasses = 1u;
+    config->DlssNrAutoCapture = true;
+    config->DlssNrWhitePointScale = 1.0f;
+
+    config->DlssNrPass2Preset = std::optional<uint32_t> {};
+    config->DlssNrPass2Style = std::optional<uint32_t> {};
+    config->DlssNrPass3Preset = std::optional<uint32_t> {};
+    config->DlssNrPass3Style = std::optional<uint32_t> {};
+    config->DlssNrPass2Intensity = std::optional<float> {};
+    config->DlssNrPass2LocalStructure = std::optional<float> {};
+    config->DlssNrPass2LocalTone = std::optional<float> {};
+    config->DlssNrPass2SkinStructure = std::optional<float> {};
+    config->DlssNrPass2AutoMask = std::optional<bool> {};
+    config->DlssNrPass3Intensity = std::optional<float> {};
+    config->DlssNrPass3LocalStructure = std::optional<float> {};
+    config->DlssNrPass3LocalTone = std::optional<float> {};
+    config->DlssNrPass3SkinStructure = std::optional<float> {};
+    config->DlssNrPass3AutoMask = std::optional<bool> {};
+
+    DlssNr::RetryAfterFailure();
+    DlssNr::RetryAfterFailureVk();
+}
+
 static const char* PipelineOrderChinese(bool beforeSr, bool afterFg)
 {
     if (beforeSr && afterFg)
@@ -135,6 +244,18 @@ void RenderMenu(Config* config, float menuResScale)
         bool enabled = config->DlssNrEnabled.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
             config->DlssNrEnabled = enabled;
+        ResetOptionButton(MENU_TEXT("Reset##nr-enabled", u8"\u91CD\u7F6E##nr-enabled"), &config->DlssNrEnabled, false);
+
+        ImGui::SameLine();
+        if (ImGui::SmallButton(MENU_TEXT("Restore DLSS-NR defaults##nr-all", u8"\u6062\u590D DLSS-NR \u9ED8\u8BA4##nr-all")))
+        {
+            ResetDlssNrSettings(config);
+            ImGuiToast resetNotice { ImGuiToastType::Info, 4000 };
+            resetNotice.setTitle(MENU_TEXT("DLSS-NR", u8"DLSS-NR"));
+            resetNotice.setContent(MENU_TEXT("DLSS-NR settings restored to stable defaults.",
+                                             u8"DLSS-NR \u8BBE\u7F6E\u5DF2\u6062\u590D\u4E3A\u7A33\u5B9A\u9ED8\u8BA4\u503C\u3002"));
+            ImGui::InsertNotification(resetNotice);
+        }
 
         HelpMarker(MENU_TEXT("Synthesises detail in the upscaler's frame, before frame generation sees it."
                              "\n\nNeeds two similarly named files beside OptiScaler, one character apart:"
@@ -164,6 +285,8 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
+        ResetOptionButton(MENU_TEXT("Reset##nr-finished", u8"\u91CD\u7F6E##nr-finished"),
+                          &config->DlssNrFinishedPicture, false);
         ImGui::EndDisabled();
         HelpMarker(MENU_TEXT(
             "Apply NR after the game has finished its lighting and effects. This may help with green noise.\n"
@@ -196,6 +319,14 @@ void RenderMenu(Config* config, float menuResScale)
             config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
             config->DlssNrRunBeforeSr = beforeSr;
             config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
+        }
+        if (ResetOptionButton(MENU_TEXT("Reset##nr-pipeline", u8"\u91CD\u7F6E##nr-pipeline"),
+                              &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
+        {
+            config->DlssNrRunBeforeSr = false;
+            config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
@@ -292,6 +423,8 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Combo(MENU_TEXT("Model precision", u8"\u6A21\u578B\u7CBE\u5EA6"), &precisionChoice, precisions,
                          IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
+        ResetOptionButton(MENU_TEXT("Reset##nr-precision", u8"\u91CD\u7F6E##nr-precision"),
+                          &config->DlssNrPrecision, 0u);
         if (precisionChoice == 1)
             HelpMarker(MENU_TEXT("VERY minor improvements on Blackwell.",
                                  u8"Blackwell\uff08RTX 50 \u7cfb\u5217\uff09\u4e0a\u4ec5\u6709\u6781\u5c0f\u6539\u8fdb\u3002"));
@@ -314,6 +447,9 @@ void RenderMenu(Config* config, float menuResScale)
             config->DlssNrWorkingScale = std::clamp(pendingScale, 25, 200) / 100.0f;
             pendingScale = -1;
         }
+        if (ResetOptionButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale"),
+                              &config->DlssNrWorkingScale, 1.0f))
+            pendingScale = -1;
         HelpMarker(MENU_TEXT("100% runs at native resolution. Lower values reduce model cost; values above 100% supersample. Only the model's contribution is resized; the game's frame remains full size.",
                              u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"));
 
@@ -322,7 +458,12 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
                              (int) DlssNr::MaxPassCount, passes == 1 ? "%d" : "%dx model cost"))
             config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
+        ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"), &config->DlssNrPasses, 1u);
         ImGui::EndDisabled();
+        if (nativeVulkan)
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                "Vulkan multi-pass is not implemented yet: the native path deliberately runs one model evaluation only.",
+                u8"Vulkan \u591A pass \u5C1A\u672A\u5B9E\u73B0\uFF1B\u539F\u751F\u8DEF\u5F84\u4F1A\u523B\u610F\u4EC5\u8FD0\u884C 1 \u6B21\u6A21\u578B\u8BC4\u4F30\u3002"));
         if (nativeVulkan)
             ImGui::TextWrapped("%s", MENU_TEXT("Native Vulkan currently runs one NR pass; multipass is available on DX12.",
                                                 u8"\u539f\u751f Vulkan \u5f53\u524d\u53ea\u8fd0\u884c 1 \u6b21 NR\uff1bDX12 \u652f\u6301\u591a\u6b21\u6570\u3002"));
@@ -337,6 +478,8 @@ void RenderMenu(Config* config, float menuResScale)
                                            u8"SR \u524D\u751F\u6210\uFF0CSR \u540E\u5E94\u7528\uFF08DLSS\uFF09"),
                                 &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
+            ResetOptionButton(MENU_TEXT("Reset##nr-deferred", u8"\u91CD\u7F6E##nr-deferred"),
+                              &config->DlssNrDeferredDlss, false);
             ImGui::EndDisabled();
             HelpMarker(MENU_TEXT("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
                                  "\na private DLSS SR feature upscales its signed contribution for application after SR."
@@ -360,6 +503,8 @@ void RenderMenu(Config* config, float menuResScale)
                                            u8"\u6BCF\u9694\u4E00\u5E27\u8FDB\u884C NR\uFF08NVIDIA FG\uFF0C\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualFg))
                 config->DlssNrResidualFg = residualFg;
+            ResetOptionButton(MENU_TEXT("Reset##nr-residual-fg", u8"\u91CD\u7F6E##nr-residual-fg"),
+                              &config->DlssNrResidualFg, false);
             HelpMarker(MENU_TEXT("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
                                  "\nBuffers the matching clean SR image and residual by one rendered frame."
                                  "\nWARNING: later game effects may still use newer-frame data; motion blur,"
@@ -397,6 +542,8 @@ void RenderMenu(Config* config, float menuResScale)
                                        u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
                             &afterRR))
             config->DlssNrApplyAfterRR = afterRR;
+        ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
+                          &config->DlssNrApplyAfterRR, false);
         HelpMarker(MENU_TEXT("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
                              "\nfirst; NR then processes its output before frame generation."
                              "\nThis does not add RR to games without the required rendering buffers."
@@ -410,10 +557,14 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", u8"RR \u540E NR \u6B21\u6570"), &rrPasses, 1,
                              (int) MaxPassCount))
             config->DlssNrRRPasses = (unsigned int) rrPasses;
+        ResetOptionButton(MENU_TEXT("Reset##nr-rr-passes", u8"\u91CD\u7F6E##nr-rr-passes"),
+                          &config->DlssNrRRPasses, 1u);
         float rrScale = config->DlssNrRRWorkingScale.value_or_default();
         if (ImGui::SliderFloat(MENU_TEXT("NR model scale after RR", u8"RR \u540E NR \u6A21\u578B\u6BD4\u4F8B"), &rrScale, 0.25f, 2.0f,
                                "%.2fx"))
             config->DlssNrRRWorkingScale = rrScale;
+        ResetOptionButton(MENU_TEXT("Reset##nr-rr-scale", u8"\u91CD\u7F6E##nr-rr-scale"),
+                          &config->DlssNrRRWorkingScale, 0.5f);
         HelpMarker("Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
                    "\nRR itself remains full quality. The NR edit is resized for final composition."
                    "\nPasses 2 and 3 use the same per-pass model profiles as the SR path.");
@@ -426,6 +577,8 @@ void RenderMenu(Config* config, float menuResScale)
         bool applyModel = config->DlssNrApplyModel.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B"), &applyModel))
             config->DlssNrApplyModel = applyModel;
+        ResetOptionButton(MENU_TEXT("Reset##nr-apply-model", u8"\u91CD\u7F6E##nr-apply-model"),
+                          &config->DlssNrApplyModel, true);
 
         HelpMarker("Whether the model's edit is applied. Off shows the clean upscaler frame while the"
                        "\npass keeps running -- so with Hold frame (under Compare) you can freeze a"
@@ -437,6 +590,8 @@ void RenderMenu(Config* config, float menuResScale)
             bool autoCapture = config->DlssNrAutoCapture.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
                 config->DlssNrAutoCapture = autoCapture;
+            ResetOptionButton(MENU_TEXT("Reset##nr-auto-capture", u8"\u91CD\u7F6E##nr-auto-capture"),
+                              &config->DlssNrAutoCapture, true);
             HelpMarker("After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.");
 
             if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
@@ -450,14 +605,20 @@ void RenderMenu(Config* config, float menuResScale)
             bool scanExposure = config->DlssNrScanExposure.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
                 config->DlssNrScanExposure = scanExposure;
+            ResetOptionButton(MENU_TEXT("Reset##nr-scan", u8"\u91CD\u7F6E##nr-scan"),
+                              &config->DlssNrScanExposure, false);
             HelpMarker("Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.");
 
             bool useProxy = config->DlssNrUseProxy.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
                 config->DlssNrUseProxy = useProxy;
+            ResetOptionButton(MENU_TEXT("Reset##nr-proxy", u8"\u91CD\u7F6E##nr-proxy"),
+                              &config->DlssNrUseProxy, false);
             bool proxyProbe = config->DlssNrProxyProbe.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
                 config->DlssNrProxyProbe = proxyProbe;
+            ResetOptionButton(MENU_TEXT("Reset##nr-proxy-probe", u8"\u91CD\u7F6E##nr-proxy-probe"),
+                              &config->DlssNrProxyProbe, false);
 
             bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
@@ -640,6 +801,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Combo(MENU_TEXT("Downscaler (NR)", u8"NR \u4E0B\u91C7\u6837\u5668"), &ds, dsNames,
                              IM_ARRAYSIZE(dsNames)))
                 config->DlssNrScalingDownscaler = (Scaler) ds;
+            ResetOptionButton(MENU_TEXT("Reset##nr-downscaler", u8"\u91CD\u7F6E##nr-downscaler"),
+                              &config->DlssNrScalingDownscaler, Scaler::Lanczos3);
 
             HelpMarker("The filter that averages the model's above-native answer back to display size --"
                            "\nthis is what turns supersampling into LESS noise rather than more. Sharper"
@@ -676,6 +839,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Combo(MENU_TEXT("Enlargement", u8"\u653E\u5927\u65B9\u5F0F"), &enlarge, enlargeNames,
                              IM_ARRAYSIZE(enlargeNames)))
                 config->DlssNrTransfer = (uint32_t) enlarge;
+            ResetOptionButton(MENU_TEXT("Reset##nr-enlargement", u8"\u91CD\u7F6E##nr-enlargement"),
+                              &config->DlssNrTransfer, 1u);
 
             if (!reduced)
                 ImGui::EndDisabled();
@@ -767,6 +932,8 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Combo(MENU_TEXT("Reversible proxy (experimental)", u8"\u53EF\u9006\u4EE3\u7406\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                          &reversible, reversibleNames, IM_ARRAYSIZE(reversibleNames)))
             config->DlssNrReversibleMode = (uint32_t) reversible;
+        ResetOptionButton(MENU_TEXT("Reset##nr-reversible", u8"\u91CD\u7F6E##nr-reversible"),
+                          &config->DlssNrReversibleMode, 0u);
 
         HelpMarker("What the model is shown, and how its answer comes back."
                        "\n\nOff (soft knee): the default. It rolls highlights off so hard the model"
@@ -808,6 +975,8 @@ void RenderMenu(Config* config, float menuResScale)
             int style = (int) std::min(config->DlssNrStyle.value_or_default(), 2u);
             if (ImGui::Combo(MENU_TEXT("Style", u8"\u98CE\u683C"), &style, styles, IM_ARRAYSIZE(styles)))
                 config->DlssNrStyle = (uint32_t) style;
+            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-style", u8"\u91CD\u7F6E##nr-pass1-style"),
+                              &config->DlssNrStyle, 0u);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrIntensity, 0.0f, 2.0f, 1.0f);
             DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
             DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
@@ -829,6 +998,8 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
                                                u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
             InheritedProfileCombo(MENU_TEXT("Style", u8"\u98CE\u683C"), &config->DlssNrPass2Style, inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-style", u8"\u91CD\u7F6E##nr-pass2-style"),
+                                       &config->DlssNrPass2Style);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass2Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
             DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrPass2LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
             DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrPass2LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
@@ -847,6 +1018,8 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
                                                u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
             InheritedProfileCombo(MENU_TEXT("Style", u8"\u98CE\u683C"), &config->DlssNrPass3Style, inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-style", u8"\u91CD\u7F6E##nr-pass3-style"),
+                                       &config->DlssNrPass3Style);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass3Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
             DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrPass3LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
             DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrPass3LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
@@ -875,8 +1048,14 @@ void RenderMenu(Config* config, float menuResScale)
             int preset = (int) std::min(config->DlssNrPreset.value_or_default(), 3u);
             if (ImGui::Combo(MENU_TEXT("Pass 1 preset hint", u8"\u7B2C 1 \u6B21\u9884\u8BBE\u63D0\u793A"), &preset, presets, IM_ARRAYSIZE(presets)))
                 config->DlssNrPreset = (uint32_t) preset;
+            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-preset", u8"\u91CD\u7F6E##nr-pass1-preset"),
+                              &config->DlssNrPreset, 0u);
             InheritedProfileCombo(MENU_TEXT("Pass 2 preset hint", u8"\u7B2C 2 \u6B21\u9884\u8BBE\u63D0\u793A"), &config->DlssNrPass2Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-preset", u8"\u91CD\u7F6E##nr-pass2-preset"),
+                                       &config->DlssNrPass2Preset);
             InheritedProfileCombo(MENU_TEXT("Pass 3 preset hint", u8"\u7B2C 3 \u6B21\u9884\u8BBE\u63D0\u793A"), &config->DlssNrPass3Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-preset", u8"\u91CD\u7F6E##nr-pass3-preset"),
+                                       &config->DlssNrPass3Preset);
             ImGui::TreePop();
         }
         ImGui::EndDisabled();
@@ -970,6 +1149,8 @@ void RenderMenu(Config* config, float menuResScale)
                 // it here is the whole of switching it on -- there is no second flag to keep in
                 // step, and so no way for the two to disagree.
             }
+            ResetOptionButton(MENU_TEXT("Reset##nr-white-point-source", u8"\u91CD\u7F6E##nr-white-point-source"),
+                              &config->DlssNrWhitePointSource, 1u);
 
             HelpMarker("Where the number that divides the frame comes from."
                            "\n\nPaper white only -- the slider below and nothing else. Right for a"

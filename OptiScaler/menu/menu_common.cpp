@@ -7477,6 +7477,11 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
         if (ImGui::Button(MENU_TEXT("Confirm reset", u8"\u786E\u5B9A\u91CD\u7F6E")))
         {
             const bool saved = config->ResetAllSettings();
+            // Most startup-only hooks still need a restart, but the neural-rendering feature can
+            // discard its session failure latch immediately. Without this, Reset all appeared to
+            // do nothing when the menu was still showing the previous NR failure state.
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
             _selectedScale = 0;
             ApplyThemeStyle();
 
