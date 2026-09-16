@@ -481,6 +481,7 @@ bool DLSSG_Dx12::Dispatch()
                 LOG_WARN("DLSSG: provider rejected {}x MFG twice ({}); falling back to native x2.",
                          _framesToInterpolate + 1, magic_enum::enum_name(dlssgSetOptionsResult));
                 _framesToInterpolate = 1;
+                options.mode = sl::DLSSGMode::eOn;
                 options.numFramesToGenerate = 1;
                 dlssgSetOptionsResult = StreamlineProxy::DLSSGSetOptions()(viewport, options);
             }
@@ -489,6 +490,12 @@ bool DLSSG_Dx12::Dispatch()
         if (dlssgSetOptionsResult != sl::Result::eOk)
         {
             LOG_ERROR("Couldn't set DLSSG options, error: {}", magic_enum::enum_name(dlssgSetOptionsResult));
+        }
+        else
+        {
+            // Keep the status shown by the overlay in sync for the standalone OptiFG path,
+            // which calls the provider directly and therefore bypasses the SetOptions hook.
+            state.dlssgLastSetMode = options.mode;
         }
     }
 
@@ -687,6 +694,11 @@ bool DLSSG_Dx12::Dispatch()
         sl::DLSSGOptions dlssgCheckOptions {};
         if (StreamlineProxy::DLSSGGetState()(viewport, dlssgCheckState, &dlssgCheckOptions) == sl::Result::eOk)
         {
+            if (!_supportsDMFG && dlssgCheckState.bIsDynamicMFGSupported == sl::Boolean::eTrue)
+            {
+                _supportsDMFG = true;
+                LOG_INFO("DLSSG_Dx12: provider reports Dynamic MFG support");
+            }
             if (dlssgCheckState.status != sl::DLSSGStatus::eOk)
             {
                 LOG_WARN("DLSSG status warning: 0x{:X}", (uint32_t) dlssgCheckState.status);

@@ -3643,36 +3643,50 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     ShowHelpMarker("Enables fast approximate hardware sampling on SM86 (RTX 30) for improved frametimes. Uncheck for exact output.");
                 }
 
-                if (state.dlssgGameDMFGSupported && config->FGOutput != FGOutput::DLSSG)
+                if (config->FGOutput != FGOutput::DLSSG)
                 {
-                    if (bool dynamicMFG = config->FGDLSSGOverrideForceDMFG.value_or_default();
-                        ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
+                    bool dynamicMFG = config->FGDLSSGOverrideForceDMFG.value_or_default();
+                    if (ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
                     {
                         config->FGDLSSGOverrideForceDMFG = dynamicMFG;
                         StreamlineHooks::updateDlssgOptions();
                     }
 
-                    ImGui::BeginDisabled(state.dlssgLastSetMode != sl::DLSSGMode::eDynamic);
-                    static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();
-                    ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0, 200, "%.0f");
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(MENU_TEXT("Reset##force-dynamic-mfg", u8"\u91CD\u7F6E##force-dynamic-mfg")))
+                    {
+                        dynamicMFG = false;
+                        config->FGDLSSGOverrideForceDMFG = false;
+                        StreamlineHooks::updateDlssgOptions();
+                    }
 
-                    ShowHelpMarker("An active limit of 0 means auto-detect the display refresh rate");
-
-                    if (ImGui::Button(MENU_AUTO("Apply Target")))
+                    ImGui::BeginDisabled(!dynamicMFG);
+                    float fpsTarget = std::clamp(config->FGDLSSGFramerateTargetDMFG.value_or_default(), 0.0f, 200.0f);
+                    if (ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0.0f, 200.0f, "%.0f"))
                     {
                         config->FGDLSSGFramerateTargetDMFG = fpsTarget;
                         StreamlineHooks::updateDlssgOptions();
                     }
 
-                    ImGui::SameLine(0.0f, 16.0f);
+                    ShowHelpMarker("An active limit of 0 means auto-detect the display refresh rate");
+
+                    ImGui::EndDisabled();
 
                     if (ImGui::Button(MENU_AUTO("Reset Target")))
                     {
                         fpsTarget = 0.0f;
                         config->FGDLSSGFramerateTargetDMFG.reset();
+                        StreamlineHooks::updateDlssgOptions();
                     }
 
-                    ImGui::EndDisabled();
+                    if (!state.dlssgGameDMFGSupported)
+                    {
+                        ImGui::TextDisabled("%s", MENU_AUTO("Dynamic MFG support is not reported yet; the setting will be applied when DLSS-G reports it."));
+                    }
+                    else if (dynamicMFG && state.dlssgLastSetMode != sl::DLSSGMode::eDynamic)
+                    {
+                        ImGui::TextDisabled("%s", MENU_AUTO("Dynamic mode will apply when the game enables DLSS-G."));
+                    }
                 }
             }
             else
@@ -4565,34 +4579,48 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             }
         }
 
-        if (fgOutput->GetDMFGSupport())
+        // Keep the controls visible as soon as OptiFG DLSS-G is selected. Capability can be
+        // reported one dispatch later, and hiding the checkbox until then makes a saved setting
+        // look non-interactive.
+        if (state.activeFgOutput == FGOutput::DLSSG)
         {
-            if (bool dynamicMFG = config->FGDLSSGForceDMFG.value_or_default();
-                ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
+            bool dynamicMFG = config->FGDLSSGForceDMFG.value_or_default();
+            if (ImGui::Checkbox(MENU_AUTO("Force Dynamic MFG"), &dynamicMFG))
             {
                 config->FGDLSSGForceDMFG = dynamicMFG;
+                // Re-evaluate the DLSS-G swapchain so the next dispatch sends eDynamic.
+                state.fgChanged = true;
+                LOG_DEBUG("DLSSG: Force Dynamic MFG {}", dynamicMFG ? "enabled" : "disabled");
             }
 
-            ImGui::BeginDisabled(!config->FGDLSSGForceDMFG.value_or_default());
-            static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();
-            ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0, 200, "%.0f");
+            ImGui::SameLine();
+            if (ImGui::SmallButton(MENU_TEXT("Reset##force-dynamic-mfg-optifg", u8"\u91CD\u7F6E##force-dynamic-mfg-optifg")))
+            {
+                dynamicMFG = false;
+                config->FGDLSSGForceDMFG = false;
+                state.fgChanged = true;
+            }
+
+            ImGui::BeginDisabled(!dynamicMFG);
+            float fpsTarget = std::clamp(config->FGDLSSGFramerateTargetDMFG.value_or_default(), 0.0f, 200.0f);
+            if (ImGui::SliderFloat(MENU_AUTO("DMFG FPS Target"), &fpsTarget, 0.0f, 200.0f, "%.0f"))
+                config->FGDLSSGFramerateTargetDMFG = fpsTarget;
 
             ShowHelpMarker("An active limit of 0 means auto-detect the display refresh rate");
 
-            if (ImGui::Button(MENU_AUTO("Apply Target")))
-            {
-                config->FGDLSSGFramerateTargetDMFG = fpsTarget;
-            }
-
-            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::EndDisabled();
 
             if (ImGui::Button(MENU_AUTO("Reset Target")))
             {
                 fpsTarget = 0.0f;
                 config->FGDLSSGFramerateTargetDMFG.reset();
+                state.fgChanged = true;
             }
 
-            ImGui::EndDisabled();
+            if (!fgOutput->GetDMFGSupport())
+            {
+                ImGui::TextDisabled("%s", MENU_AUTO("Dynamic MFG support has not been reported by the active provider yet."));
+            }
         }
 
         bool useGamesMarkers = config->FGDLSSGUseGamesReflexMarkers.value_or_default();

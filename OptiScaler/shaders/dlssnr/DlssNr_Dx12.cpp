@@ -3508,6 +3508,12 @@ bool ShouldRunAfterFG()
     if (!IsAfterFGConfigured())
         return false;
 
+    // Running one NR pass before SR/RR and another after FG is unsafe. Some games
+    // keep the generated image or its synchronization resources alive across the
+    // late pass, which can deadlock the present path or overwrite the frame.
+    if (ShouldRunBeforeSR())
+        return false;
+
     // The late pass runs on the native DX12 graphics queue. A D3D11/Vulkan bridge or a native
     // Vulkan upscaler cannot expose the generated swapchain image at this common Present seam, so
     // the configured request safely falls back to the normal pre-FG placement once the API is known.
@@ -3518,12 +3524,12 @@ bool ShouldRunAfterFG()
 
 bool ShouldRunAfterSRBeforeFG() { return !ShouldRunBeforeSR() && !ShouldRunAfterFG(); }
 
-bool UsesTwoNrPasses() { return ShouldRunBeforeSR() && ShouldRunAfterFG(); }
+// Kept as an API compatibility query for older callers. The unstable two-pass placement is
+// disabled; NR is selected at exactly one stage for the current frame-generation path.
+bool UsesTwoNrPasses() { return false; }
 
 const char* PipelineOrderDescription()
 {
-    if (UsesTwoNrPasses())
-        return "Original -> NR -> SR/RR -> FG -> NR";
     if (ShouldRunBeforeSR())
         return "Original -> NR -> SR/RR -> FG";
     if (ShouldRunAfterFG())

@@ -222,13 +222,11 @@ static void ResetDlssNrSettings(Config* config)
 
 static const char* PipelineOrderChinese(bool beforeSr, bool afterFg)
 {
-    if (beforeSr && afterFg)
-        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047\u0020\u2192\u0020\u004E\u0052");
     if (beforeSr)
-        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047");
+        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047");
     if (afterFg)
-        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u0046\u0047\u0020\u2192\u0020\u004E\u0052");
-    return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0046\u0047");
+        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u004E\u0052");
+    return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u004E\u0052\u0020\u2192\u0046\u0047");
 }
 
 void RenderMenu(Config* config, float menuResScale)
@@ -274,8 +272,12 @@ void RenderMenu(Config* config, float menuResScale)
                                 (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
         const bool nativeVulkan = State::Instance().api == API::Vulkan &&
                                   (activeFeature == nullptr || !activeFeature->IsWithDx12());
-        const bool afterFgConfigured = config->DlssNrFgPlacement.value_or_default() ==
-                                       DlssNrStagePlacement::After;
+        const bool beforeSrConfigured = ShouldRunBeforeSR();
+        // The pre-SR + after-FG combination is intentionally not exposed: it can deadlock
+        // the present path or overwrite the generated image in affected games.
+        const bool afterFgConfigured = !beforeSrConfigured &&
+                                       config->DlssNrFgPlacement.value_or_default() ==
+                                           DlssNrStagePlacement::After;
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
@@ -305,18 +307,17 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextWrapped("%s", DlssNr::FinishedPictureStatus().c_str());
         }
 
-        int pipelineChoice = ShouldRunBeforeSR() ? (afterFgConfigured ? 3 : 0) : (afterFgConfigured ? 2 : 1);
+        int pipelineChoice = beforeSrConfigured ? 0 : (afterFgConfigured ? 2 : 1);
         const char* pipelineChoices[] = {
             MENU_TEXT("NR -> SR/RR -> FG", u8"NR \u2192 SR/RR \u2192 FG"),
             MENU_TEXT("SR/RR -> NR -> FG", u8"SR/RR \u2192 NR \u2192 FG"),
-            MENU_TEXT("SR/RR -> FG -> NR (DX12)", u8"SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09"),
-            MENU_TEXT("NR -> SR/RR -> FG -> NR (DX12)", u8"NR \u2192 SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09")
+            MENU_TEXT("SR/RR -> FG -> NR (DX12)", u8"SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09")
         };
-        if (ImGui::Combo(MENU_TEXT("NR processing order", u8"NR \u5904\u7406\u987a\u5e8f"), &pipelineChoice,
+        if (ImGui::Combo(MENU_TEXT("NR processing order", u8"NR \u5904\u7406\u987A\u5E8F"), &pipelineChoice,
                          pipelineChoices, IM_ARRAYSIZE(pipelineChoices)))
         {
-            const bool beforeSr = pipelineChoice == 0 || pipelineChoice == 3;
-            const bool afterFg = pipelineChoice == 2 || pipelineChoice == 3;
+            const bool beforeSr = pipelineChoice == 0;
+            const bool afterFg = pipelineChoice == 2;
             config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
             config->DlssNrRunBeforeSr = beforeSr;
             config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
@@ -331,8 +332,8 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
-        HelpMarker(MENU_TEXT("Choose the complete order in one place. Native Vulkan pre-SR/RR requires FP16 input; other formats fall back to post-SR/RR NR. After-FG NR is supported only on native DX12. The two-NR option runs the model twice.",
-                             u8"\u5728\u6b64\u4e00\u6b21\u8bbe\u7f6e\u5b8c\u6574\u987a\u5e8f\u3002Vulkan SR/RR \u524d NR \u9700\u8981 FP16 \u8f93\u5165\uff0c\u5176\u4ed6\u683c\u5f0f\u4f1a\u56de\u9000\u5230 SR/RR \u540e NR\u3002FG \u540e NR \u4ec5\u652f\u6301\u539f\u751f DX12\u3002\u9009\u62e9 NR \u524d\u540e\u5404\u6267\u884c\u4e00\u6b21\u65f6\uff0c\u6a21\u578b\u4f1a\u8fd0\u884c\u4e24\u6b21\u3002"));
+        HelpMarker(MENU_TEXT("Choose the complete order in one place. Native Vulkan pre-SR/RR requires FP16 input; other formats fall back to post-SR/RR NR. After-FG NR is supported only on native DX12 and cannot be combined with pre-SR NR for stability.",
+                             u8"\u5728\u6B64\u4E00\u6B21\u8BBE\u7F6E\u5B8C\u6574\u987A\u5E8F\u3002Vulkan SR/RR \u524D NR \u9700\u8981 FP16 \u8F93\u5165\uFF0C\u5176\u4ED6\u683C\u5F0F\u4F1A\u56DE\u9000\u5230 SR/RR \u540E NR\u3002FG \u540E NR \u4EC5\u652F\u6301\u539F\u751F DX12\uFF0C\u4E14\u4E3A\u4E86\u7A33\u5B9A\u6027\u4E0D\u80FD\u4E0E SR \u524D NR \u540C\u65F6\u542F\u7528\u3002"));
 
         if (ImGui::TreeNode(MENU_TEXT("Advanced per-stage overrides", u8"\u9ad8\u7ea7\u5206\u9636\u6bb5\u8986\u76d6")))
         {
@@ -349,28 +350,38 @@ void RenderMenu(Config* config, float menuResScale)
             const auto placement = srPlacement == 0 ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
             config->DlssNrSrPlacement = placement;
             config->DlssNrRunBeforeSr = placement == DlssNrStagePlacement::Before;
+            if (placement == DlssNrStagePlacement::Before)
+                config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
         HelpMarker(MENU_TEXT("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and fallback for unsupported Vulkan input formats.",
                              u8"SR/RR \u524d\u5904\u7406\u53ef\u8ba9\u65f6\u57df\u653e\u5927\u5668\u7d2f\u79ef NR \u7ed3\u679c\u3002SR/RR \u540e\u662f\u7a33\u5b9a\u9ed8\u8ba4\u503c\uff0c\u4e5f\u662f Vulkan \u4e0d\u652f\u6301\u7684\u8f93\u5165\u683c\u5f0f\u7684\u56de\u9000\u4f4d\u7f6e\u3002"));
 
-        int fgPlacement = afterFgConfigured ? 1 : 0;
-        const char* fgPlacements[] = {
-            MENU_TEXT("Before FG (Original -> SR/RR -> NR -> FG)",
-                      u8"\u0046\u0047\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0046\u0047\uFF09"),
-            MENU_TEXT("After FG (Original -> SR/RR -> FG -> NR)",
-                      u8"\u0046\u0047\u540E\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u0020\u004E\u0052\uFF09")
-        };
-        if (ImGui::Combo(MENU_TEXT("NR placement relative to Frame Generation", u8"\u76F8\u5BF9\u4E8E\u5E27\u751F\u6210\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
-                         &fgPlacement, fgPlacements, IM_ARRAYSIZE(fgPlacements)))
+        if (beforeSrConfigured)
         {
-            config->DlssNrFgPlacement = fgPlacement == 1 ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
-            DlssNr::RetryAfterFailure();
-            DlssNr::RetryAfterFailureVk();
+            ImGui::TextDisabled("%s", MENU_TEXT("After-FG NR is hidden while pre-SR NR is enabled.",
+                                                  u8"\u542F\u7528 SR \u524D NR \u65F6\u5DF2\u9690\u85CF FG \u540E NR\u3002"));
         }
-        HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
-                             u8"FG \u540e\u5904\u7406\u662f\u771f\u6b63 Present \u524d\u7684\u6700\u540e\u4e00\u6b65\uff0c\u4ec5\u652f\u6301\u539f\u751f DX12\u3002\u5176\u4ed6 API \u4f1a\u56de\u9000\u5230 FG \u524d\u5904\u7406\u3002"));
+        else
+        {
+            int fgPlacement = afterFgConfigured ? 1 : 0;
+            const char* fgPlacements[] = {
+                MENU_TEXT("Before FG (Original -> SR/RR -> NR -> FG)",
+                          u8"\u0046\u0047\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0046\u0047\uFF09"),
+                MENU_TEXT("After FG (Original -> SR/RR -> FG -> NR)",
+                          u8"\u0046\u0047\u540E\uFF08\u539F\u59CB\u0020\u2192\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u004E\u0052\uFF09")
+            };
+            if (ImGui::Combo(MENU_TEXT("NR placement relative to Frame Generation", u8"\u76F8\u5BF9\u4E8E\u5E27\u751F\u6210\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
+                             &fgPlacement, fgPlacements, IM_ARRAYSIZE(fgPlacements)))
+            {
+                config->DlssNrFgPlacement = fgPlacement == 1 ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+                DlssNr::RetryAfterFailure();
+                DlssNr::RetryAfterFailureVk();
+            }
+            HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
+                                 u8"FG \u540E\u5904\u7406\u662F\u771F\u6B63 Present \u524D\u7684\u6700\u540E\u4E00\u6B65\uFF0C\u4EC5\u652F\u6301\u539F\u751F DX12\u3002\u5176\u4ED6 API \u4F1A\u56DE\u9000\u5230 FG \u524D\u5904\u7406\u3002"));
+        }
         ImGui::TreePop();
         }
 
@@ -458,7 +469,11 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
                              (int) DlssNr::MaxPassCount, passes == 1 ? "%d" : "%dx model cost"))
             config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
-        ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"), &config->DlssNrPasses, 1u);
+        if (ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"),
+                              &config->DlssNrPasses, 1u))
+            passes = 1;
+        const bool showPass2 = passes >= 2;
+        const bool showPass3 = passes >= 3;
         if (nativeVulkan)
             ImGui::TextWrapped(MENU_TEXT("Vulkan (experimental): last evaluated %u / requested %u passes.",
                 u8"Vulkan\uff08\u5b9e\u9a8c\u6027\uff09\uff1a\u6700\u8fd1\u6267\u884c %u / \u8bf7\u6c42 %u \u6b21\u3002"),
@@ -466,6 +481,11 @@ void RenderMenu(Config* config, float menuResScale)
         else
             HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
                                  u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
+
+        if (!showPass2)
+            ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));
+        else if (!showPass3)
+            ImGui::TextDisabled("%s", MENU_AUTO("Pass 3 controls appear when 3-pass mode is selected."));
 
         if (!finishedPicture)
         {
@@ -988,7 +1008,7 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TreePop();
         }
 
-        if (ImGui::TreeNodeEx(MENU_TEXT("Pass 2", u8"\u7B2C 2 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
+        if (showPass2 && ImGui::TreeNodeEx(MENU_TEXT("Pass 2", u8"\u7B2C 2 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
                                                u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
@@ -1008,7 +1028,7 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TreePop();
         }
 
-        if (ImGui::TreeNodeEx(MENU_TEXT("Pass 3", u8"\u7B2C 3 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
+        if (showPass3 && ImGui::TreeNodeEx(MENU_TEXT("Pass 3", u8"\u7B2C 3 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
                                                u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
@@ -1045,12 +1065,20 @@ void RenderMenu(Config* config, float menuResScale)
                 config->DlssNrPreset = (uint32_t) preset;
             ResetOptionButton(MENU_TEXT("Reset##nr-pass1-preset", u8"\u91CD\u7F6E##nr-pass1-preset"),
                               &config->DlssNrPreset, 0u);
-            InheritedProfileCombo(MENU_TEXT("Pass 2 preset hint", u8"\u7B2C 2 \u6B21\u9884\u8BBE\u63D0\u793A"), &config->DlssNrPass2Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-preset", u8"\u91CD\u7F6E##nr-pass2-preset"),
-                                       &config->DlssNrPass2Preset);
-            InheritedProfileCombo(MENU_TEXT("Pass 3 preset hint", u8"\u7B2C 3 \u6B21\u9884\u8BBE\u63D0\u793A"), &config->DlssNrPass3Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-preset", u8"\u91CD\u7F6E##nr-pass3-preset"),
-                                       &config->DlssNrPass3Preset);
+            if (showPass2)
+            {
+                InheritedProfileCombo(MENU_TEXT("Pass 2 preset hint", u8"\u7B2C 2 \u6B21\u9884\u8BBE\u63D0\u793A"),
+                                      &config->DlssNrPass2Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+                ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-preset", u8"\u91CD\u7F6E##nr-pass2-preset"),
+                                           &config->DlssNrPass2Preset);
+            }
+            if (showPass3)
+            {
+                InheritedProfileCombo(MENU_TEXT("Pass 3 preset hint", u8"\u7B2C 3 \u6B21\u9884\u8BBE\u63D0\u793A"),
+                                      &config->DlssNrPass3Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+                ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-preset", u8"\u91CD\u7F6E##nr-pass3-preset"),
+                                           &config->DlssNrPass3Preset);
+            }
             ImGui::TreePop();
         }
         ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to DX12 and native Vulkan. Vulkan creates independent temporal histories and waits for GPU creation completion. The driver-proxy backend remains single-pass.",

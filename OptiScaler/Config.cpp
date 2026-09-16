@@ -346,6 +346,17 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "FGPlacement"))
                 DlssNrFgPlacement.set_from_config(*placement);
+
+            // The pre-SR + after-FG combination executes the model on both sides of the
+            // temporal/upscaling and frame-generation boundaries. It is known to deadlock or
+            // overwrite the generated image in some games, so migrate old profiles to the safe
+            // single pre-FG pass instead of allowing a stale INI to re-enable it.
+            if (DlssNrSrPlacement.value_or_default() == DlssNrStagePlacement::Before &&
+                DlssNrFgPlacement.value_or_default() == DlssNrStagePlacement::After)
+            {
+                LOG_WARN("DLSS-NR: disabling unstable pre-SR + after-FG double pass from configuration");
+                DlssNrFgPlacement = DlssNrStagePlacement::Before;
+            }
             DlssNrFinishedPicture.set_from_config(readBool("DlssNr", "FinishedPicture"));
             DlssNrDeferredDlss.set_from_config(readBool("DlssNr", "DeferredDLSS"));
             DlssNrResidualAcrossRr.set_from_config(readBool("DlssNr", "ResidualAcrossRR"));

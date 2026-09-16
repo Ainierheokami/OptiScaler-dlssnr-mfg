@@ -225,8 +225,9 @@ enum class LowLatencyMode : uint32_t
 
 // DLSS-NR can be placed on either side of the two temporal stages that matter to it.
 // The pair is deliberately explicit instead of a single opaque pipeline number: it makes
-// configurations readable and lets the UI explain when selecting both "before" options means
-// one pass, while selecting NR after FG adds a second pass.
+// configurations readable and lets the UI explain the three supported single-pass placements.
+// The pre-SR plus after-FG combination is intentionally rejected because it can deadlock the
+// present path in affected games.
 enum class DlssNrStagePlacement : uint32_t
 {
     Before = 0,

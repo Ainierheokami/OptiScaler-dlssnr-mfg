@@ -1015,6 +1015,22 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
 
     auto& state = State::Instance();
 
+    // Some games call SetOptions before their first GetState. Probe the provider here as well,
+    // otherwise a valid Dynamic MFG setting is ignored for the first activation and the menu can
+    // remain stuck in the unsupported state for the whole session.
+    if (!state.dlssgGameDMFGSupported &&
+        Config::Instance()->FGDLSSGOverrideForceDMFG.value_or_default() && o_slDLSSGGetState != nullptr)
+    {
+        sl::DLSSGState capabilityState {};
+        sl::DLSSGOptions capabilityOptions {};
+        if (o_slDLSSGGetState(viewport, capabilityState, &capabilityOptions) == sl::Result::eOk)
+        {
+            state.dlssgGameDMFGSupported = capabilityState.bIsDynamicMFGSupported == sl::eTrue;
+            if (state.dlssgGameDMFGSupported)
+                LOG_INFO("DLSSG: provider reports Dynamic MFG support during SetOptions");
+        }
+    }
+
     // Disable game's DLSSG when we are trying to create our own instance of DLSSG
     if (!isOptiScalerSettingDLSSGOptions && state.activeFgInput != FGInput::DLSSG && state.activeFgOutput == FGOutput::DLSSG)
     {
@@ -1161,11 +1177,6 @@ sl::Result StreamlineHooks::hkslDLSSGGetState(const sl::ViewportHandle& viewport
 
         if (auto unlockedMax = GetEffectiveDlssgUnlockedMax(); unlockedMax > state.numFramesToGenerateMax)
             state.numFramesToGenerateMax = unlockedMax;
-    }
-
-    if (!State::Instance().dlssgGameDMFGSupported)
-    {
-        Config::Instance()->FGDLSSGOverrideForceDMFG.set_volatile_value(false);
     }
 
     auto& optiState = State::Instance();
