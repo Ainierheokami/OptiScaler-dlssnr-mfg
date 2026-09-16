@@ -13,6 +13,7 @@
 #include <menu/Localization.h>
 
 #include <imgui/imgui.h>
+#include <imgui/ImGuiNotify.hpp>
 
 #include <string>
 #include <unordered_map>
@@ -454,19 +455,14 @@ void RenderMenu(Config* config, float menuResScale)
                              u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"));
 
         int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
-        ImGui::BeginDisabled(nativeVulkan);
         if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
                              (int) DlssNr::MaxPassCount, passes == 1 ? "%d" : "%dx model cost"))
             config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
         ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"), &config->DlssNrPasses, 1u);
-        ImGui::EndDisabled();
         if (nativeVulkan)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", MENU_TEXT(
-                "Vulkan multi-pass is not implemented yet: the native path deliberately runs one model evaluation only.",
-                u8"Vulkan \u591A pass \u5C1A\u672A\u5B9E\u73B0\uFF1B\u539F\u751F\u8DEF\u5F84\u4F1A\u523B\u610F\u4EC5\u8FD0\u884C 1 \u6B21\u6A21\u578B\u8BC4\u4F30\u3002"));
-        if (nativeVulkan)
-            ImGui::TextWrapped("%s", MENU_TEXT("Native Vulkan currently runs one NR pass; multipass is available on DX12.",
-                                                u8"\u539f\u751f Vulkan \u5f53\u524d\u53ea\u8fd0\u884c 1 \u6b21 NR\uff1bDX12 \u652f\u6301\u591a\u6b21\u6570\u3002"));
+            ImGui::TextWrapped(MENU_TEXT("Vulkan (experimental): last evaluated %u / requested %u passes.",
+                u8"Vulkan\uff08\u5b9e\u9a8c\u6027\uff09\uff1a\u6700\u8fd1\u6267\u884c %u / \u8bf7\u6c42 %u \u6b21\u3002"),
+                DlssNr::ActivePassesVk(), config->DlssNrPasses.value_or_default());
         else
             HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
                                  u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
@@ -992,7 +988,6 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TreePop();
         }
 
-        ImGui::BeginDisabled(nativeVulkan);
         if (ImGui::TreeNodeEx(MENU_TEXT("Pass 2", u8"\u7B2C 2 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
@@ -1058,9 +1053,8 @@ void RenderMenu(Config* config, float menuResScale)
                                        &config->DlssNrPass3Preset);
             ImGui::TreePop();
         }
-        ImGui::EndDisabled();
-        ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to the DX12 multipass path, including NR after RR. Native Vulkan and the driver-proxy backend remain single-pass.",
-                                           u8"\u6BCF\u6B21\u8986\u76D6\u9002\u7528\u4E8E DX12 \u591A\u6B21\u6570\u8DEF\u5F84\uFF0C\u5305\u62EC RR \u540E\u7684 NR\u3002\u539F\u751F Vulkan \u548C\u9A71\u52A8\u4EE3\u7406\u540E\u7AEF\u4ECD\u4E3A\u5355\u6B21\u6570\u3002"));
+        ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to DX12 and native Vulkan. Vulkan creates independent temporal histories and waits for GPU creation completion. The driver-proxy backend remains single-pass.",
+            u8"\u6bcf\u6b21\u8986\u76d6\u9002\u7528\u4e8e DX12 \u548c\u539f\u751f Vulkan\u3002Vulkan \u4f7f\u7528\u72ec\u7acb\u65f6\u5e8f\u5386\u53f2\uff0c\u7b49\u5f85 GPU \u5b8c\u6210\u521b\u5efa\u540e\u542f\u7528\u3002\u9a71\u52a8\u4ee3\u7406\u540e\u7aef\u4ecd\u4e3a\u5355\u6b21\u6570\u3002"));
 
         ImGui::SeparatorText(MENU_TEXT("Colour", u8"\u989C\u8272"));
 

@@ -7,6 +7,7 @@
 #include <cfloat>
 
 #include <dlssnr/DlssNr.h>
+#include <dlssnr/DlssNrFeature_Vk.h>
 
 #include "input/input_system.h"
 

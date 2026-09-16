@@ -68,6 +68,10 @@ const char* WaitingReasonVk();
 // through yet" apart from "running", and the D3D12 counters say nothing about this path.
 unsigned long long FramesVk();
 
+// Model layers evaluated in the last successful callback. Newly-created features wait for a
+// GPU-written completion event, not a guessed number of CPU frames.
+unsigned int ActivePassesVk();
+
 // What the pass last cost on the GPU, in milliseconds, or nothing if it has not been measured yet.
 // A timestamp pair either side of the whole pass, read three frames later so the query is retired.
 std::optional<double> LastGpuTimeVk();

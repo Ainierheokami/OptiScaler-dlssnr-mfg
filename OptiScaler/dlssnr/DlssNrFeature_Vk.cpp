@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "DlssNrFeature_Vk.h"
+#include "DlssNrFeature_Dx12.h"
 
 #include <Config.h>
 #include <State.h>
@@ -12,6 +13,7 @@
 #include <shaders/output_scaling/OS_Vk.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -52,6 +54,69 @@ struct OwnedImage
     bool Valid() const { return image != VK_NULL_HANDLE && view != VK_NULL_HANDLE; }
 };
 
+struct NrPassTuning
+{
+    float intensity = 1.0f;
+    float structure = 1.0f;
+    float tone = 1.0f;
+    float skin = -1.0f;
+    bool autoMask = true;
+    bool operator==(const NrPassTuning&) const = default;
+};
+
+unsigned int PassPreset(const Config& cfg, unsigned int pass)
+{
+    const unsigned int base = std::min(cfg.DlssNrPreset.value_or_default(), 3u);
+    if (pass == 1 && cfg.DlssNrPass2Preset.has_value())
+        return std::min(cfg.DlssNrPass2Preset.value(), 3u);
+    if (pass == 2 && cfg.DlssNrPass3Preset.has_value())
+        return std::min(cfg.DlssNrPass3Preset.value(), 3u);
+    return base;
+}
+
+unsigned int PassStyle(const Config& cfg, unsigned int pass)
+{
+    const unsigned int base = std::min(cfg.DlssNrStyle.value_or_default(), 2u);
+    if (pass == 1 && cfg.DlssNrPass2Style.has_value())
+        return std::min(cfg.DlssNrPass2Style.value(), 2u);
+    if (pass == 2 && cfg.DlssNrPass3Style.has_value())
+        return std::min(cfg.DlssNrPass3Style.value(), 2u);
+    return base;
+}
+
+NrPassTuning PassTuning(const Config& cfg, unsigned int pass)
+{
+    NrPassTuning result { cfg.DlssNrIntensity.value_or_default(),
+                          cfg.DlssNrLocalStructure.value_or_default(),
+                          pass == 0 ? cfg.DlssNrLocalTone.value_or_default() : 0.0f,
+                          cfg.DlssNrSkinStructure.value_or_default(),
+                          cfg.DlssNrAutoMask.value_or_default() };
+    if (pass == 1)
+    {
+        if (cfg.DlssNrPass2Intensity.has_value()) result.intensity = cfg.DlssNrPass2Intensity.value();
+        if (cfg.DlssNrPass2LocalStructure.has_value()) result.structure = cfg.DlssNrPass2LocalStructure.value();
+        if (cfg.DlssNrPass2LocalTone.has_value()) result.tone = cfg.DlssNrPass2LocalTone.value();
+        if (cfg.DlssNrPass2SkinStructure.has_value()) result.skin = cfg.DlssNrPass2SkinStructure.value();
+        if (cfg.DlssNrPass2AutoMask.has_value()) result.autoMask = cfg.DlssNrPass2AutoMask.value();
+    }
+    else if (pass == 2)
+    {
+        if (cfg.DlssNrPass3Intensity.has_value()) result.intensity = cfg.DlssNrPass3Intensity.value();
+        if (cfg.DlssNrPass3LocalStructure.has_value()) result.structure = cfg.DlssNrPass3LocalStructure.value();
+        if (cfg.DlssNrPass3LocalTone.has_value()) result.tone = cfg.DlssNrPass3LocalTone.value();
+        if (cfg.DlssNrPass3SkinStructure.has_value()) result.skin = cfg.DlssNrPass3SkinStructure.value();
+        if (cfg.DlssNrPass3AutoMask.has_value()) result.autoMask = cfg.DlssNrPass3AutoMask.value();
+    }
+    const auto bounded = [](float value, float fallback, float minimum) {
+        return std::isfinite(value) ? std::clamp(value, minimum, 2.0f) : fallback;
+    };
+    result.intensity = bounded(result.intensity, 1.0f, 0.0f);
+    result.structure = bounded(result.structure, 1.0f, 0.0f);
+    result.tone = bounded(result.tone, pass == 0 ? 1.0f : 0.0f, 0.0f);
+    result.skin = bounded(result.skin, -1.0f, -1.0f);
+    return result;
+}
+
 struct VkState
 {
     bool failed = false;
@@ -70,10 +135,23 @@ struct VkState
 
     bool ngxInitialised = false;
     void* feature = nullptr;
+    std::array<void*, MaxPassCount> passFeatures {};
+    std::array<bool, MaxPassCount> passNeedsReset { true, true, true };
+    // A subsequent callback need not mean the create buffer was submitted. Poll a GPU-written event
+    // instead of using callback/frame counters as evidence of readiness.
+    std::array<VkEvent, MaxPassCount> createdEvents {};
+    std::array<NrPassTuning, MaxPassCount> builtTuning {};
+    std::array<unsigned int, MaxPassCount> builtPreset {};
+    std::array<unsigned int, MaxPassCount> builtStyle {};
+    unsigned int activePasses = 0;
+    bool builtBeforeUpscale = false;
     NVSDK_NGX_Parameter* capabilityParams = nullptr;
 
     // What the model writes, the proxy it is shown, and the frame as the upscaler left it.
     OwnedImage output;
+    // Extra NR layers ping-pong between this and output. It is retained after lowering the count:
+    // an already-recorded command buffer may still reference it, so immediate destruction is unsafe.
+    OwnedImage passScratch;
     OwnedImage proxy;
     OwnedImage keep;
     // Private, format-matched Color input used when NR is placed before SR. The game-owned input is
@@ -357,9 +435,9 @@ void DestroyMeterReadback()
 // A layout transition with the access masks that go with it. Vulkan has no equivalent of D3D12's
 // state promotion, so every read and every write says which layout it needs and this is how it gets
 // there. Tracked per image so a no-op transition is not recorded.
-void Transition(VkCommandBuffer cmd, OwnedImage& img, VkImageLayout to)
+void Transition(VkCommandBuffer cmd, OwnedImage& img, VkImageLayout to, bool dependency = false)
 {
-    if (img.image == VK_NULL_HANDLE || img.layout == to)
+    if (img.image == VK_NULL_HANDLE || (img.layout == to && !dependency))
         return;
 
     VkImageMemoryBarrier barrier {};
@@ -441,7 +519,7 @@ bool LoadForwarder()
     g_vk.evaluate = (PFN_VkEvaluate) GetProcAddress(g_vk.forwarder, "dlssnr_vk_evaluate_v2");
     g_vk.release = (PFN_VkRelease) GetProcAddress(g_vk.forwarder, "dlssnr_vk_release");
 
-    if (g_vk.init == nullptr || g_vk.create == nullptr || g_vk.evaluate == nullptr)
+    if (g_vk.init == nullptr || g_vk.create == nullptr || g_vk.evaluate == nullptr || g_vk.release == nullptr)
     {
         Fail("Update nvngx.dll_dlssnr.dll from the complete release (NR v2 exports required)");
         return false;
@@ -517,6 +595,8 @@ void RetryAfterFailureVk()
     g_vk.reason = "";
     g_vk.waitingReason = "";
     g_vk.reset = true;
+    g_vk.passNeedsReset.fill(true);
+    g_vk.activePasses = 0;
 }
 
 bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }
@@ -524,6 +604,8 @@ bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }
 const char* WaitingReasonVk() { return g_vk.failed ? "" : g_vk.waitingReason; }
 
 unsigned long long FramesVk() { return g_vk.frames; }
+
+unsigned int ActivePassesVk() { return g_vk.activePasses; }
 
 bool ExposureOfferedVk() { return g_vk.exposureOffered; }
 
@@ -682,6 +764,13 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     const uint32_t width = colour->Resource.ImageViewInfo.Width;
     const uint32_t height = colour->Resource.ImageViewInfo.Height;
+    // Reject a pre-SR format before touching the shared session. Otherwise every pre/post fallback
+    // pair could rebuild the session twice and invalidate commands recorded earlier in this buffer.
+    if (beforeUpscale && colour->Resource.ImageViewInfo.Format != VK_FORMAT_R16G16B16A16_SFLOAT)
+    {
+        g_vk.waitingReason = "pre-SR NR requires an FP16 DLSS Color input; falling back to post-SR NR";
+        return;
+    }
     const unsigned int createFlags = GameCreateFlags(params);
     uint32_t renderWidth = 0;
     uint32_t renderHeight = 0;
@@ -851,10 +940,44 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
+    const unsigned int requestedPasses =
+        std::clamp(cfg.DlssNrPasses.value_or_default(), 1u, MaxPassCount);
+
+    // Do not evaluate, rebuild, or destroy features whose creation is still merely recorded.
+    // The event is retained until teardown; it may still be referenced by the game's command buffer.
+    for (unsigned int pass = 0; pass < MaxPassCount; ++pass)
+    {
+        if (g_vk.createdEvents[pass] == VK_NULL_HANDLE)
+            continue;
+        const VkResult ready = vkGetEventStatus(device, g_vk.createdEvents[pass]);
+        if (ready == VK_EVENT_RESET)
+        {
+            g_vk.waitingReason = "waiting for Vulkan NR feature creation to complete on the GPU";
+            return;
+        }
+        if (ready != VK_EVENT_SET)
+        {
+            Fail("could not query Vulkan NR feature creation completion");
+            return;
+        }
+    }
+
+    bool tuningChanged = false;
+    // Check inactive-but-already-built layers too. A user can tune pass 2 while running one pass;
+    // keeping that stale feature around would make the later pass silently ignore the new setting.
+    for (unsigned int pass = 0; pass < MaxPassCount; ++pass)
+    {
+        if ((pass == 0 ? g_vk.feature : g_vk.passFeatures[pass]) != nullptr &&
+            (g_vk.builtTuning[pass] != PassTuning(cfg, pass) ||
+             g_vk.builtPreset[pass] != PassPreset(cfg, pass) ||
+             g_vk.builtStyle[pass] != PassStyle(cfg, pass)))
+            tuningChanged = true;
+    }
+
     // Resize. The feature is built for a size and has to be rebuilt when the frame OR the working
     // size changes -- moving the slider is a rebuild, which is why it is compared here.
     if (g_vk.width != width || g_vk.height != height || g_vk.workWidth != workWidth ||
-        g_vk.workHeight != workHeight)
+        g_vk.workHeight != workHeight || tuningChanged || g_vk.builtBeforeUpscale != beforeUpscale)
     {
         // This block releases the feature and frees the surfaces below IMMEDIATELY. A frame-size
         // change is already fenced by the game -- it recreates the swapchain around it -- but moving
@@ -863,14 +986,32 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         // resource that in-flight GPU work still touches is device removal (ERR_GFX_STATE, reproduced
         // on RDR2 and Enshrouded by dragging the model-resolution slider). Drain the device first.
         // Only the rare resize path reaches here, so the CPU stall is a one-off hitch, not per-frame.
-        if (g_vk.device != VK_NULL_HANDLE)
-            vkDeviceWaitIdle(g_vk.device);
+        if (g_vk.device != VK_NULL_HANDLE && vkDeviceWaitIdle(g_vk.device) != VK_SUCCESS)
+        {
+            Fail("the Vulkan device could not be drained before rebuilding NR");
+            return;
+        }
 
         if (g_vk.feature != nullptr && g_vk.release != nullptr)
         {
             g_vk.release(g_vk.feature);
             g_vk.feature = nullptr;
         }
+
+        for (unsigned int pass = 1; pass < MaxPassCount; ++pass)
+        {
+            if (g_vk.passFeatures[pass] != nullptr && g_vk.release != nullptr)
+                g_vk.release(g_vk.passFeatures[pass]);
+            g_vk.passFeatures[pass] = nullptr;
+            g_vk.passNeedsReset[pass] = true;
+        }
+        for (auto& event : g_vk.createdEvents)
+        {
+            if (event != VK_NULL_HANDLE)
+                vkDestroyEvent(device, event, nullptr);
+            event = VK_NULL_HANDLE;
+        }
+        g_vk.activePasses = 0;
 
         const VkFormat working = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -884,6 +1025,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             LOG_WARN("DLSS-NR Vulkan: no exposure meter; the white point stays on the slider");
 
         DestroyImage(g_vk.proxySmall);
+        DestroyImage(g_vk.passScratch);
         DestroyImage(g_vk.outputNative);
         DestroyImage(g_vk.preUpscale);
         g_vk.preUpscaleReadPending = false;
@@ -907,20 +1049,25 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         g_vk.height = height;
         g_vk.workWidth = workWidth;
         g_vk.workHeight = workHeight;
+        g_vk.builtBeforeUpscale = beforeUpscale;
         g_vk.reset = true;
     }
 
-    if (beforeUpscale && colour->Resource.ImageViewInfo.Format != VK_FORMAT_R16G16B16A16_SFLOAT)
+    // The second layer must never use the first layer's output as both input and output. Allocate
+    // a second owned image once and retain it when the user drops back to one pass: previous command
+    // buffers can still contain references to it until the game's next fence.
+    if (requestedPasses > 1 && !g_vk.passScratch.Valid())
     {
-        g_vk.waitingReason = "pre-SR NR requires an FP16 DLSS Color input; falling back to post-SR NR";
-        static bool warnedInputFormat = false;
-        if (!warnedInputFormat)
+        if (!CreateImage(g_vk.passScratch, workWidth, workHeight, VK_FORMAT_R16G16B16A16_SFLOAT, true))
         {
-            warnedInputFormat = true;
-            LOG_WARN("DLSS-NR Vulkan: {}; received format {}", g_vk.waitingReason,
-                     (int) colour->Resource.ImageViewInfo.Format);
+            Fail("could not allocate Vulkan NR multi-pass image; reduce passes or retry");
+            return;
         }
-        return;
+        else
+        {
+            g_vk.passNeedsReset[1] = true;
+            g_vk.passNeedsReset[2] = true;
+        }
     }
 
     if (beforeUpscale && (!g_vk.preUpscale.Valid() || g_vk.preUpscale.width != width ||
@@ -948,20 +1095,78 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     if (g_vk.feature == nullptr)
     {
+        VkEventCreateInfo eventInfo { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
+        if (vkCreateEvent(device, &eventInfo, nullptr, &g_vk.createdEvents[0]) != VK_SUCCESS)
+        {
+            Fail("could not create the Vulkan NR readiness event");
+            return;
+        }
+        const auto tuning = PassTuning(cfg, 0);
         g_vk.feature = g_vk.create(
-            (void*) cmdBuffer, g_vk.capabilityParams, workWidth, workHeight, (int) cfg.DlssNrPreset.value_or_default(),
-            cfg.DlssNrIntensity.value_or_default(), (int) cfg.DlssNrStyle.value_or_default(),
-            cfg.DlssNrLocalStructure.value_or_default(), cfg.DlssNrLocalTone.value_or_default(),
-            cfg.DlssNrSkinStructure.value_or_default(), cfg.DlssNrAutoMask.value_or_default() ? 1 : 0, 1);
+            (void*) cmdBuffer, g_vk.capabilityParams, workWidth, workHeight, (int) PassPreset(cfg, 0),
+            tuning.intensity, (int) PassStyle(cfg, 0), tuning.structure, tuning.tone, tuning.skin,
+            tuning.autoMask ? 1 : 0, 1);
 
         if (g_vk.feature == nullptr)
         {
+            vkDestroyEvent(device, g_vk.createdEvents[0], nullptr);
+            g_vk.createdEvents[0] = VK_NULL_HANDLE;
             Fail("the model would not build a feature on this device");
             return;
         }
 
         LOG_INFO("DLSS-NR Vulkan: feature up at {}x{} (frame {}x{})", workWidth, workHeight, width, height);
+        g_vk.builtTuning[0] = tuning;
+        g_vk.builtPreset[0] = PassPreset(cfg, 0);
+        g_vk.builtStyle[0] = PassStyle(cfg, 0);
+        vkCmdSetEvent(cmdBuffer, g_vk.createdEvents[0], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         g_vk.reset = true;
+        g_vk.waitingReason = "waiting for Vulkan NR feature creation to complete on the GPU";
+        return;
+    }
+
+    // Build at most one missing additional temporal feature per callback. The model's create call
+    // records work on this command buffer; evaluating it before this buffer has been submitted is a
+    // known GPU-hang pattern on the D3D12 sibling path. GPU-event staging confirms completion
+    // without stalling the whole device every frame.
+    if (g_vk.passScratch.Valid())
+    {
+        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+        {
+            if (g_vk.passFeatures[pass] != nullptr)
+                continue;
+
+            VkEventCreateInfo eventInfo { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
+            if (vkCreateEvent(device, &eventInfo, nullptr, &g_vk.createdEvents[pass]) != VK_SUCCESS)
+            {
+                Fail("could not create the Vulkan NR readiness event");
+                return;
+            }
+            const auto tuning = PassTuning(cfg, pass);
+            g_vk.passFeatures[pass] = g_vk.create(
+                (void*) cmdBuffer, g_vk.capabilityParams, workWidth, workHeight, (int) PassPreset(cfg, pass),
+                tuning.intensity, (int) PassStyle(cfg, pass), tuning.structure, tuning.tone, tuning.skin,
+                tuning.autoMask ? 1 : 0, 1);
+
+            if (g_vk.passFeatures[pass] == nullptr)
+            {
+                vkDestroyEvent(device, g_vk.createdEvents[pass], nullptr);
+                g_vk.createdEvents[pass] = VK_NULL_HANDLE;
+                LOG_ERROR("DLSS-NR Vulkan: feature for pass {} could not be created", pass + 1);
+                Fail("an additional Vulkan NR layer could not be created; reduce passes or retry");
+                return;
+            }
+
+            g_vk.passNeedsReset[pass] = true;
+            g_vk.reset = true; // Other layers skipped frames while the new layer was being built.
+            g_vk.builtTuning[pass] = tuning;
+            g_vk.builtPreset[pass] = PassPreset(cfg, pass);
+            g_vk.builtStyle[pass] = PassStyle(cfg, pass);
+            vkCmdSetEvent(cmdBuffer, g_vk.createdEvents[pass], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+            LOG_INFO("DLSS-NR Vulkan: feature for pass {} built; waiting for GPU completion", pass + 1);
+            g_vk.waitingReason = "waiting for Vulkan NR feature creation to complete on the GPU";
+            return;
+        }
     }
 
     // From here the call has all required Vulkan inputs and is no longer waiting for the game's
@@ -1252,26 +1457,62 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
                  (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0 ? "yes" : "no");
     }
 
-    Transition(cmdBuffer, g_vk.output, VK_IMAGE_LAYOUT_GENERAL);
+    unsigned int effectivePasses = 1;
+    if (g_vk.passScratch.Valid())
+    {
+        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+        {
+            if (g_vk.passFeatures[pass] == nullptr)
+                break;
+            ++effectivePasses;
+        }
+    }
 
-    const int evaluated = g_vk.evaluate(
-        (void*) cmdBuffer, g_vk.feature, g_vk.capabilityParams, &modelInput->ngx, depth, motion, &g_vk.output.ngx,
-        workWidth, workHeight, guideWidth, guideHeight, guides.motion.width, guides.motion.height,
-        guides.depth.x, guides.depth.y, guides.motion.x, guides.motion.y, depthInverted ? 1 : 0,
-        g_vk.reset ? 1 : 0,
-        cfg.DlssNrIntensity.value_or_default(), (int) cfg.DlssNrStyle.value_or_default(),
-        cfg.DlssNrLocalStructure.value_or_default(), cfg.DlssNrLocalTone.value_or_default(),
-        cfg.DlssNrSkinStructure.value_or_default(), cfg.DlssNrAutoMask.value_or_default() ? 1 : 0, mvX, mvY);
+    OwnedImage* passInput = modelInput;
+    OwnedImage* passOutput = &g_vk.output;
+    OwnedImage* finalAnswer = nullptr;
+    const bool resetAll = g_vk.reset;
+    for (unsigned int pass = effectivePasses; pass < MaxPassCount; ++pass)
+        g_vk.passNeedsReset[pass] = true;
+    for (unsigned int pass = 0; pass < effectivePasses; ++pass)
+    {
+        void* const feature = pass == 0 ? g_vk.feature : g_vk.passFeatures[pass];
+        const auto tuning = PassTuning(cfg, pass);
+        const bool reset = resetAll || g_vk.passNeedsReset[pass];
+
+        // NGX receives read/write resource wrappers in GENERAL, matching the original single-pass
+        // path. GENERAL->GENERAL still requires a memory dependency between model dispatches.
+        Transition(cmdBuffer, *passInput, VK_IMAGE_LAYOUT_GENERAL, true);
+        Transition(cmdBuffer, *passOutput, VK_IMAGE_LAYOUT_GENERAL, true);
+
+        const int evaluated = g_vk.evaluate(
+            (void*) cmdBuffer, feature, g_vk.capabilityParams, &passInput->ngx, depth, motion, &passOutput->ngx,
+            workWidth, workHeight, guideWidth, guideHeight, guides.motion.width, guides.motion.height,
+            guides.depth.x, guides.depth.y, guides.motion.x, guides.motion.y, depthInverted ? 1 : 0,
+            reset ? 1 : 0, tuning.intensity, (int) PassStyle(cfg, pass), tuning.structure, tuning.tone,
+            tuning.skin, tuning.autoMask ? 1 : 0, mvX, mvY);
+
+        if (evaluated != 1)
+        {
+            LOG_ERROR("DLSS-NR Vulkan: pass {} evaluate returned {}", pass + 1, evaluated);
+            Fail("the model refused to evaluate");
+            return;
+        }
+
+        g_vk.passNeedsReset[pass] = false;
+
+        finalAnswer = passOutput;
+        if (pass + 1 < effectivePasses)
+        {
+            passInput = finalAnswer;
+            passOutput = passOutput == &g_vk.output ? &g_vk.passScratch : &g_vk.output;
+        }
+    }
 
     g_vk.reset = false;
-    g_vk.frames++;
-
-    if (evaluated != 1)
-    {
-        LOG_ERROR("DLSS-NR Vulkan: evaluate returned {}", evaluated);
-        Fail("the model refused to evaluate");
-        return;
-    }
+    if (g_vk.activePasses != effectivePasses)
+        LOG_INFO("DLSS-NR Vulkan: {} of {} requested model passes evaluated", effectivePasses, requestedPasses);
+    g_vk.activePasses = effectivePasses;
 
     // -----------------------------------------------------------------------------------------
     // Resolve: proxy + the model's answer + the untouched copy -> the frame
@@ -1285,14 +1526,14 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // bilinear tap the Nx answer would otherwise get, which aliases the model's detail into noise. On
     // failure it falls back to the Nx pair (modelInput + output), the old behaviour.
     OwnedImage* resolveProxy = modelInput;
-    OwnedImage* resolveAnswer = &g_vk.output;
+    OwnedImage* resolveAnswer = finalAnswer;
 
     if (workScale > 1.0f && g_vk.superDown && g_vk.superDown->IsInit() && g_vk.outputNative.Valid())
     {
-        Transition(cmdBuffer, g_vk.output, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        Transition(cmdBuffer, *finalAnswer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         Transition(cmdBuffer, g_vk.outputNative, VK_IMAGE_LAYOUT_GENERAL);
 
-        VkImageInfo dsin = ImageInfoOf(g_vk.output);
+        VkImageInfo dsin = ImageInfoOf(*finalAnswer);
         VkImageInfo dsout = ImageInfoOf(g_vk.outputNative);
 
         if (g_vk.superDown->Dispatch(cmdBuffer, dsin, dsout))
@@ -1343,6 +1584,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     if (beforeUpscale)
         g_vk.preUpscaleReadPending = true;
+    ++g_vk.frames;
 
     // Close it, and read the pair from three frames ago -- retired by now, so the read does not wait.
     if (g_vk.queryPool != VK_NULL_HANDLE)
@@ -1415,9 +1657,14 @@ void ShutdownVk(bool deviceAlive)
         g_vk.superDown.release();
         g_vk.nrScaler = Scaler::Count;
         g_vk.feature = nullptr;
+        g_vk.passFeatures.fill(nullptr);
+        g_vk.createdEvents.fill(VK_NULL_HANDLE);
+        g_vk.passNeedsReset.fill(true);
+        g_vk.activePasses = 0;
         g_vk.capabilityParams = nullptr;
         g_vk.queryPool = VK_NULL_HANDLE;
         g_vk.output = OwnedImage {};
+        g_vk.passScratch = OwnedImage {};
         g_vk.proxy = OwnedImage {};
         g_vk.proxySmall = OwnedImage {};
         g_vk.preUpscale = OwnedImage {};
@@ -1459,8 +1706,22 @@ void ShutdownVk(bool deviceAlive)
         g_vk.release(g_vk.feature);
 
     g_vk.feature = nullptr;
-
+    for (unsigned int pass = 1; pass < MaxPassCount; ++pass)
+    {
+        if (g_vk.passFeatures[pass] != nullptr && g_vk.release != nullptr)
+            g_vk.release(g_vk.passFeatures[pass]);
+        g_vk.passFeatures[pass] = nullptr;
+    }
+    for (auto& event : g_vk.createdEvents)
+    {
+        if (event != VK_NULL_HANDLE)
+            vkDestroyEvent(g_vk.device, event, nullptr);
+        event = VK_NULL_HANDLE;
+    }
+    g_vk.passNeedsReset.fill(true);
+    g_vk.activePasses = 0;
     DestroyImage(g_vk.output);
+    DestroyImage(g_vk.passScratch);
     DestroyImage(g_vk.proxy);
     DestroyImage(g_vk.proxySmall);
     DestroyImage(g_vk.outputNative);

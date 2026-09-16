@@ -15,11 +15,11 @@ This experimental branch adds two opt-in controls to the `[DlssNr]` section:
 ## Multipass lifetime and data flow
 
 Every layer owns a persistent NGX feature and temporal history. A missing feature is created in one
-submission epoch and remains pending until that epoch changes; no Neural Rendering feature is
-evaluated on the command-list recording that created it. Native DX12 uses the wrapped Present count,
-while the DX11/Vulkan bridges supply their post-submit frame counter. At most one extra feature is
-created per submitted frame. A failed extra creation is latched and the ready contiguous prefix
-remains active, rather than reusing the main feature or retrying every frame.
+submission and remains pending until a GPU-written Vulkan event or the matching DX12 submission
+epoch confirms that creation completed; no Neural Rendering feature is evaluated on the command-list
+recording that created it. Native DX12 uses the wrapped Present count, while native Vulkan uses event
+completion markers. At most one extra feature is created per callback. A failed extra creation is
+latched rather than reusing the main feature or retrying every frame.
 
 Preset and style are read when a layer's feature is created. Pass 1 uses `Preset` and `Style`; later
 passes inherit those values unless their override is set. Changing an active layer's profile parks the
@@ -37,8 +37,8 @@ cumulative (`final - base`) without compounding colour/transfer settings. Local 
 first model layer only. A camera cut resets every active layer; a newly created extra layer is also
 reset on its first evaluation.
 
-Features and scratch resources are parked for deferred release on tuning, raster, format, placement,
-or pass-count changes so in-flight frame-generation work cannot retain freed objects.
+Features and scratch resources are released only after the device is idle on tuning, raster, format,
+placement, or working-size changes so in-flight frame-generation work cannot retain freed objects.
 
 ## Resource-state rules
 
