@@ -1781,9 +1781,6 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
         }
     }
 
-    // Sideload SM86 / SM75 MFG outside DllMain
-    AmpereMfgLoader::TrySetup();
-
     return 0;
 }
 

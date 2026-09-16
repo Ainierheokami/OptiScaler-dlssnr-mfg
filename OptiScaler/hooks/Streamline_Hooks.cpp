@@ -967,6 +967,12 @@ bool StreamlineHooks::hkcommon_slOnPluginLoad(sl::param::IParameters* params, co
 
 static uint32_t GetEffectiveDlssgUnlockedMax()
 {
+    // Do not load the SM75/SM86 sidecar during process attach. Some games
+    // initialize their anti-tamper and renderer before they ever use DLSSG;
+    // loading the sidecar that early can make them terminate before the first
+    // render call. Load it only when the game actually queries DLSSG limits.
+    AmpereMfgLoader::TrySetup();
+
     if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
         Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
