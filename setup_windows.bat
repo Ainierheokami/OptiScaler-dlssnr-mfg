@@ -21,6 +21,7 @@ echo  ########  ###            ###     ###########  ########   ########  ###    
 echo.
 echo Coping is strong with this one...
 echo v3.0-pre1
+echo Installer build: choice-shadow-fix-20260916
 echo.
 
 :selectInstallerLanguage
