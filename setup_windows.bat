@@ -28,7 +28,8 @@ echo Select installer language / 选择安装程序语言:
 echo [1] English
 echo [2] 简体中文
 echo Press 1 or 2 / 按 1 或 2（无需回车）:
-choice /c 12 /n
+REM Use the system executable explicitly so a game-folder file cannot shadow the choice command.
+"%SystemRoot%\System32\choice.exe" /c 12 /n
 if errorlevel 2 (
     set "INSTALL_LANG=zh"
 ) else (
@@ -80,7 +81,7 @@ if /i "!INSTALL_LANG!"=="zh" (
     echo [2] Simplified Chinese
     echo Press 1 or 2 ^(no Enter needed^):
 )
-choice /c 12 /n
+"%SystemRoot%\System32\choice.exe" /c 12 /n
 if errorlevel 2 (
     set "OPTI_MENU_LANGUAGE=1"
 ) else (
@@ -132,7 +133,7 @@ if "!OLD_FILES_FOUND!"=="1" (
         echo [2] No
         echo Press 1 or 2 ^(no Enter needed^):
     )
-    choice /c 12 /n
+    "%SystemRoot%\System32\choice.exe" /c 12 /n
     if errorlevel 2 (set "USER_CHOICE=2") else set "USER_CHOICE=1"
     echo.
     if /i "!USER_CHOICE!"=="1" (
@@ -177,7 +178,7 @@ if exist ".\Engine" (
         echo [2] No
         echo Press 1 or 2 ^(no Enter needed^):
     )
-    choice /c 12 /n
+    "%SystemRoot%\System32\choice.exe" /c 12 /n
 
     if errorlevel 2 goto end
 
@@ -212,7 +213,7 @@ if /i "!INSTALL_LANG!"=="zh" (
     echo [0] Use the default dxgi.dll
     echo Press one number from 0-8 ^(no Enter needed^):
 )
-choice /c 012345678 /n
+"%SystemRoot%\System32\choice.exe" /c 012345678 /n
 if errorlevel 9 (
     set selectedFilename="OptiScaler.asi"
 ) else if errorlevel 8 (
@@ -246,7 +247,7 @@ if exist %selectedFilename% (
         echo [2] No
         echo Press 1 or 2 ^(no Enter needed^):
     )
-    choice /c 12 /n
+    "%SystemRoot%\System32\choice.exe" /c 12 /n
     if errorlevel 2 goto selectFilename
     goto checkWine
 )
@@ -305,7 +306,7 @@ if /i "!INSTALL_LANG!"=="zh" (
 ) else (
     if "%isNvidia%"=="true" (echo Press 1 or 2 ^(NVIDIA detected; no Enter needed^):) else echo Press 1 or 2 ^(AMD/Intel detected; no Enter needed^):
 )
-choice /c 12 /n
+"%SystemRoot%\System32\choice.exe" /c 12 /n
 set "gpuChoice=%errorlevel%"
 
 :gpuValid
@@ -331,7 +332,7 @@ if /i "!INSTALL_LANG!"=="zh" (
     echo [2] No
     echo Press 1 or 2 ^(no Enter needed^):
 )
-choice /c 12 /n
+"%SystemRoot%\System32\choice.exe" /c 12 /n
 set "enablingSpoofing=%errorlevel%"
 
 if "%enablingSpoofing%"=="2" (
@@ -371,7 +372,7 @@ if defined foundOptiPatcher (
         echo [2] No
         echo Press 1 or 2 ^(no Enter needed^):
     )
-    choice /c 12 /n
+    "%SystemRoot%\System32\choice.exe" /c 12 /n
     set "optiRedownload=!errorlevel!"
         
     if /i "!optiRedownload!"=="1" (
@@ -429,7 +430,7 @@ if "!OPTI_MATCH!"=="YES" (
         echo [2] No
         echo Press 1 or 2 ^(no Enter needed^):
     )
-    choice /c 12 /n
+    "%SystemRoot%\System32\choice.exe" /c 12 /n
     set "downloadOptiPatcher=!errorlevel!"
     
     if "!downloadOptiPatcher!"=="1" (

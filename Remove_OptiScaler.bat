@@ -15,7 +15,8 @@ echo Select uninstaller language / 选择卸载程序语言:
 echo [1] English
 echo [2] 简体中文
 echo Press 1 or 2 / 按 1 或 2（无需回车）:
-choice /c 12 /n
+REM Use the system executable explicitly so a game-folder file cannot shadow the choice command.
+"%SystemRoot%\System32\choice.exe" /c 12 /n
 if errorlevel 2 goto languageChinese
 goto languageEnglish
 
@@ -41,7 +42,7 @@ if "%UI_LANG%"=="zh" (
     echo [3] Cancel
     echo Press 1, 2 or 3 ^(no Enter needed^):
 )
-choice /c 123 /n
+"%SystemRoot%\System32\choice.exe" /c 123 /n
 if errorlevel 3 goto cancelled
 if errorlevel 2 (
     set "removeChoice=2"
