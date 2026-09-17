@@ -76,7 +76,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
 
     ImGui::SameLine();
 
-    const std::string resetId = std::string("Reset##") + label;
+    const std::string resetId = std::string(MENU_TEXT("Reset", u8"\u91CD\u7F6E")) + "##" + label;
     if (ImGui::SmallButton(resetId.c_str()))
     {
         if (inheritReset)
@@ -157,9 +157,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrResidualFg = false;
     config->DlssNrPrecision = 0u;
     config->DlssNrResidualFgApproxCamera = false;
-    config->DlssNrApplyAfterRR = false;
-    config->DlssNrRRPasses = 1u;
-    config->DlssNrRRWorkingScale = 0.5f;
+    config->DlssNrApplyAfterRR = true;
     config->DlssNrToggleKey = UnboundKey;
     config->DlssNrPreset = 0u;
     config->DlssNrIntensity = 1.0f;
@@ -366,6 +364,12 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
         }
+        if (ResetOptionButton(MENU_TEXT("Reset##nr-sr-placement", u8"\u91CD\u7F6E##nr-sr-placement"),
+                              &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
+        {
+            config->DlssNrRunBeforeSr = false;
+            config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
+        }
         HelpMarker(MENU_TEXT("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and fallback for unsupported Vulkan input formats.",
                              u8"SR/RR \u524d\u5904\u7406\u53ef\u8ba9\u65f6\u57df\u653e\u5927\u5668\u7d2f\u79ef NR \u7ed3\u679c\u3002SR/RR \u540e\u662f\u7a33\u5b9a\u9ed8\u8ba4\u503c\uff0c\u4e5f\u662f Vulkan \u4e0d\u652f\u6301\u7684\u8f93\u5165\u683c\u5f0f\u7684\u56de\u9000\u4f4d\u7f6e\u3002"));
 
@@ -390,6 +394,8 @@ void RenderMenu(Config* config, float menuResScale)
                 DlssNr::RetryAfterFailure();
                 DlssNr::RetryAfterFailureVk();
             }
+            ResetOptionButton(MENU_TEXT("Reset##nr-fg-placement", u8"\u91CD\u7F6E##nr-fg-placement"),
+                              &config->DlssNrFgPlacement, DlssNrStagePlacement::Before);
             HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
                                  u8"FG \u540E\u5904\u7406\u662F\u771F\u6B63 Present \u524D\u7684\u6700\u540E\u4E00\u6B65\uFF0C\u4EC5\u652F\u6301\u539F\u751F DX12\u3002\u5176\u4ED6 API \u4F1A\u56DE\u9000\u5230 FG \u524D\u5904\u7406\u3002"));
         }
@@ -577,35 +583,23 @@ void RenderMenu(Config* config, float menuResScale)
                             &afterRR))
             config->DlssNrApplyAfterRR = afterRR;
         ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
-                          &config->DlssNrApplyAfterRR, false);
+                          &config->DlssNrApplyAfterRR, true);
+        ImGui::TextDisabled("%s", MENU_TEXT(
+            "RR reuses the NR pass count and render scale above.",
+            u8"RR \u4F1A\u590D\u7528\u4E0A\u65B9\u7684 NR \u6B21\u6570\u548C\u6E32\u67D3\u6BD4\u4F8B\u3002"));
         HelpMarker(MENU_TEXT("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
                              "\nfirst; NR then processes its output before frame generation."
                              "\nThis does not add RR to games without the required rendering buffers."
-                             "\nIndependent controls below prevent inheriting the cost of the SR configuration."
+                             "\nThe NR pass count and render scale above are shared with the RR path, so one set of controls"
+                             "\ncontinues to describe the actual cost."
                              "\nNative Vulkan does not use these DX12 controls.",
                              u8"\u9700\u8981\u6e38\u620f\u542f\u7528\u539f\u751f Ray Reconstruction\u3002RR \u4f1a\u5148\u8fdb\u884c\u964d\u566a\u548c\u653e\u5927\uff0c\u7136\u540e NR \u5728\u5e27\u751f\u6210\u524d\u5904\u7406 RR \u7684\u8f93\u51fa\u3002"
                              u8"\n\u82e5\u6e38\u620f\u7f3a\u5c11\u6240\u9700\u6e32\u67d3\u7f13\u51b2\u533a\uff0c\u6b64\u9009\u9879\u4e0d\u4f1a\u4e3a\u5176\u589e\u52a0 RR\u3002"
-                             u8"\n\u4e0b\u65b9\u7684\u72ec\u7acb\u63a7\u4ef6\u53ef\u907f\u514d\u7ee7\u627f SR \u914d\u7f6e\u7684\u6a21\u578b\u5f00\u9500\u3002"
+                              u8"\n\u4e0a\u65b9\u7684 NR \u6b21\u6570\u548c\u6e32\u67d3\u6bd4\u4f8b\u4e0e RR \u5171\u7528\uff0c\u4fee\u6539\u540e\u4f1a\u540c\u65f6\u5f71\u54cd\u4e24\u6761\u8def\u5f84\u3002"
                              u8"\n\u539f\u751f Vulkan \u4e0d\u4f7f\u7528\u8fd9\u4e9b DX12 \u63a7\u4ef6\u3002"));
-        int rrPasses = (int) config->DlssNrRRPasses.value_or_default();
-        if (ImGui::SliderInt(MENU_TEXT("NR passes after RR", u8"RR \u540E NR \u6B21\u6570"), &rrPasses, 1,
-                             (int) MaxPassCount))
-            config->DlssNrRRPasses = (unsigned int) rrPasses;
-        ResetOptionButton(MENU_TEXT("Reset##nr-rr-passes", u8"\u91CD\u7F6E##nr-rr-passes"),
-                          &config->DlssNrRRPasses, 1u);
-        float rrScale = config->DlssNrRRWorkingScale.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("NR model scale after RR", u8"RR \u540E NR \u6A21\u578B\u6BD4\u4F8B"), &rrScale, 0.25f, 2.0f,
-                               "%.2fx"))
-            config->DlssNrRRWorkingScale = rrScale;
-        ResetOptionButton(MENU_TEXT("Reset##nr-rr-scale", u8"\u91CD\u7F6E##nr-rr-scale"),
-                          &config->DlssNrRRWorkingScale, 0.5f);
         HelpMarker(MENU_TEXT(
-            "Relative to RR's OUTPUT resolution: 0.50x at 4K runs NR at 1920x1080."
-            "\nRR itself remains full quality. The NR edit is resized for final composition."
-            "\nPasses 2 and 3 use the same per-pass model profiles as the SR path.",
-            u8"\u76F8\u5BF9\u4E8E RR \u8F93\u51FA\u5206\u8FA8\u7387\uFF1A4K \u4E0B\u8BBE\u4E3A 0.50x \u65F6\uFF0CNR \u5C06\u4EE5 1920x1080 \u8FD0\u884C\u3002"
-            u8"\nRR \u672C\u8EAB\u4ECD\u4FDD\u6301\u5B8C\u6574\u8D28\u91CF\uFF0CNR \u4FEE\u6539\u4F1A\u5728\u6700\u7EC8\u5408\u6210\u524D\u7F29\u653E\u3002"
-            u8"\n\u7B2C 2 \u548C\u7B2C 3 \u6B21\u4F7F\u7528\u4E0E SR \u8DEF\u5F84\u76F8\u540C\u7684\u6BCF\u6B21\u6A21\u578B\u914D\u7F6E."));
+            "NR uses the same pass count, render scale and per-pass profiles after RR as it does after SR.",
+            u8"RR \u540E NR \u4F7F\u7528\u4E0E SR \u8DEF\u5F84\u76F8\u540C\u7684\u6B21\u6570\u3001\u6E32\u67D3\u6BD4\u4F8B\u548C\u6BCF\u6B21\u6A21\u578B\u914D\u7F6E."));
 
         // The toggle can be bound to a key, and nobody would think to look for it under Keybinds
         // unless told. Dimmed, because it is a note rather than a setting.
@@ -1095,6 +1089,8 @@ void RenderMenu(Config* config, float menuResScale)
             bool mask = config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrAutoMask = mask;
+            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-mask", u8"\u91CD\u7F6E##nr-pass1-mask"),
+                              &config->DlssNrAutoMask, true);
             HelpMarker(MENU_TEXT(
                 "NVIDIA's internal automatic mask, not the colour-based preview below."
                 "\nWith Skin structure=-1 it follows general structure, so the difference may be subtle."
@@ -1119,9 +1115,8 @@ void RenderMenu(Config* config, float menuResScale)
             bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value() : config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrPass2AutoMask = mask;
-            ImGui::SameLine();
-            if (ImGui::SmallButton(MENU_TEXT("Reset##mask", u8"\u91CD\u7F6E##mask")))
-                config->DlssNrPass2AutoMask = std::optional<bool> {};
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-mask", u8"\u91CD\u7F6E##nr-pass2-mask"),
+                                       &config->DlssNrPass2AutoMask);
             ImGui::TreePop();
         }
 
@@ -1139,9 +1134,8 @@ void RenderMenu(Config* config, float menuResScale)
             bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value() : config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrPass3AutoMask = mask;
-            ImGui::SameLine();
-            if (ImGui::SmallButton(MENU_TEXT("Reset##mask", u8"\u91CD\u7F6E##mask")))
-                config->DlssNrPass3AutoMask = std::optional<bool> {};
+            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-mask", u8"\u91CD\u7F6E##nr-pass3-mask"),
+                                       &config->DlssNrPass3AutoMask);
             ImGui::TreePop();
         }
 
@@ -1194,6 +1188,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Checkbox(MENU_TEXT("Separate skin / environment controls",
                                            u8"\u5206\u79BB\u76AE\u80A4\u002F\u73AF\u5883\u63A7\u5236"), &filter))
                 config->DlssNrSkinProtection = filter;
+            ResetOptionButton(MENU_TEXT("Reset##nr-skin-protection", u8"\u91CD\u7F6E##nr-skin-protection"),
+                              &config->DlssNrSkinProtection, false);
             ImGui::BeginDisabled(!filter);
             bool tone = config->DlssNrSkinToneEnabled.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Allow skin tone / colour changes",
@@ -1480,6 +1476,20 @@ void RenderMenu(Config* config, float menuResScale)
                         config->DlssNrWhitePointScale = pw;
                 }
 
+                ImGui::SameLine();
+                if (ImGui::SmallButton(MENU_TEXT("Reset##paper-white", u8"\u91CD\u7F6E##paper-white")))
+                {
+                    if (editingRow)
+                    {
+                        DlssNr::ExposureScan::AnchorSetWhite(selectedAnchor, 1.0f);
+                        config->DlssNrScanAnchors = DlssNr::ExposureScan::SerializeAnchors();
+                    }
+                    else
+                        config->DlssNrWhitePointScale = 1.0f;
+                    DlssNr::RetryAfterFailure();
+                    DlssNr::RetryAfterFailureVk();
+                }
+
                 HelpMarker(MENU_TEXT(
                     "The white point for the selected calibration point, or -- with no row"
                     "\nselected -- the value the next Anchor press captures."
@@ -1569,9 +1579,12 @@ void RenderMenu(Config* config, float menuResScale)
             // of anything that can be bounded here. One tester was still improving at 100.
             float wpScale = config->DlssNrWhitePointScale.value_or_default();
 
-            if (ImGui::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
-                                   ImGuiSliderFlags_Logarithmic))
+                if (ImGui::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
+                                       ImGuiSliderFlags_Logarithmic))
                 config->DlssNrWhitePointScale = wpScale;
+
+            ResetOptionButton(MENU_TEXT("Reset##paper-white", u8"\u91CD\u7F6E##paper-white"),
+                              &config->DlssNrWhitePointScale, 1.0f);
 
         HelpMarker(MENU_TEXT(
             "What the frame is divided by before the model sees it. There is no other white"
@@ -1648,10 +1661,14 @@ void RenderMenu(Config* config, float menuResScale)
                 // cannot light up.
                 bool meter = config->DlssNrScanMeter.value_or_default();
 
-                if (config->DlssNrWhitePointSource.value_or_default() == 2 &&
-                    ImGui::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
-                                    &meter))
-                    config->DlssNrScanMeter = meter;
+                if (config->DlssNrWhitePointSource.value_or_default() == 2)
+                {
+                    if (ImGui::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
+                                        &meter))
+                        config->DlssNrScanMeter = meter;
+                    ResetOptionButton(MENU_TEXT("Reset##scan-meter", u8"\u91CD\u7F6E##scan-meter"),
+                                      &config->DlssNrScanMeter, false);
+                }
 
                 HelpMarker(MENU_TEXT(
                     "A lamp in the corner: red for dark, green for full light, and the"
@@ -1802,6 +1819,8 @@ void RenderMenu(Config* config, float menuResScale)
                     if (ImGui::Checkbox(MENU_TEXT("The number runs the other way",
                                                    u8"\u6570\u503C\u65B9\u5411\u76F8\u53CD"), &inverted))
                         config->DlssNrScanInverted = inverted;
+                    ResetOptionButton(MENU_TEXT("Reset##scan-inverted", u8"\u91CD\u7F6E##scan-inverted"),
+                                      &config->DlssNrScanInverted, false);
 
                     HelpMarker(MENU_TEXT(
                         "Flip this if the picture gets worse in the direction it should be"
@@ -1879,6 +1898,8 @@ void RenderMenu(Config* config, float menuResScale)
         bool held = config->DlssNrHoldFrame.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Hold frame", u8"\u51BB\u7ED3\u5E27"), &held))
             config->DlssNrHoldFrame = held;
+        ResetOptionButton(MENU_TEXT("Reset##compare-hold", u8"\u91CD\u7F6E##compare-hold"),
+                          &config->DlssNrHoldFrame, false);
 
         HelpMarker(MENU_TEXT(
             "Freezes the frame the model works on. While held, change paper white, the"
@@ -1902,6 +1923,8 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Combo(MENU_TEXT("Compare", u8"\u5BF9\u6BD4\u6A21\u5F0F"), &compare, compareNames,
                          IM_ARRAYSIZE(compareNames)))
             config->DlssNrCompare = (uint32_t) compare;
+        ResetOptionButton(MENU_TEXT("Reset##compare-mode", u8"\u91CD\u7F6E##compare-mode"),
+                          &config->DlssNrCompare, 0u);
 
         HelpMarker(MENU_TEXT(
             "Shows the pass against itself, so the two can be seen at once rather than"
@@ -1922,10 +1945,14 @@ void RenderMenu(Config* config, float menuResScale)
             bool swap = config->DlssNrCompareSwap.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Swap sides", u8"\u4EA4\u6362\u4E24\u4FA7"), &swap))
                 config->DlssNrCompareSwap = swap;
+            ResetOptionButton(MENU_TEXT("Reset##compare-swap", u8"\u91CD\u7F6E##compare-swap"),
+                              &config->DlssNrCompareSwap, false);
 
             bool tags = config->DlssNrCompareTags.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Label the sides", u8"\u6807\u8BB0\u4E24\u4FA7"), &tags))
                 config->DlssNrCompareTags = tags;
+            ResetOptionButton(MENU_TEXT("Reset##compare-tags", u8"\u91CD\u7F6E##compare-tags"),
+                              &config->DlssNrCompareTags, false);
 
             HelpMarker(MENU_TEXT(
                 "Writes which side is which onto the frame itself, so a screenshot still"
@@ -1941,6 +1968,8 @@ void RenderMenu(Config* config, float menuResScale)
                 if (ImGui::SliderFloat(MENU_TEXT("Label size", u8"\u6807\u7B7E\u5927\u5C0F"), &tagScale, 0.5f, 5.0f,
                                        "%.1fx"))
                     config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
+                ResetOptionButton(MENU_TEXT("Reset##compare-tag-scale", u8"\u91CD\u7F6E##compare-tag-scale"),
+                                  &config->DlssNrTagScale, 1.5f);
             }
 
             HelpMarker(MENU_TEXT(
@@ -1957,6 +1986,8 @@ void RenderMenu(Config* config, float menuResScale)
             float zoom = config->DlssNrCompareZoom.value_or_default();
             if (ImGui::SliderFloat(MENU_TEXT("Zoom", u8"\u7F29\u653E"), &zoom, 1.0f, 2.0f, "%.2f"))
                 config->DlssNrCompareZoom = std::clamp(zoom, 1.0f, 2.0f);
+            ResetOptionButton(MENU_TEXT("Reset##compare-zoom", u8"\u91CD\u7F6E##compare-zoom"),
+                              &config->DlssNrCompareZoom, 1.0f);
 
             HelpMarker(MENU_TEXT(
                 "How much of the frame each half shows."
@@ -1973,6 +2004,8 @@ void RenderMenu(Config* config, float menuResScale)
             float split = config->DlssNrCompareSplit.value_or_default();
             if (ImGui::SliderFloat(MENU_TEXT("Split", u8"\u5206\u5272\u4F4D\u7F6E"), &split, 0.0f, 1.0f, "%.2f"))
                 config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
+            ResetOptionButton(MENU_TEXT("Reset##compare-split", u8"\u91CD\u7F6E##compare-split"),
+                              &config->DlssNrCompareSplit, 0.5f);
 
             HelpMarker(MENU_TEXT(
                 "Where the wipe cuts. Left of it is the frame as the upscaler produced it,"
@@ -1990,6 +2023,8 @@ void RenderMenu(Config* config, float menuResScale)
         if (ImGui::Combo(MENU_TEXT("Debug view", u8"\u8C03\u8BD5\u89C6\u56FE"), &debugView, debugNames,
                          IM_ARRAYSIZE(debugNames)))
             config->DlssNrDebugView = (uint32_t) debugView;
+        ResetOptionButton(MENU_TEXT("Reset##debug-view", u8"\u91CD\u7F6E##debug-view"),
+                          &config->DlssNrDebugView, 0u);
 
         HelpMarker(MENU_TEXT(
             "Proxy is the picture handed to the model -- if that looks wrong, the white point"

@@ -310,9 +310,10 @@ class Config
     CustomOptional<bool> DlssNrResidualFg { false };
     CustomOptional<uint32_t> DlssNrPrecision { 0 }; // 0 original FP8, 2 NVFP4 hybrid
     CustomOptional<bool> DlssNrResidualFgApproxCamera { false };
-    CustomOptional<bool> DlssNrApplyAfterRR { false };
-    CustomOptional<unsigned int> DlssNrRRPasses { 1 };
-    CustomOptional<float> DlssNrRRWorkingScale { 0.5f };
+    // Native Ray Reconstruction uses the same NR pass count and working scale as the ordinary
+    // SR path. Keeping a second pair here made RR look configurable while silently splitting the
+    // user's tuning between two different code paths.
+    CustomOptional<bool> DlssNrApplyAfterRR { true };
     // Toggles the pass in game. Unbound by default -- a key that does something unexpected is worse
     // than one that does nothing.
     CustomOptional<int> DlssNrToggleKey { UnboundKey };

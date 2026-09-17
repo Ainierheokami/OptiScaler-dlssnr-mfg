@@ -188,6 +188,34 @@ struct NrPassTuning
 
 struct NrState
 {
+    struct EvaluationKey
+    {
+        bool valid = false;
+        unsigned long long epoch = 0;
+        ID3D12GraphicsCommandList* commandList = nullptr;
+        ID3D12CommandQueue* timingQueue = nullptr;
+        ID3D12Resource* target = nullptr;
+        ID3D12Resource* output = nullptr;
+        ID3D12Resource* depth = nullptr;
+        ID3D12Resource* motion = nullptr;
+        bool beforeUpscale = false;
+        bool afterRayReconstruction = false;
+        bool residualAcrossRr = false;
+
+        bool Matches(unsigned long long candidateEpoch, ID3D12GraphicsCommandList* candidateList,
+                     ID3D12CommandQueue* candidateQueue, ID3D12Resource* candidateTarget,
+                     ID3D12Resource* candidateOutput, ID3D12Resource* candidateDepth,
+                     ID3D12Resource* candidateMotion, bool candidateBefore, bool candidateRr,
+                     bool candidateResidual) const
+        {
+            return valid && epoch == candidateEpoch && commandList == candidateList &&
+                   timingQueue == candidateQueue && target == candidateTarget &&
+                   output == candidateOutput && depth == candidateDepth && motion == candidateMotion &&
+                   beforeUpscale == candidateBefore && afterRayReconstruction == candidateRr &&
+                   residualAcrossRr == candidateResidual;
+        }
+    };
+
     unsigned long long successfulDispatches = 0;
     HMODULE forwarder = nullptr;
     PFN_NrCreate create = nullptr;
@@ -261,6 +289,7 @@ struct NrState
     // feeding that frozen picture through NR. The upscaler/FG seam can still be called, but the
     // model must wait until a real FG frame resumes or its temporal history will flash on every tick.
     bool frameGenerationPaused = false;
+    EvaluationKey lastEvaluation {};
 
     // The in-place compatibility path can overwrite Color when that allocation has no UAV flag. Keep
     // a compact copy of the untouched active rectangle until the caller has consumed preOut, so the
@@ -2149,18 +2178,18 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // the model runs reduced and cheaper; above 1 it SUPERSAMPLES -- the proxy is upscaled to a larger
     // working size so the model denoises a super-native input, which the resolve then samples back down.
     // Capped at 2x: cost grows with the area and NGX acceptance above native is what this probe tests.
-    float workScale = frame.AfterRayReconstruction ? cfg.DlssNrRRWorkingScale.value_or_default()
-                                                  : cfg.DlssNrWorkingScale.value_or_default();
+    // RR is a placement, not a second tuning profile. The model should receive the same pass count
+    // and working scale whichever upscaler seam delivered the frame; otherwise changing the visible
+    // NR controls appears to do nothing whenever a game uses native Ray Reconstruction.
+    float workScale = cfg.DlssNrWorkingScale.value_or_default();
     if (!std::isfinite(workScale))
-        workScale = frame.AfterRayReconstruction ? 0.5f : 1.0f;
+        workScale = 1.0f;
     workScale = workScale < 0.25f ? 0.25f : (workScale > 2.0f ? 2.0f : workScale);
     const auto workWidth = (unsigned int) (width * workScale + 0.5f);
     const auto workHeight = (unsigned int) (height * workScale + 0.5f);
     const bool reduced = workWidth != width || workHeight != height;
     const unsigned int configuredPasses =
-        std::clamp(frame.AfterRayReconstruction ? cfg.DlssNrRRPasses.value_or_default()
-                                               : cfg.DlssNrPasses.value_or_default(),
-                   1u, DlssNr::MaxPassCount);
+        std::clamp(cfg.DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
     const bool proxyBackend = cfg.DlssNrUseProxy.value_or_default();
     const unsigned int requestedPasses = proxyBackend ? 1u : configuredPasses;
 
@@ -2189,7 +2218,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // else -- a resolution change -- happened to force a rebuild by accident.
     const bool tuningChanged = !TuningMatchesFeature(cfg, requestedPasses);
     if (tuningChanged)
+    {
         g_nr.residualHistoryPrimed = false;
+        g_nr.lastEvaluation.valid = false;
+    }
 
     if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged || placementChanged))
     {
@@ -3406,7 +3438,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // ResidualAcrossRR never copies back -- Color must reach RR untouched.
     FinishColor(result == NVSDK_NGX_Result_Success && !residualAcrossRr);
     if (result == NVSDK_NGX_Result_Success)
+    {
         ++g_nr.successfulDispatches;
+    }
     else if (g_nr.preOriginalReady)
     {
         Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -3569,6 +3603,7 @@ void RetryAfterFailure()
     g_nr.wroteTarget = false;
     g_nr.preOriginalReady = false;
     g_nr.frameGenerationPaused = false;
+    g_nr.lastEvaluation.valid = false;
 
 }
 
@@ -3681,6 +3716,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.residualPair.Cancel();
         g_nr.residualStoreValid = false;
         g_nr.residualHistoryPrimed = false;
+        g_nr.lastEvaluation.valid = false;
         Late::Cancel();
         DeferredSr::Cancel();
         return;
@@ -3695,6 +3731,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.residualHistoryPrimed = false;
         Late::Cancel();
         DeferredSr::Cancel();
+        g_nr.lastEvaluation.valid = false;
         LOG_INFO("DLSS-NR: frame generation resumed; resetting NR temporal history");
     }
 
@@ -4046,6 +4083,34 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     if (params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &frame.MvScaleY) != NVSDK_NGX_Result_Success)
         frame.MvScaleY = 1.0f;
 
+    // Some engines call the same upscaler evaluate more than once while recording one command
+    // list. Feeding the same colour/guides through a temporal model twice advances its history
+    // twice, and the second resolve can overwrite the first one with a different reprojection.
+    // Treat an identical submission as one logical NR frame. A different command list, resource,
+    // seam or epoch remains a real evaluation and is not filtered.
+    const auto evaluationKey = NrState::EvaluationKey {
+        true, frame.SubmissionEpoch, cmdList, timingQueue, target, output, depth, motion,
+        beforeUpscale, frame.AfterRayReconstruction, frame.ResidualAcrossRr
+    };
+    if (g_nr.lastEvaluation.Matches(evaluationKey.epoch, evaluationKey.commandList,
+                                    evaluationKey.timingQueue, evaluationKey.target,
+                                    evaluationKey.output, evaluationKey.depth, evaluationKey.motion,
+                                    evaluationKey.beforeUpscale,
+                                    evaluationKey.afterRayReconstruction,
+                                    evaluationKey.residualAcrossRr))
+    {
+        // A later duplicate may carry the game's reset marker. Honour it without running the model
+        // twice on the same image.
+        if (frame.Reset)
+            g_nr.reset = true;
+        static unsigned long long duplicateEvaluates = 0;
+        ++duplicateEvaluates;
+        if (duplicateEvaluates <= 3 || duplicateEvaluates % 300 == 0)
+            LOG_DEBUG("DLSS-NR: skipped duplicate evaluate {} in submission epoch {}",
+                      duplicateEvaluates, frame.SubmissionEpoch);
+        return;
+    }
+
     // What the game says about its own exposure. Logged, used for nothing yet.
     //
     // The white point measured from the frame turned out to be a control loop rather than a
@@ -4169,7 +4234,10 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         return;
     }
 
+    const auto dispatchesBefore = g_nr.successfulDispatches;
     g_compose->Dispatch(cmdList, target, depth, motion, target, frame, timingQueue);
+    if (g_nr.successfulDispatches != dispatchesBefore)
+        g_nr.lastEvaluation = evaluationKey;
     if (residualAcrossRr && g_nr.residualStoreValid)
         g_nr.residualPair.Arm(cmdList, params, output);
 }
