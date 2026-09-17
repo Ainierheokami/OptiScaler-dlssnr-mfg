@@ -2,6 +2,7 @@
 
 #include "SysUtils.h"
 #include <Config.h>
+#include "Localization.h"
 
 #include <imgui/imgui.h>
 
@@ -26,7 +27,7 @@ class ScopedCollapsingHeader
         ImGui::BeginChild("##CollapsingHeaderChild", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-        _headerOpen = ImGui::CollapsingHeader(label, flags);
+        _headerOpen = ImGui::CollapsingHeader(MENU_AUTO(label), flags);
         _active = true;
     }
 

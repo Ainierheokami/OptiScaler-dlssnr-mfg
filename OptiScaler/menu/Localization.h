@@ -28,6 +28,7 @@ inline const char* Translate(const char* text)
         const char* chinese;
     };
     static const Entry translations[] = {
+        #include "LocalizationSettings.inl"
         { "External frame generation / MFG unlocker", reinterpret_cast<const char*>(u8"\u5916\u90e8\u5e27\u751f\u6210 / MFG \u89e3\u9501\u5668") },
         { "Leaves Streamline, Reflex and FG control to the game/external mod.\nNR and NGX upscaling remain available. Save Settings and restart.\nDoes not install an unlocker or enable FG in unsupported games.", reinterpret_cast<const char*>(u8"\u5c06 Streamline\u3001Reflex \u548c\u5e27\u751f\u6210\u63a7\u5236\u6743\u4ea4\u7ed9\u6e38\u620f\u6216\u5916\u90e8\u6a21\u7ec4\u3002\n\u795e\u7ecf\u6e32\u67d3\u548c NGX \u8d85\u5206\u4ecd\u53ef\u4f7f\u7528\u3002\u4fdd\u5b58\u8bbe\u7f6e\u5e76\u91cd\u542f\u3002\n\u4e0d\u4f1a\u5b89\u88c5\u89e3\u9501\u5668\uff0c\u4e5f\u4e0d\u4f1a\u5728\u4e0d\u652f\u6301\u7684\u6e38\u620f\u4e2d\u5f00\u542f\u5e27\u751f\u6210\u3002") },
         { "Save Settings and restart to change frame-generation ownership.", reinterpret_cast<const char*>(u8"\u4fdd\u5b58\u8bbe\u7f6e\u5e76\u91cd\u542f\uff0c\u4ee5\u5207\u6362\u5e27\u751f\u6210\u63a7\u5236\u6743\u3002") },
