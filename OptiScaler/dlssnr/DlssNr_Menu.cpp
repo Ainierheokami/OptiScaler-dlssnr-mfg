@@ -407,8 +407,13 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
                            MENU_TEXT(order, PipelineOrderChinese(ShouldRunBeforeSR(), afterFgActive)));
         if (afterFgConfigured && !afterFgActive)
-            ImGui::TextWrapped("%s", MENU_TEXT("After-FG NR requires native DirectX 12; this API falls back to before FG.",
-                                                u8"\u0046\u0047\u540E\u0020\u004E\u0052\u4EC5\u652F\u6301\u539F\u751F\u0020\u0044\u0069\u0072\u0065\u0063\u0074\u0058\u0020\u0031\u0032\uFF1B\u5F53\u524D\u0041\u0050\u0049\u4F1A\u56DE\u9000\u5230\u0046\u0047\u524D\u3002"));
+            ImGui::TextWrapped("%s", MENU_TEXT(
+                "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",
+                u8"NR \u5DF2\u56DE\u9000\u5230 FG \u524D\uFF1A\u6700\u7EC8\u8F93\u51FA\u9700\u8981\u539F\u751F DX12 \u4E14\u65E0 FG \u5448\u73B0\u7BA1\u7EBF\u3002\u63D2\u5E27\u4E0D\u80FD\u76F4\u63A5\u590D\u7528\u771F\u5B9E\u5E27\u7684\u6DF1\u5EA6\u548C\u8FD0\u52A8\u6570\u636E\u3002"));
+        if (finishedPicture && HasFrameGenerationPipeline())
+            ImGui::TextWrapped("%s", MENU_TEXT(
+                "Finished-picture mode is bypassed while FG owns presentation; NR stays at the upscaler.",
+                u8"FG \u63A5\u7BA1\u5448\u73B0\u65F6\u8DF3\u8FC7\u6700\u7EC8\u753B\u9762\u6A21\u5F0F\uFF1BNR \u4ECD\u5728\u8D85\u5206\u9636\u6BB5\u8FD0\u884C\u3002"));
         if (afterFgConfigured)
             ImGui::TextWrapped("%s", MENU_TEXT("FinishedPicture is ignored while After FG is selected.",
                                                 u8"\u9009\u62E9\u0046\u0047\u540E\u0020\u004E\u0052\u65F6\uFF0C\u0046\u0069\u006E\u0069\u0073\u0068\u0065\u0064\u0050\u0069\u0063\u0074\u0075\u0072\u0065\u4F1A\u88AB\u5FFD\u7565\u3002"));
@@ -1513,10 +1518,8 @@ void RenderMenu(Config* config, float menuResScale)
                                        ImGuiSliderFlags_Logarithmic))
                     config->DlssNrScanTrim = std::clamp(trim, 0.25f, 4.0f);
 
-                ImGui::SameLine();
-
-                if (ImGui::SmallButton(MENU_TEXT("Reset##scantrim", u8"\u91CD\u7F6E##scantrim")))
-                    config->DlssNrScanTrim = 1.0f;
+                ResetOptionButton(MENU_TEXT("Reset##scantrim", u8"\u91CD\u7F6E##scantrim"),
+                                  &config->DlssNrScanTrim, 1.0f);
 
                 HelpMarker(MENU_TEXT(
                     "A multiplier on the scan's white point, and the control you adjust between"
@@ -1554,6 +1557,8 @@ void RenderMenu(Config* config, float menuResScale)
                     config->DlssNrScanTrim = 1.0f;
                 else
                     config->DlssNrWhitePointTrim = 1.0f;
+                DlssNr::RetryAfterFailure();
+                DlssNr::RetryAfterFailureVk();
             }
 
             HelpMarker(MENU_TEXT(
@@ -1579,8 +1584,8 @@ void RenderMenu(Config* config, float menuResScale)
             // of anything that can be bounded here. One tester was still improving at 100.
             float wpScale = config->DlssNrWhitePointScale.value_or_default();
 
-                if (ImGui::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
-                                       ImGuiSliderFlags_Logarithmic))
+            if (ImGui::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
+                                   ImGuiSliderFlags_Logarithmic))
                 config->DlssNrWhitePointScale = wpScale;
 
             ResetOptionButton(MENU_TEXT("Reset##paper-white", u8"\u91CD\u7F6E##paper-white"),
@@ -1619,9 +1624,8 @@ void RenderMenu(Config* config, float menuResScale)
                                "%.1fx"))
             config->DlssNrMaxRatio = maxRatio;
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Reset##guard", u8"\u91CD\u7F6E##guard")))
-            config->DlssNrMaxRatio = 2.0f;
+        ResetOptionButton(MENU_TEXT("Reset##guard", u8"\u91CD\u7F6E##guard"),
+                          &config->DlssNrMaxRatio, 2.0f);
 
         HelpMarker(MENU_TEXT(
             "The most the pass may move any pixel, as a multiple of what it already was, in"

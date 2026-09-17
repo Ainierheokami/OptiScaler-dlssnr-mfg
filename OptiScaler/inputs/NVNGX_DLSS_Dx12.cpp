@@ -1128,7 +1128,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         ID3D12Resource* original = nullptr;
         bool substituted = false;
 
-        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p)
+        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p, unsigned long long historyKey)
         {
             const Config& cfg = *Config::Instance();
             if (!DlssNr::ShouldRunBeforeSR() ||
@@ -1141,7 +1141,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
                 original == nullptr)
                 return;
 
-            DlssNr::EvaluateBeforeUpscale(cmdList, p);
+            DlssNr::EvaluateBeforeUpscale(cmdList, p, nullptr, 0, historyKey);
 
             if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
             {
@@ -1201,7 +1201,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // Pre-SR placement is valid only for Super Resolution. Ray Reconstruction carries a
             // different set of inputs and stays on the post-upscale path.
             if (feature == NVSDK_NGX_Feature_SuperSampling)
-                preNr.run(InCmdList, InParameters);
+                preNr.run(InCmdList, InParameters, handleId);
 
             NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
             if (nativeEvaluate != nullptr)
@@ -1222,7 +1222,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             if (result == NVSDK_NGX_Result_Success && nrUpscale &&
                 (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                             rayReconstruction);
+                                             rayReconstruction, 0, handleId);
 
             return result;
         }
@@ -1239,7 +1239,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
     PreUpscaleNr preNr;
     if (feature == NVSDK_NGX_Feature_SuperSampling)
-        preNr.run(InCmdList, InParameters);
+        preNr.run(InCmdList, InParameters, handleId);
 
     // OptiScaler internal handling
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
@@ -1248,7 +1248,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     if (optiResult == NVSDK_NGX_Result_Success && nrUpscale &&
         (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                     rayReconstruction);
+                                     rayReconstruction, 0, handleId);
 
     return optiResult;
 }

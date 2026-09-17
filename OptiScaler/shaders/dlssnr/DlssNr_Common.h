@@ -112,9 +112,8 @@ struct DlssNrFrameInfo
     // epoch is never evaluated until this value changes.
     unsigned long long SubmissionEpoch = 0;
 
-    // Native DX12's late path uses the FG Present counter to bind a capture to the Present that will
-    // consume it. Zero means that the caller has no FG Present seam (ordinary NR and bridges).
-    unsigned long long PresentSequence = 0;
+    // NGX feature identity (parameter-block identity when the caller has no feature handle).
+    unsigned long long HistoryKey = 0;
 
     // The game's own exposure: a 1x1 texture holding, in the SDK's words, "the final exposure scale".
     //

@@ -1308,6 +1308,8 @@ bool Config::SaveIni()
     ini.SetValue("DlssNr", "ResidualFGApproxCamera", GetBoolValue(Instance()->DlssNrResidualFgApproxCamera.value_for_config()).c_str());
     ini.SetValue("DlssNr", "ApplyAfterRR",
                  GetBoolValue(Instance()->DlssNrApplyAfterRR.value_for_config()).c_str());
+    ini.Delete("DlssNr", "RRPasses");
+    ini.Delete("DlssNr", "RRWorkingScale");
     {
         auto toggle = Instance()->DlssNrToggleKey.value_for_config();
         ini.SetValue("DlssNr", "ToggleKey", GetIntValue(toggle, toggle > 0).c_str());

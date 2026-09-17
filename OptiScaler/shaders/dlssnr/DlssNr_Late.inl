@@ -9,9 +9,6 @@ struct Slot
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> commands;
     ID3D12CommandList* producer = nullptr; // identity only; never dereferenced
-    ID3D12Resource* sourceDepth = nullptr; // identity only; the clone owns the data
-    ID3D12Resource* sourceMotion = nullptr;
-    ID3D12Resource* sourceOutput = nullptr;
     DlssNrFrameInfo frame {};
     uint64_t ready = 0, done = 0, serial = 0;
     bool pending = false, submitted = false, residualOnly = false, sceneLinear = true;
@@ -118,7 +115,8 @@ void Arm(Slot& slot, ID3D12GraphicsCommandList* cmd)
     slot.pending = true;
 }
 
-void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool rr)
+void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool rr,
+             unsigned long long historyKey)
 {
     if (!params) return;
     auto* depth = GetResource(params, NVSDK_NGX_Parameter_Depth, "DLSSD.Depth");
@@ -127,31 +125,12 @@ void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool r
     if (!depth || !motion || !output)
     { Cancel(); Say("Waiting for the game's depth and movement data."); return; }
 
-    // Some engines replay the same NGX evaluate while recording one present. Capturing it more than
-    // once fills the ring with identical guide copies and lets Apply choose a duplicate whose timing
-    // no longer matches the swapchain image. Keep one capture per source set, epoch and FG Present
-    // sequence; a different resource or RR seam is still a separate capture.
-    const auto submissionEpoch = State::Instance().frameCount;
-    const auto presentSequence = State::Instance().fgLastFrame + 1;
-    for (const auto& existing : slots)
-    {
-        if (existing.pending && !existing.residualOnly && existing.sourceDepth == depth &&
-            existing.sourceMotion == motion && existing.sourceOutput == output &&
-            existing.frame.SubmissionEpoch == submissionEpoch &&
-            existing.frame.PresentSequence == presentSequence &&
-            existing.frame.AfterRayReconstruction == rr)
-            return;
-    }
-
     auto* next = Acquire(cmd);
     if (!next) return;
     auto& slot = *next;
     if (!Clone(slot.depth, depth) || !Clone(slot.motion, motion))
     { Say("The game's depth or movement data is not supported."); return; }
     slot.residualOnly = false;
-    slot.sourceDepth = depth;
-    slot.sourceMotion = motion;
-    slot.sourceOutput = output;
     // Copy at the NGX seam, where guide states and lifetimes are defined. Keep typed,
     // shader-readable copies until both the producing queue and NR have finished.
     for (auto pair : { std::pair { depth, slot.depth.Get() }, std::pair { motion, slot.motion.Get() } })
@@ -184,8 +163,8 @@ void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool r
     frame.IndependentCommands = true;
     frame.FinishedPicture = true;
     frame.OutputArrivalState = D3D12_RESOURCE_STATE_PRESENT;
-    frame.SubmissionEpoch = submissionEpoch;
-    frame.PresentSequence = presentSequence;
+    frame.SubmissionEpoch = State::Instance().frameCount;
+    frame.HistoryKey = historyKey != 0 ? historyKey : reinterpret_cast<uintptr_t>(params);
     Arm(slot, cmd);
 }
 
@@ -205,12 +184,8 @@ bool CaptureResidual(ID3D12GraphicsCommandList* cmd, ID3D12Resource* clean, ID3D
     slot.frame.OutputHeight = clean->GetDesc().Height;
     slot.frame.PreExposure = scale;
     slot.frame.SubmissionEpoch = State::Instance().frameCount;
-    slot.frame.PresentSequence = 0;
     slot.residualOnly = true;
     slot.sceneLinear = sceneLinear;
-    slot.sourceDepth = nullptr;
-    slot.sourceMotion = nullptr;
-    slot.sourceOutput = nullptr;
     Arm(slot, cmd);
     return true;
 }
@@ -288,6 +263,12 @@ void FinishedPictureColorSpace(IDXGISwapChain* swapchain, DXGI_COLOR_SPACE_TYPE 
 void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
 {
     std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
+    if (DlssNr::HasFrameGenerationPipeline())
+    {
+        Late::Cancel();
+        Late::Say("FG owns presentation; NR runs before frame generation.");
+        return;
+    }
     if (DlssNr::IsFrameGenerationPaused())
     {
         // Do not consume or edit a menu/backbuffer frame while the FG provider is paused. The next
@@ -330,9 +311,6 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
     }
     Late::Slot* latest = nullptr;
     const auto epoch = State::Instance().frameCount;
-    auto* fg = State::Instance().currentFG;
-    const bool fgActive = fg != nullptr && fg->IsActive() && !fg->IsPaused();
-    const auto presentSequence = State::Instance().fgLastFrame;
     // A post-FG capture contains the complete post-SR guides, so it is a full NR pass rather than
     // the residual-only path used by the legacy finished-picture + pre-SR combination.
     const bool residualOnly = !afterFg &&
@@ -342,20 +320,6 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
     {
         if (!slot.pending || !slot.submitted)
             continue;
-        if (afterFg && fgActive && slot.frame.PresentSequence != presentSequence)
-        {
-            // A late capture is only valid for the real Present that follows it. Do not let a
-            // capture from the previous rendered frame overwrite the current FG backbuffer when a
-            // provider produced an extra interpolation present.
-            slot.pending = false;
-            Late::reset = true;
-            static unsigned long long stalePresentDrops = 0;
-            ++stalePresentDrops;
-            if (stalePresentDrops <= 3 || stalePresentDrops % 120 == 0)
-                LOG_DEBUG("DLSS-NR late: dropped capture for Present sequence {} (current {}, {} drops)",
-                          slot.frame.PresentSequence, presentSequence, stalePresentDrops);
-            continue;
-        }
         if (epoch < slot.frame.SubmissionEpoch || epoch - slot.frame.SubmissionEpoch > 1)
         {
             slot.pending = false;

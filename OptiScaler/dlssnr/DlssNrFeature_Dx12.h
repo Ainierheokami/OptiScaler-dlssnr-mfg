@@ -29,6 +29,7 @@ inline constexpr unsigned int MaxPassCount = 3;
 bool ShouldRunBeforeSR();
 bool ShouldRunAfterSRBeforeFG();
 bool IsAfterFGConfigured();
+bool HasFrameGenerationPipeline();
 bool ShouldRunAfterFG();
 bool IsFrameGenerationPaused();
 bool UsesTwoNrPasses();
@@ -50,13 +51,13 @@ const char* PipelineOrderDescription();
 // Do not set it for ordinary SR fallback; that decision is made from Color's active subrect.
 void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
                           ID3D12CommandQueue* timingQueue = nullptr, bool forcePost = false,
-                          unsigned long long submissionEpoch = 0);
+                          unsigned long long submissionEpoch = 0, unsigned long long historyKey = 0);
 
 // Runs the same pass over Color immediately before Super Resolution consumes it. The call is a no-op
 // unless RunBeforeSR is enabled. Color is returned in its original readable state.
 void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
                            ID3D12CommandQueue* timingQueue = nullptr,
-                           unsigned long long submissionEpoch = 0);
+                           unsigned long long submissionEpoch = 0, unsigned long long historyKey = 0);
 
 // The private Color surface produced by the most recent successful pre-SR evaluate, or null when
 // the pass did not run. Callers temporarily substitute it into their upscaler parameter block.
