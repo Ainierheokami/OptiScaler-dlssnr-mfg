@@ -132,6 +132,11 @@ class State
     std::string gameVersion;
     GameEngineType gameEngine = GameEngineType::Other;
 
+    // Capcom RE Engine games can require REFramework (dinput8.dll) before OptiScaler is safe to load.
+    bool isREEngine = false;
+    bool reframeworkMissing = false;
+    bool reframeworkNoticeShown = false;
+
     bool nvngxDx11Inited = false;
     bool nvngxDx12Inited = false;
     bool nvngxVkInited = false;

@@ -1586,6 +1586,17 @@ void MenuCommon::UpdateVersionAndStartupNotifications(RenderMenuContext& ctx)
         state.postDone = true;
     }
 
+    if (state.reframeworkMissing && !state.reframeworkNoticeShown)
+    {
+        ImGuiToast notification { ImGuiToastType::Warning, 15000 };
+        notification.setTitle(MENU_TEXT("RE Engine: REFramework not detected", u8"RE Engine\uFF1A\u672A\u68C0\u6D4B\u5230 REFramework"));
+        notification.setContent("%s", MENU_TEXT(
+            "This game may require REFramework (dinput8.dll) to avoid crashes while OptiScaler loads. Download it from github.com/praydog/REFramework.",
+            u8"\u6B64\u6E38\u620F\u53EF\u80FD\u9700\u8981 REFramework\uFF08dinput8.dll\uFF09\uFF0C\u5426\u5219 OptiScaler \u52A0\u8F7D\u65F6\u53EF\u80FD\u5D29\u6E83\u3002 \u8BF7\u4ECE github.com/praydog/REFramework \u4E0B\u8F7D\u3002"));
+        ImGui::InsertNotification(notification);
+        state.reframeworkNoticeShown = true;
+    }
+
     // Initialize splash timing and select the splash text once per process.
     if (splashLimit < 1.0f)
     {
@@ -2380,6 +2391,15 @@ void MenuCommon::RenderMainMenuHeaderMessages(RenderMenuContext& ctx)
         //    ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.4f, 0.f, 1.f)), "%s", versionStatus.error.c_str());
         //    ImGui::Spacing();
         //}
+    }
+
+    if (state.reframeworkMissing)
+    {
+        ImGui::Spacing();
+        ImGui::TextColored(toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)), "%s",
+                           MENU_TEXT("RE Engine: REFramework not detected (dinput8.dll missing)",
+                                     u8"RE Engine\uFF1A\u672A\u68C0\u6D4B\u5230 REFramework\uFF08\u7F3A\u5C11 dinput8.dll\uFF09"));
+        ImGui::Spacing();
     }
 
     // No active upscaler message
