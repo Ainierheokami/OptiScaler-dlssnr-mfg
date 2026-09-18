@@ -198,7 +198,11 @@ void Shader_Dx12::CreateShaderResourceView(ID3D12Device* device, ID3D12Resource*
     }
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-    srvDesc.Format = TranslateTypelessFormats((format != DXGI_FORMAT_UNKNOWN) ? format : desc.Format);
+    const auto viewFormat = (format != DXGI_FORMAT_UNKNOWN) ? format : desc.Format;
+    // A copied depth guide can already carry the depth-plane SRV format. Mapping it back to
+    // D32_FLOAT_S8X24_UINT produces an invalid SRV and can remove the device during creation.
+    srvDesc.Format = viewFormat == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
+                         ? viewFormat : TranslateTypelessFormats(viewFormat);
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 
     const UINT mipLevels = (desc.MipLevels) ? static_cast<UINT>(desc.MipLevels) : static_cast<UINT>(-1);

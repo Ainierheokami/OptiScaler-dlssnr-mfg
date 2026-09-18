@@ -1031,9 +1031,18 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
         }
     }
 
-    // Disable game's DLSSG when we are trying to create our own instance of DLSSG
-    if (!isOptiScalerSettingDLSSGOptions && state.activeFgInput != FGInput::DLSSG && state.activeFgOutput == FGOutput::DLSSG)
+    // Outputs where OptiScaler owns frame generation must not run the game's native DLSSG
+    // alongside them. This is especially important for XeFG/FSRFG, which own the swapchain
+    // and presentation path. Keep the native MFG/AF flow untouched when there is no autonomous
+    // output selected.
+    const bool autonomousFgOutput = state.activeFgOutput == FGOutput::DLSSG ||
+                                    state.activeFgOutput == FGOutput::XeFG ||
+                                    state.activeFgOutput == FGOutput::FSRFG;
+
+    if (!isOptiScalerSettingDLSSGOptions && state.activeFgInput != FGInput::DLSSG && autonomousFgOutput)
     {
+        LOG_DEBUG("Forcing game's DLSSG off, OptiScaler owns FG output: {}",
+                  magic_enum::enum_name(state.activeFgOutput));
         newOptions.mode = sl::DLSSGMode::eOff;
         return o_slDLSSGSetOptions(viewport, newOptions);
     }
