@@ -230,6 +230,12 @@ bool Config::Reload(std::filesystem::path iniPath)
                 else
                     FGDLSSGAmpereMfgKernelImage.set_from_config("Auto");
             }
+            if (FGDLSSGAmpereMfgUnlock.value_or_default())
+            {
+                ExternalFrameGeneration = true;
+                FGDLSSGAdaMfgUnlock = false;
+                FGDLSSGUnlockAdaMFG = false;
+            }
             FGDLSSGAmpereMfgHardwareBilinear.set_from_config(readBool("DLSSG", "AmpereMfgHardwareBilinear"));
             FGDLSSGQualityGuard.set_from_config(readBool("DLSSG", "QualityGuard"));
             FGDLSSGForceFlipMeteringOff.set_from_config(readBool("DLSSG", "ForceFlipMeteringOff"));
@@ -1015,10 +1021,14 @@ bool Config::SaveIni()
         SaveUpscaler("VulkanUpscaler", Instance()->VulkanUpscaler);
     }
 
+    const bool ampereUnlock = Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
+    const bool adaUnlock = ampereUnlock ? false : Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false);
+
     // Frame Generation
     {
         ini.SetValue("FrameGen", "Enabled", GetBoolValue(Instance()->FGEnabled.value_for_config()).c_str());
-        ini.SetValue("FrameGen", "External", GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "External",
+                     GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config_or(false) || ampereUnlock).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());
         std::string FGInputString = "auto";
         if (auto FGInputHeld = Instance()->FGInput.value_for_config(); FGInputHeld.has_value())
@@ -1128,13 +1138,13 @@ bool Config::SaveIni()
 
     {
         ini.SetValue("DLSSG", "AdaMfgUnlock",
-                     GetBoolValue(Instance()->FGDLSSGAdaMfgUnlock.value_for_config()).c_str());
+                     GetBoolValue(adaUnlock).c_str());
         ini.SetValue("DLSSG", "AdaBlackwellKernels",
                      GetBoolValue(Instance()->FGDLSSGAdaBlackwellKernels.value_for_config()).c_str());
         ini.SetValue("DLSSG", "UnlockAdaMFG",
-                     GetBoolValue(Instance()->FGDLSSGAdaMfgUnlock.value_for_config()).c_str());
+                     GetBoolValue(adaUnlock).c_str());
         ini.SetValue("DLSSG", "AmpereMfgUnlock",
-                     GetBoolValue(Instance()->FGDLSSGAmpereMfgUnlock.value_for_config()).c_str());
+                     GetBoolValue(ampereUnlock).c_str());
         ini.SetValue("DLSSG", "AmpereMfgMaxFrames",
                      GetIntValue(Instance()->FGDLSSGAmpereMfgMaxFrames.value_for_config()).c_str());
         ini.SetValue("DLSSG", "AmpereMfgKernelImage",

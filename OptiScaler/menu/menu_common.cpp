@@ -3287,12 +3287,24 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
     auto config = ctx.config;
-    bool external = config->ExternalFrameGeneration.value_or_default();
-    if (ImGui::Checkbox(MENU_AUTO("External frame generation / MFG unlocker"), &external))
-        config->ExternalFrameGeneration = external;
-    ShowHelpMarker("Leaves Streamline, Reflex and FG control to the game/external mod."
-                   "\nNR and NGX upscaling remain available. Save Settings and restart."
-                   "\nDoes not install an unlocker or enable FG in unsupported games.");
+    const bool ampereActive = config->FGDLSSGAmpereMfgUnlock.value_or_default();
+    bool external = config->ExternalFrameGeneration.value_or_default() || ampereActive;
+    if (ampereActive)
+    {
+        ImGui::BeginDisabled();
+        ImGui::Checkbox(MENU_AUTO("External frame generation / MFG unlocker"), &external);
+        ImGui::EndDisabled();
+        ShowHelpMarker("Automatically locked to enabled because Ampere/Turing MFG (SM86/SM75) is active.\n"
+                       "To disable External FG, disable Ampere/Turing MFG first.");
+    }
+    else
+    {
+        if (ImGui::Checkbox(MENU_AUTO("External frame generation / MFG unlocker"), &external))
+            config->ExternalFrameGeneration = external;
+        ShowHelpMarker("Leaves Streamline, Reflex and FG control to the game/external mod."
+                       "\nNR and NGX upscaling remain available. Save Settings and restart."
+                       "\nDoes not install an unlocker or enable FG in unsupported games.");
+    }
     if (external != state.externalFrameGeneration)
         ImGui::TextWrapped(MENU_AUTO("Save Settings and restart to change frame-generation ownership."));
     if (state.externalFrameGeneration)
@@ -3546,6 +3558,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     config->FGDLSSGAmpereMfgUnlock = unlockMfg;
                     config->FGDLSSGAdaMfgUnlock = false;
                     config->FGDLSSGUnlockAdaMFG = false;
+                    if (unlockMfg)
+                        config->ExternalFrameGeneration = true;
                 }
                 state.fgSettingsChanged = true;
             }
@@ -4566,6 +4580,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 config->FGDLSSGAmpereMfgUnlock = unlockMfg;
                 config->FGDLSSGAdaMfgUnlock = false;
                 config->FGDLSSGUnlockAdaMFG = false;
+                if (unlockMfg)
+                    config->ExternalFrameGeneration = true;
             }
             state.fgSettingsChanged = true;
         }
