@@ -3681,6 +3681,40 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         config->FGDLSSGQualityGuard = qGuard;
                     }
                     ShowHelpMarker("Prevents flickering and ghosting in 3X/4X multi-frame modes by filtering incompatible HUD separation tags");
+
+                    int boundaryMode = config->FGDLSSGBoundaryMitigation.value_or_default();
+                    if (boundaryMode < 0 || boundaryMode > 2)
+                        boundaryMode = 1;
+                    const char* boundaryModes[] = {
+                        MENU_AUTO("Off (provider rejection)"),
+                        MENU_AUTO("Balanced (recommended)"),
+                        MENU_AUTO("Aggressive (experimental)")
+                    };
+                    ImGui::PushItemWidth(175.0f * menuResScale);
+                    if (ImGui::BeginCombo(MENU_AUTO("Boundary mitigation (restart)"), boundaryModes[boundaryMode]))
+                    {
+                        for (int i = 0; i <= 2; ++i)
+                        {
+                            if (ImGui::Selectable(boundaryModes[i], boundaryMode == i))
+                            {
+                                config->FGDLSSGBoundaryMitigation = i;
+                                state.fgChanged = true;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::PopItemWidth();
+                    ShowHelpMarker(MENU_AUTO("Reduces Ada MFG silhouette bleeding at depth and motion boundaries. "
+                                             "Requires a compatible 310.x DLSS-G runtime and applies after restart."));
+                    const auto& mfgStatus = MfgUnlock::LastStatus();
+                    if (mfgStatus.ModuleFound && boundaryMode != 0)
+                    {
+                        if (mfgStatus.BoundaryMitigationPatches > 0)
+                            ImGui::TextDisabled(MENU_AUTO("Boundary mitigation applied to %u descriptor(s)."),
+                                                mfgStatus.BoundaryMitigationPatches);
+                        else
+                            ImGui::TextDisabled(MENU_AUTO("Boundary mitigation unavailable for this runtime."));
+                    }
                 }
                 else
                 {
