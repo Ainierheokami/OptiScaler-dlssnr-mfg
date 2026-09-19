@@ -187,6 +187,67 @@ struct NrPassTuning
     bool operator==(const NrPassTuning&) const = default;
 };
 
+// A single NR feature owns one temporal history and one scratch set. Some engines submit more than
+// one RR view while recording one frame (for example a render-resolution view and the output view).
+// Do not let the second view tear down the first feature in the same submission: the rebuild is both
+// expensive and unsafe while the first view's GPU work is still in flight.
+struct NrSubmissionView
+{
+    bool valid = false;
+    unsigned long long epoch = 0;
+    unsigned long long historyKey = 0;
+    ID3D12Resource* colour = nullptr;
+    ID3D12Resource* depth = nullptr;
+    ID3D12Resource* motion = nullptr;
+    ID3D12Resource* target = nullptr;
+    ID3D12Resource* output = nullptr;
+    unsigned int width = 0;
+    unsigned int height = 0;
+    bool beforeUpscale = false;
+    bool afterRayReconstruction = false;
+    bool finishedPicture = false;
+    bool residualAcrossRr = false;
+
+    bool Matches(unsigned long long candidateEpoch, unsigned long long candidateHistoryKey,
+                 ID3D12Resource* candidateColour, ID3D12Resource* candidateDepth,
+                 ID3D12Resource* candidateMotion, ID3D12Resource* candidateTarget,
+                 ID3D12Resource* candidateOutput, unsigned int candidateWidth,
+                 unsigned int candidateHeight, bool candidateBeforeUpscale,
+                 bool candidateAfterRayReconstruction, bool candidateFinishedPicture,
+                 bool candidateResidualAcrossRr) const
+    {
+        return valid && epoch == candidateEpoch && historyKey == candidateHistoryKey &&
+               colour == candidateColour && depth == candidateDepth && motion == candidateMotion &&
+               target == candidateTarget && output == candidateOutput && width == candidateWidth &&
+               height == candidateHeight && beforeUpscale == candidateBeforeUpscale &&
+               afterRayReconstruction == candidateAfterRayReconstruction &&
+               finishedPicture == candidateFinishedPicture &&
+               residualAcrossRr == candidateResidualAcrossRr;
+    }
+
+    void Remember(unsigned long long newEpoch, unsigned long long newHistoryKey,
+                  ID3D12Resource* newColour, ID3D12Resource* newDepth, ID3D12Resource* newMotion,
+                  ID3D12Resource* newTarget, ID3D12Resource* newOutput, unsigned int newWidth,
+                  unsigned int newHeight, bool newBeforeUpscale, bool newAfterRayReconstruction,
+                  bool newFinishedPicture, bool newResidualAcrossRr)
+    {
+        valid = true;
+        epoch = newEpoch;
+        historyKey = newHistoryKey;
+        colour = newColour;
+        depth = newDepth;
+        motion = newMotion;
+        target = newTarget;
+        output = newOutput;
+        width = newWidth;
+        height = newHeight;
+        beforeUpscale = newBeforeUpscale;
+        afterRayReconstruction = newAfterRayReconstruction;
+        finishedPicture = newFinishedPicture;
+        residualAcrossRr = newResidualAcrossRr;
+    }
+};
+
 struct NrState
 {
     unsigned long long successfulDispatches = 0;
@@ -263,6 +324,8 @@ struct NrState
     // model must wait until a real FG frame resumes or its temporal history will flash on every tick.
     bool frameGenerationPaused = false;
     DlssNrTemporalContext temporalContext {};
+    NrSubmissionView lastSubmissionView {};
+    unsigned long long alternateViewSkips = 0;
 
     // The in-place compatibility path can overwrite Color when that allocation has no UAV flag. Keep
     // a compact copy of the untouched active rectangle until the caller has consumed preOut, so the
@@ -2151,6 +2214,36 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
+    // A single NR feature cannot safely service two different views in one submitted frame. In
+    // particular, rebuilding here would park the current feature and all of its surfaces before the
+    // first view has finished on the GPU. Keep the first view for this submission and leave the
+    // alternate one untouched; the next submission can switch normally if the new view is stable.
+    const bool sameSubmission = frame.SubmissionEpoch != 0 && g_nr.lastSubmissionView.valid &&
+                                g_nr.lastSubmissionView.epoch == frame.SubmissionEpoch;
+    const bool alternateView = sameSubmission &&
+        !g_nr.lastSubmissionView.Matches(
+            frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
+            frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
+            frame.ResidualAcrossRr);
+    if (alternateView)
+    {
+        ++g_nr.alternateViewSkips;
+        if (g_nr.alternateViewSkips <= 3 || g_nr.alternateViewSkips % 300 == 0)
+        {
+            LOG_WARN("DLSS-NR: skipping alternate view in submission epoch {} ({}x{} -> {}x{}); "
+                     "one temporal feature cannot be rebuilt twice in the same frame",
+                     frame.SubmissionEpoch, g_nr.lastSubmissionView.width,
+                     g_nr.lastSubmissionView.height, width, height);
+        }
+        device->Release();
+        return;
+    }
+
+    g_nr.lastSubmissionView.Remember(
+        frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
+        frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
+        frame.ResidualAcrossRr);
+
     // What the model works at. The frame and its edit stay full resolution; only the model's input and
     // answer change size, and the resolve enlarges (or minifies) the answer while compositing. Below 1
     // the model runs reduced and cheaper; above 1 it SUPERSAMPLES -- the proxy is upscaled to a larger
@@ -3590,6 +3683,8 @@ void RetryAfterFailure()
     g_nr.preOriginalReady = false;
     g_nr.frameGenerationPaused = false;
     g_nr.temporalContext.valid = false;
+    g_nr.lastSubmissionView.valid = false;
+    g_nr.alternateViewSkips = 0;
 
 }
 
@@ -4467,6 +4562,8 @@ void Shutdown()
     g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
     g_nr.wroteTarget = false;
     g_nr.frameGenerationPaused = false;
+    g_nr.lastSubmissionView.valid = false;
+    g_nr.alternateViewSkips = 0;
 
     if (g_nr.preOriginal != nullptr)
     {
