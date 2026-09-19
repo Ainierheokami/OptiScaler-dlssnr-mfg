@@ -3565,7 +3565,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             }
             ShowHelpMarker("Intelligent MFG unlock: automatically detects your GPU architecture.\n"
                            "- RTX 40 (Ada): Unlocks up to 6X on native Tensor Cores with Blackwell kernel retargeting.\n"
-                           "- RTX 30 / 20 (Ampere/Turing): Unlocks up to 4X via SM86/SM75 PTX JIT routing without delay or visual bugs.");
+                           "- RTX 30 / 20 (Ampere/Turing): Unlocks up to 4X via SM86/SM75 PTX JIT, or up to 6X with the verified native sidecar.");
 
             // Status / Restart message
             if (activeMfgVal != unlockMfg)
@@ -3610,9 +3610,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         int maxDisplay = ampereStatus.Native6XActive
                                               ? ampereStatus.Native6XMaxFrames + 1
                                               : std::max(3, config->FGDLSSGAmpereMfgMaxFrames.value_or_default()) + 1;
-                        ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),MENU_AUTO("MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX)."),
-                                           router.c_str(),
-                                           maxDisplay);
+                        if (ampereStatus.Native6XActive)
+                            ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
+                                               MENU_AUTO("MFG Active: verified native sidecar loaded (%s router, up to %dX)."),
+                                               router.c_str(), maxDisplay);
+                        else
+                            ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
+                                               MENU_AUTO("MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX)."),
+                                               router.c_str(), maxDisplay);
                     }
                     else if (!ampereStatus.ErrorMessage.empty())
                     {
@@ -3720,12 +3725,19 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 }
                 else
                 {
-                    // Multi-Frame Ratio for Ampere/Turing (2X to 4X)
-    const char* ampereRatioModes[] = {
-        MENU_AUTO("Default (Game)"),
-        MENU_AUTO("2X (1 extra frame)"),
-        MENU_AUTO("3X (2 extra frames)"),
-        MENU_AUTO("4X (3 extra frames)")
+                    // The proven 0.2.x sidecar tops out at 4X. A hash-pinned sdli1995 0.3.1
+                    // runtime raises the native-game ceiling to 6X; expose those choices only
+                    // after the loader has confirmed that runtime is actually active.
+                    const auto ampereStatus = AmpereMfgLoader::LastStatus();
+                    const int maxAmpereExtraFrames =
+                        ampereStatus.Native6XActive ? std::clamp(ampereStatus.Native6XMaxFrames, 3, 5) : 3;
+                    const char* ampereRatioModes[] = {
+                        MENU_AUTO("Default (Game)"),
+                        MENU_AUTO("2X (1 extra frame)"),
+                        MENU_AUTO("3X (2 extra frames)"),
+                        MENU_AUTO("4X (3 extra frames)"),
+                        MENU_AUTO("5X (4 extra frames)"),
+                        MENU_AUTO("6X (5 extra frames)")
                     };
 
                     int currentAmpereRatio = 0; // Default
@@ -3738,13 +3750,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         currentAmpereRatio = config->FGDLSSGInterpolationCount.value();
                     }
 
-                    if (currentAmpereRatio < 0 || currentAmpereRatio >= 4)
+                    if (currentAmpereRatio < 0 || currentAmpereRatio > maxAmpereExtraFrames)
                         currentAmpereRatio = 0;
 
                     ImGui::PushItemWidth(175.0f * menuResScale);
                     if (ImGui::BeginCombo(MENU_AUTO("Multi-Frame Ratio"), ampereRatioModes[currentAmpereRatio]))
                     {
-                        for (int i = 0; i <= 3; i++)
+                        for (int i = 0; i <= maxAmpereExtraFrames; i++)
                         {
                             if (ImGui::Selectable(ampereRatioModes[i], currentAmpereRatio == i))
                             {
@@ -3755,10 +3767,12 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                                 }
                                 else
                                 {
-                                    int extraFrames = i; // 1 -> 2X, 2 -> 3X, 3 -> 4X
+                                    int extraFrames = i; // 1 -> 2X, ..., 5 -> 6X when native sidecar is active
                                     config->FGDLSSGOverrideInterpolationCount = extraFrames;
                                     config->FGDLSSGInterpolationCount = extraFrames;
-                                    config->FGDLSSGAmpereMfgMaxFrames = std::max(config->FGDLSSGAmpereMfgMaxFrames.value_or_default(), extraFrames);
+                                    if (extraFrames <= 3)
+                                        config->FGDLSSGAmpereMfgMaxFrames =
+                                            std::max(config->FGDLSSGAmpereMfgMaxFrames.value_or_default(), extraFrames);
                                     AmpereMfgLoader::WriteIniFiles();
                                     LOG_DEBUG("DLSSG (Ampere) Interpolation Count set to: {}", extraFrames);
                                 }
@@ -3769,7 +3783,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::EndCombo();
                     }
                     ImGui::PopItemWidth();
-                    ShowHelpMarker("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X). Overrides game setting in real-time.");
+                    ShowHelpMarker("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X, or up to 6X with the verified native sidecar). Overrides game setting in real-time.");
 
                     bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
                     if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)"), &qGuard))

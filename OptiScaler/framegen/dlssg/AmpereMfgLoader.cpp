@@ -176,14 +176,15 @@ std::string GenerateIniContent()
     if (maxFrames <= 0 || maxFrames > 3)
         maxFrames = 3;
 
-    std::string kernelImg = cfg->FGDLSSGAmpereMfgKernelImage.value_or("PTX");
-    if (kernelImg != "PTX" && kernelImg != "Cubin")
-        kernelImg = "PTX";
-
+    std::string kernelImg = cfg->FGDLSSGAmpereMfgKernelImage.value_or("Auto");
     if (kernelImg == "Auto")
     {
         std::string resolved = ResolveAutoKernelImage();
         kernelImg = (resolved != "Auto") ? resolved : "PTX";
+    }
+    else if (kernelImg != "PTX" && kernelImg != "Cubin")
+    {
+        kernelImg = "PTX";
     }
 
     int hwBilinear = cfg->FGDLSSGAmpereMfgHardwareBilinear.value_or_default() ? 1 : 0;

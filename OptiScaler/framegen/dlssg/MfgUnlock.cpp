@@ -229,10 +229,31 @@ uint64_t ReadU64(const uint8_t* p)
     return v;
 }
 
+bool CheckedAdd(size_t left, size_t right, size_t limit, size_t& result)
+{
+    if (left > limit || right > limit - left)
+        return false;
+
+    result = left + right;
+    return true;
+}
+
+bool CheckedRoundUp8(size_t value, size_t& result)
+{
+    if (value > (std::numeric_limits<size_t>::max)() - 7)
+        return false;
+
+    result = (value + 7) & ~size_t { 7 };
+    return true;
+}
+
 // Plain LZ4 block format: token high nibble = literal run, low nibble = match
 // length - 4, 16-bit little-endian back offset, 0xFF continuation bytes.
 bool Lz4BlockDecompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstSize)
 {
+    if ((srcSize != 0 && src == nullptr) || (dstSize != 0 && dst == nullptr))
+        return false;
+
     size_t in = 0;
     size_t out = 0;
 
@@ -249,11 +270,13 @@ bool Lz4BlockDecompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t
                 if (in >= srcSize)
                     return false;
                 ext = src[in++];
+                if (ext > (std::numeric_limits<size_t>::max)() - literals)
+                    return false;
                 literals += ext;
             } while (ext == 0xFF);
         }
 
-        if (literals > srcSize - in || literals > dstSize - out)
+        if (in > srcSize || out > dstSize || literals > srcSize - in || literals > dstSize - out)
             return false;
 
         std::memcpy(dst + out, src + in, literals);
@@ -281,11 +304,13 @@ bool Lz4BlockDecompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t
                 if (in >= srcSize)
                     return false;
                 ext = src[in++];
+                if (ext > (std::numeric_limits<size_t>::max)() - match)
+                    return false;
                 match += ext;
             } while (ext == 0xFF);
         }
 
-        if (match > dstSize - out)
+        if (out > dstSize || match > dstSize - out)
             return false;
 
         for (size_t i = 0; i < match; ++i)
@@ -300,27 +325,26 @@ bool Lz4BlockDecompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t
 // Locates the sm_89 PTX entry inside a fatbin by walking its entry list.
 bool FindAdaPtxEntry(const uint8_t* fat, size_t fatSize, size_t& entryOffset)
 {
-    if (fatSize < kOuterHeader || ReadU32(fat) != kFatbinMagic)
+    if (fat == nullptr || fatSize < kOuterHeader || ReadU32(fat) != kFatbinMagic)
         return false;
 
     if (ReadU16(fat + 6) != kOuterHeader)
         return false;
 
     const uint64_t declared = ReadU64(fat + 8);
-    if (declared + kOuterHeader != fatSize)
+    if (declared > static_cast<uint64_t>((std::numeric_limits<size_t>::max)() - kOuterHeader) ||
+        static_cast<size_t>(declared) + kOuterHeader != fatSize)
         return false;
 
     size_t p = kOuterHeader;
-    while (p + 64 <= fatSize)
+    while (fatSize - p >= 64)
     {
         const uint32_t kind = ReadU16(fat + p);
         const uint32_t hdr = ReadU32(fat + p + 4);
         const uint64_t payload = ReadU64(fat + p + 8);
 
-        if (hdr < 64 || payload == 0)
-            return false;
-
-        if (p + hdr + payload > fatSize)
+        if (hdr < 64 || payload == 0 || hdr > fatSize - p ||
+            payload > static_cast<uint64_t>(fatSize - p - hdr))
             return false;
 
         if (kind == kPtxKind && ReadU32(fat + p + 28) == kAdaArch)
@@ -329,7 +353,7 @@ bool FindAdaPtxEntry(const uint8_t* fat, size_t fatSize, size_t& entryOffset)
             return true;
         }
 
-        p += hdr + payload;
+        p += hdr + static_cast<size_t>(payload);
     }
 
     return false;
@@ -349,9 +373,12 @@ bool BuildTemporalFatbin(const uint8_t* fat, size_t fatSize, const TemporalProfi
 
     const uint32_t hdr = ReadU32(fat + entry + 4);
     const uint32_t compressed = ReadU32(fat + entry + 16);
+    const uint64_t payload = ReadU64(fat + entry + 8);
     const uint64_t raw = ReadU64(fat + entry + 56);
 
-    if (compressed == 0 || raw == 0 || raw > (8u << 20))
+    if (entry > fatSize || hdr < 64 || payload == 0 || compressed == 0 || compressed > payload ||
+        hdr > fatSize - entry || payload > static_cast<uint64_t>(fatSize - entry - hdr) ||
+        compressed > static_cast<uint64_t>(fatSize - entry - hdr) || raw == 0 || raw > (8u << 20))
     {
         why = "PTX entry is not compressed as expected";
         return false;
@@ -428,7 +455,7 @@ bool BuildTemporalFatbin(const uint8_t* fat, size_t fatSize, const TemporalProfi
     std::vector<size_t> marks;
     marks.reserve(kExpectedMidpoints);
 
-    for (size_t i = 0; i + midLen < n; ++i)
+    for (size_t i = 0; i + midLen <= n; ++i)
     {
         if (std::memcmp(begin + i, kMidpointBits, midLen) != 0)
             continue;
@@ -487,8 +514,14 @@ bool BuildTemporalFatbin(const uint8_t* fat, size_t fatSize, const TemporalProfi
     }
     append(ptx.data() + src, n - src);
 
-    const size_t padded = (patched.size() + 7) & ~size_t { 7 };
-    const size_t finalSize = entry + hdr + padded;
+    size_t padded = 0;
+    size_t finalSize = 0;
+    if (!CheckedRoundUp8(patched.size(), padded) || !CheckedAdd(entry, hdr, fatSize, finalSize) ||
+        !CheckedAdd(finalSize, padded, (std::numeric_limits<size_t>::max)(), finalSize))
+    {
+        why = "rebuilt PTX fatbin is too large";
+        return false;
+    }
 
     out.assign(fat, fat + entry + hdr);
     out.resize(finalSize, 0);
@@ -527,13 +560,20 @@ const TemporalProfile* FindTemporalProfile(const uint8_t* fat, size_t fatSize)
 
 bool PointsToCString(const uint8_t* base, size_t imageSize, uint64_t value, const char* expected)
 {
+    if (base == nullptr || expected == nullptr || imageSize == 0)
+        return false;
+
     const auto start = reinterpret_cast<uintptr_t>(base);
-    if (value < start || value >= start + imageSize)
+    if (imageSize > UINTPTR_MAX - start)
+        return false;
+
+    const auto end = start + imageSize;
+    if (value < start || value >= end)
         return false;
 
     const char* s = reinterpret_cast<const char*>(value);
     const size_t len = std::strlen(expected);
-    if (value + len + 1 > start + imageSize)
+    if (len == (std::numeric_limits<size_t>::max)() || len + 1 > end - value)
         return false;
 
     return std::memcmp(s, expected, len + 1) == 0;
@@ -542,9 +582,18 @@ bool PointsToCString(const uint8_t* base, size_t imageSize, uint64_t value, cons
 bool ReadRelativePointer(const uint8_t* base, size_t imageSize, const uint8_t* slot,
                          ptrdiff_t displacement, uint64_t& value)
 {
+    if (base == nullptr || slot == nullptr || imageSize == 0)
+        return false;
+
     const uintptr_t start = reinterpret_cast<uintptr_t>(base);
+    if (imageSize > UINTPTR_MAX - start)
+        return false;
+
     const uintptr_t end = start + imageSize;
     const uintptr_t address = reinterpret_cast<uintptr_t>(slot);
+    if (address < start || address >= end)
+        return false;
+
     uintptr_t field = address;
 
     if (displacement >= 0)
@@ -688,12 +737,16 @@ bool FindTemporalTarget(HMODULE module, TemporalTarget& target, Accept&& accept,
         uint8_t* sec = base + section->VirtualAddress;
         const size_t size = section->Misc.VirtualSize;
 
-        for (size_t off = 0; off + sizeof(uint64_t) <= size; off += sizeof(uint64_t))
+        if (size < sizeof(uint64_t))
+            continue;
+
+        for (size_t off = 0; off <= size - sizeof(uint64_t); off += sizeof(uint64_t))
         {
             uint64_t value = 0;
             std::memcpy(&value, sec + off, sizeof(value));
 
-            if (value < start || imageSize < kOuterHeader || value > start + imageSize - kOuterHeader)
+            if (imageSize < kOuterHeader || imageSize > UINTPTR_MAX - start || value < start ||
+                value > start + imageSize - kOuterHeader)
                 continue;
 
             const auto* candidate = reinterpret_cast<const uint8_t*>(value);
@@ -728,7 +781,7 @@ bool FindTemporalTarget(HMODULE module, TemporalTarget& target, Accept&& accept,
             const size_t total = static_cast<size_t>(declared) + kOuterHeader;
             if (total < 1024 || total > (16u << 20))
                 continue;
-            if (total > start + imageSize - value)
+            if (total > (start + imageSize) - value)
                 continue;
 
             if (target.fat == nullptr)
@@ -952,9 +1005,18 @@ std::string GuardProgram(const Direction& direction, bool aggressive, const std:
 bool ExtractSource(const uint8_t* fat, size_t fatSize, const TemporalProfile& profile, Source& source,
                    std::string& why)
 {
-    if (fatSize < kOuterHeader || ReadU32(fat) != kFatbinMagic)
+    if (fat == nullptr || fatSize < kOuterHeader || ReadU32(fat) != kFatbinMagic ||
+        ReadU16(fat + 6) != kOuterHeader)
     {
         why = "container is not a fatbin";
+        return false;
+    }
+
+    const uint64_t declared = ReadU64(fat + 8);
+    if (declared > static_cast<uint64_t>((std::numeric_limits<size_t>::max)() - kOuterHeader) ||
+        static_cast<size_t>(declared) + kOuterHeader != fatSize)
+    {
+        why = "fatbin size header is inconsistent";
         return false;
     }
 
@@ -970,7 +1032,8 @@ bool ExtractSource(const uint8_t* fat, size_t fatSize, const TemporalProfile& pr
     const uint32_t compressed = ReadU32(fat + entry + 16);
     const uint64_t payload = ReadU64(fat + entry + 8);
     const uint64_t raw = ReadU64(fat + entry + 56);
-    if (entryHeader < 64 || payload == 0 || compressed > payload || entry + entryHeader + payload > fatSize)
+    if (entryHeader < 64 || payload == 0 || compressed > payload || entryHeader > fatSize - entry ||
+        payload > static_cast<uint64_t>(fatSize - entry - entryHeader))
     {
         why = "sm_120 PTX entry is malformed";
         return false;
@@ -1046,8 +1109,16 @@ bool BuildGuardFatbin(const Source& source, bool aggressive, std::vector<uint8_t
             return false;
     }
 
-    const size_t padded = (text.size() + 7) & ~size_t { 7 };
-    const size_t finalSize = source.entry + source.entryHeader + padded;
+    size_t padded = 0;
+    size_t entryEnd = 0;
+    size_t finalSize = 0;
+    if (!midpoint::CheckedRoundUp8(text.size(), padded) ||
+        !midpoint::CheckedAdd(source.entry, source.entryHeader, (std::numeric_limits<size_t>::max)(), entryEnd) ||
+        !midpoint::CheckedAdd(entryEnd, padded, (std::numeric_limits<size_t>::max)(), finalSize))
+    {
+        why = "rebuilt guard fatbin is too large";
+        return false;
+    }
 
     out.assign(source.fat, source.fat + source.entry + source.entryHeader);
     out.resize(finalSize, 0);
@@ -1365,76 +1436,76 @@ void MfgUnlock::TryApply(HMODULE requestedModule)
         return;
 
     snippetModule = module;
-        g_status.ModuleFound = true;
-        g_status.SnippetVersion = ModuleVersion(module);
+    g_status.ModuleFound = true;
+    g_status.SnippetVersion = ModuleVersion(module);
 
-        // Validate both gates before touching either. Ambiguous/unknown versions remain unmodified.
-        const bool knownGates =
-            (UniqueAddress(module, kAdvertisePattern309) && UniqueAddress(module, kValidatePattern309)) ||
-            (UniqueAddress(module, kAdvertisePattern) && UniqueAddress(module, kValidatePattern));
-        if (!knownGates)
+    // Validate both gates before touching either. Ambiguous/unknown versions remain unmodified.
+    const bool knownGates =
+        (UniqueAddress(module, kAdvertisePattern309) && UniqueAddress(module, kValidatePattern309)) ||
+        (UniqueAddress(module, kAdvertisePattern) && UniqueAddress(module, kValidatePattern));
+    if (!knownGates)
+    {
+        LOG_WARN("MFG unlock: unsupported or ambiguous DLSSG {} signatures; left unchanged",
+                 g_status.SnippetVersion);
+        return;
+    }
+
+    if (Config::Instance()->FGDLSSGAdaBlackwellKernels.value_or(true))
+    {
+        g_status.KernelsRewritten = RewriteBlackwellKernels(module);
+
+        // Boundary artifact mitigation conditions the motion-vector kernel's own
+        // consistency divisor on same-depth local support. It supersedes the temporal
+        // fallback for that kernel: the guarded program is the sm_120 one, which already
+        // answers the temporal parameter.
+        const int boundaryMode = Config::Instance()->FGDLSSGBoundaryMitigation.value_or_default();
+        if (boundaryMode == boundary::kBalanced || boundaryMode == boundary::kAggressive)
         {
-            LOG_WARN("MFG unlock: unsupported or ambiguous DLSSG {} signatures; left unchanged",
-                     g_status.SnippetVersion);
-            return;
+            std::string detail;
+            g_status.BoundaryMitigationMode = boundaryMode;
+            g_status.BoundaryMitigationPatches = boundary::Apply(module, boundaryMode, detail);
+            g_status.BoundaryMitigationDetail = detail;
+
+            if (g_status.BoundaryMitigationPatches > 0)
+                LOG_INFO("MFG unlock: boundary mitigation ({}), applied: {}",
+                         boundaryMode == boundary::kAggressive ? "aggressive" : "balanced", detail);
+            else
+                LOG_WARN("MFG unlock: boundary mitigation ({}), using the temporal fallback: {}",
+                         boundaryMode == boundary::kAggressive ? "aggressive" : "balanced", detail);
         }
 
-        if (Config::Instance()->FGDLSSGAdaBlackwellKernels.value_or(true))
+        // No Blackwell image to retarget and no guarded program: correct the Ada kernel's
+        // blend weights directly so 3X/4X produce frames at their own temporal positions
+        // instead of repeated midpoints.
+        if (g_status.KernelsRewritten == 0 && g_status.BoundaryMitigationPatches == 0)
         {
-            g_status.KernelsRewritten = RewriteBlackwellKernels(module);
+            std::string detail;
+            g_status.TemporalFixPatches = midpoint::ApplyMidpointFix(module, detail);
+            g_status.TemporalFixDetail = detail;
 
-            // Boundary artifact mitigation conditions the motion-vector kernel's own
-            // consistency divisor on same-depth local support. It supersedes the temporal
-            // fallback for that kernel: the guarded program is the sm_120 one, which already
-            // answers the temporal parameter.
-            const int boundaryMode = Config::Instance()->FGDLSSGBoundaryMitigation.value_or_default();
-            if (boundaryMode == boundary::kBalanced || boundaryMode == boundary::kAggressive)
-            {
-                std::string detail;
-                g_status.BoundaryMitigationMode = boundaryMode;
-                g_status.BoundaryMitigationPatches = boundary::Apply(module, boundaryMode, detail);
-                g_status.BoundaryMitigationDetail = detail;
-
-                if (g_status.BoundaryMitigationPatches > 0)
-                    LOG_INFO("MFG unlock: boundary mitigation ({}) applied: {}",
-                             boundaryMode == boundary::kAggressive ? "aggressive" : "balanced", detail);
-                else
-                    LOG_WARN("MFG unlock: boundary mitigation ({}), using the temporal fallback: {}",
-                             boundaryMode == boundary::kAggressive ? "aggressive" : "balanced", detail);
-            }
-
-            // No Blackwell image to retarget and no guarded program: correct the Ada kernel's
-            // blend weights directly so 3X/4X produce frames at their own temporal positions
-            // instead of repeated midpoints.
-            if (g_status.KernelsRewritten == 0 && g_status.BoundaryMitigationPatches == 0)
-            {
-                std::string detail;
-                g_status.TemporalFixPatches = midpoint::ApplyMidpointFix(module, detail);
-                g_status.TemporalFixDetail = detail;
-
-                if (g_status.TemporalFixPatches > 0)
-                    LOG_INFO("MFG unlock: temporal midpoint fix applied: {}", detail);
-                else
-                    LOG_WARN("MFG unlock: temporal midpoint fix unavailable: {}", detail);
-            }
+            if (g_status.TemporalFixPatches > 0)
+                LOG_INFO("MFG unlock: temporal midpoint fix applied: {}", detail);
+            else
+                LOG_WARN("MFG unlock: temporal midpoint fix unavailable: {}", detail);
         }
+    }
 
-        if (g_status.KernelsRewritten == 0 && g_status.TemporalFixPatches == 0 &&
-            g_status.BoundaryMitigationPatches == 0)
-        {
-            LOG_WARN("MFG unlock: no compatible interpolation kernels; frame-count gates left unchanged");
-            return;
-        }
+    if (g_status.KernelsRewritten == 0 && g_status.TemporalFixPatches == 0 &&
+        g_status.BoundaryMitigationPatches == 0)
+    {
+        LOG_WARN("MFG unlock: no compatible interpolation kernels; frame-count gates left unchanged");
+        return;
+    }
 
-        const bool advertise = PatchAdvertise(module);
-        const bool validate = PatchValidate(module);
-        g_status.AdvertiseMatched = advertise;
-        g_status.ValidateMatched = validate;
+    const bool advertise = PatchAdvertise(module);
+    const bool validate = PatchValidate(module);
+    g_status.AdvertiseMatched = advertise;
+    g_status.ValidateMatched = validate;
 
-        if (advertise && validate)
-            LOG_INFO("MFG unlock: nvngx_dlssg.dll patched for {} generated frames", kMaxGeneratedFrames);
-        else
-            LOG_WARN("MFG unlock: nvngx_dlssg.dll incomplete, advertise {}, validate {}", advertise, validate);
+    if (advertise && validate)
+        LOG_INFO("MFG unlock: nvngx_dlssg.dll patched for {} generated frames", kMaxGeneratedFrames);
+    else
+        LOG_WARN("MFG unlock: nvngx_dlssg.dll incomplete, advertise {}, validate {}", advertise, validate);
 }
 
 unsigned int MfgUnlock::UnlockedMax()
