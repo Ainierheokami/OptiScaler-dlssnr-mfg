@@ -1326,15 +1326,16 @@ unsigned int RewriteBlackwellKernels(HMODULE module)
             if (headerSize != 0x10 || fatSize == 0 || fatSize > (uint64_t) (end - c - 16))
                 continue;
 
+            const auto containerEnd = c + 16 + static_cast<size_t>(fatSize);
             uint8_t* blackwell = nullptr;
             size_t blackwellHeader = 0;
             size_t blackwellPayload = 0;
             std::vector<uint8_t*> ada;
             bool valid = true;
 
-            for (uint8_t* image = c + 16; image < c + 16 + fatSize;)
+            for (uint8_t* image = c + 16; image < containerEnd;)
             {
-                const auto remaining = (uint64_t) (c + 16 + fatSize - image);
+                const size_t remaining = static_cast<size_t>(containerEnd - image);
                 if (remaining < kImageArch + sizeof(uint32_t))
                 {
                     valid = false;
@@ -1346,7 +1347,7 @@ unsigned int RewriteBlackwellKernels(HMODULE module)
                 const auto arch = *reinterpret_cast<const uint32_t*>(image + kImageArch);
 
                 if (imageHeader < kImageArch + sizeof(uint32_t) || imageHeader > remaining ||
-                    payload == 0 || payload > remaining - imageHeader)
+                    payload == 0 || payload > static_cast<uint64_t>(remaining - imageHeader))
                 {
                     valid = false;
                     break;
@@ -1364,7 +1365,7 @@ unsigned int RewriteBlackwellKernels(HMODULE module)
                     ada.push_back(image);
                 }
 
-                image += imageHeader + payload;
+                image += imageHeader + static_cast<size_t>(payload);
             }
 
             if (!valid || blackwell == nullptr || ada.empty())
