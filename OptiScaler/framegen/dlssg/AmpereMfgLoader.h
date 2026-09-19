@@ -12,6 +12,11 @@ struct Status
     bool DllFound = false;    // dlssg_sm86.dll found in OptiScaler/dlssg_sm86/
     bool IniWritten = false;  // dlssg_sm86.ini generated and written
     bool DllLoaded = false;   // LoadLibrary succeeded
+    bool Native6XRequested = false;    // Config opted into the sdli1995 0.3.x sidecar
+    bool Native6XRuntimeFound = false; // A hash-pinned 0.3.x binary was found
+    bool Native6XActive = false;       // The sidecar is the runtime being loaded
+    int Native6XMaxFrames = 0;         // Provider ceiling: 5 means native 6X
+    std::string Native6XDetail;
     std::string ErrorMessage; // Human-readable error if anything failed
 };
 
@@ -52,6 +57,25 @@ inline std::string FormatIniContent(int maxFrames, const std::string& kernelImg,
     ss << "[Logging]\n";
     ss << "Level=" << validLogLevel << "\n";
 
+    return ss.str();
+}
+
+/// Formats the INI consumed by the hash-pinned sdli1995 0.3.x native sidecar.
+inline std::string FormatNativeIniContent(int maxFrames, const std::string& router = "SM86", int logLevel = 1)
+{
+    if (maxFrames != 3 && maxFrames != 5)
+        maxFrames = 3;
+
+    const std::string validRouter = (router == "SM75" || router == "SM86") ? router : "SM86";
+    const int validLogLevel = (logLevel >= 0 && logLevel <= 3) ? logLevel : 1;
+
+    std::ostringstream ss;
+    ss << "; sdli1995 0.3.x native runtime. Restart the game after changing this file.\n";
+    ss << "[General]\nEnabled=1\n\n";
+    ss << "[FrameGeneration]\nOptimized=1\nMaxGeneratedFrames=" << maxFrames << "\n\n";
+    ss << "[Compatibility]\nRouter=" << validRouter << "\n\n";
+    ss << "[Logging]\nLevel=" << validLogLevel << "\nDirectory=dlssg_sm86\\logs\n\n";
+    ss << "[Runtime]\nMode=Bundled\nCacheDirectory=\n";
     return ss.str();
 }
 

@@ -965,8 +965,45 @@ bool StreamlineHooks::hkcommon_slOnPluginLoad(sl::param::IParameters* params, co
     return result;
 }
 
+static bool IsNativeDlssgPath(const std::wstring& modulePath)
+{
+    std::wstring lower = std::filesystem::path(modulePath).lexically_normal().wstring();
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
+
+    // SM75/SM86 sidecars and OTA/model binaries are separate providers. They must
+    // never become the target of the native Ada MFG patcher.
+    if (lower.contains(L"\\dlssg_sm86\\") || lower.contains(L"/dlssg_sm86/") ||
+        lower.ends_with(L"\\dlssg_sm86.dll") || lower.ends_with(L"/dlssg_sm86.dll") ||
+        lower.contains(L"\\models\\") || lower.contains(L"/models/") ||
+        lower.contains(L"\\programdata\\nvidia"))
+        return false;
+
+    return std::filesystem::path(lower).filename().wstring() == L"nvngx_dlssg.dll";
+}
+
+static bool IsNativeGameDlssg()
+{
+    const auto module = State::Instance().nativeDlssgModule;
+    if (module == nullptr)
+        return false;
+
+    wchar_t modulePath[MAX_PATH] {};
+    const DWORD length = GetModuleFileNameW(module, modulePath, MAX_PATH);
+    return length != 0 && length < MAX_PATH && IsNativeDlssgPath(std::wstring(modulePath, length));
+}
+
+static bool IsNativeDlssgFlow()
+{
+    // The game owns native DLSS-G only while OptiScaler has no autonomous FG
+    // output. XeFG/FSRFG/DLSSG output must not expose native MFG limits.
+    return State::Instance().activeFgOutput == FGOutput::NoFG && IsNativeGameDlssg();
+}
+
 static uint32_t GetEffectiveDlssgUnlockedMax()
 {
+    if (!IsNativeDlssgFlow())
+        return 1;
+
     // Do not load the SM75/SM86 sidecar during process attach. Some games
     // initialize their anti-tamper and renderer before they ever use DLSSG;
     // loading the sidecar that early can make them terminate before the first
@@ -984,8 +1021,11 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
         State::Instance().activeUnlockAmpereMFG ||
         AmpereMfgLoader::LastStatus().DllLoaded)
     {
-        int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
-        if (ampereMax < 1 || ampereMax > 3)
+        const auto ampereStatus = AmpereMfgLoader::LastStatus();
+        int ampereMax = ampereStatus.Native6XActive ? ampereStatus.Native6XMaxFrames
+                                                     : Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
+        const int maxSupported = ampereStatus.Native6XActive ? 5 : 3;
+        if (ampereMax < 1 || ampereMax > maxSupported)
             ampereMax = 3;
         return static_cast<uint32_t>(ampereMax);
     }
@@ -2299,20 +2339,27 @@ bool StreamlineHooks::isPclHooked() { return o_pcl_slGetPluginFunction != nullpt
 
 bool StreamlineHooks::isReflexHooked() { return o_reflex_slGetPluginFunction != nullptr; }
 
+bool StreamlineHooks::registerNativeDlssgModule(HMODULE module)
+{
+    if (module == nullptr)
+        return false;
+
+    wchar_t modulePath[MAX_PATH] {};
+    const DWORD length = GetModuleFileNameW(module, modulePath, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH || !IsNativeDlssgPath(std::wstring(modulePath, length)))
+        return false;
+
+    auto& nativeModule = State::Instance().nativeDlssgModule;
+    if (nativeModule != nullptr && nativeModule != module)
+        return false;
+
+    nativeModule = module;
+    return true;
+}
+
 bool StreamlineHooks::isNativeDlssgAvailable()
 {
-    if (isDlssgHooked() || o_slDLSSGSetOptions != nullptr)
-        return true;
-
-    if (State::Instance().streamlineVersion.major > 0)
-        return true;
-
-    if (GetModuleHandleW(L"sl.dlss_g.dll") != nullptr ||
-        GetModuleHandleW(L"sl.interposer.dll") != nullptr ||
-        GetModuleHandleW(L"nvngx_dlssg.dll") != nullptr)
-        return true;
-
-    return false;
+    return IsNativeGameDlssg() && (isDlssgHooked() || o_slDLSSGSetOptions != nullptr);
 }
 
 bool StreamlineHooks::isNativeDlssgActive()

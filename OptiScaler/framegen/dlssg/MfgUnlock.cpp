@@ -573,10 +573,74 @@ struct Patch
 {
     uint64_t* slot;
     uint64_t original;
+    DWORD protection;
 };
 
 std::vector<Patch> g_patches;
 void* g_allocation = nullptr;
+
+bool RedirectDescriptorSlots(HMODULE module, const std::vector<uint64_t*>& slots, void* replacement,
+                             std::vector<Patch>& applied, std::string& why)
+{
+    applied.clear();
+    applied.reserve(slots.size());
+
+    // Validate the complete target set before writing the first slot. This avoids
+    // accepting a partially scanned descriptor family as a usable patch.
+    for (const auto slot : slots)
+    {
+        if (slot == nullptr || !IsInsideSection(module, reinterpret_cast<uintptr_t>(slot), sizeof(uint64_t), nullptr))
+        {
+            why = "descriptor slot is outside the provider image";
+            return false;
+        }
+    }
+
+    auto rollback = [&]()
+    {
+        for (auto it = applied.rbegin(); it != applied.rend(); ++it)
+        {
+            DWORD writableProtection = 0;
+            if (!VirtualProtect(it->slot, sizeof(uint64_t), PAGE_READWRITE, &writableProtection))
+                continue;
+
+            *it->slot = it->original;
+            DWORD ignored = 0;
+            VirtualProtect(it->slot, sizeof(uint64_t), it->protection, &ignored);
+        }
+        applied.clear();
+    };
+
+    for (const auto slot : slots)
+    {
+        DWORD oldProtect = 0;
+        if (!VirtualProtect(slot, sizeof(uint64_t), PAGE_READWRITE, &oldProtect))
+        {
+            why = std::format("descriptor slot {:X} is not writable", reinterpret_cast<uintptr_t>(slot));
+            rollback();
+            return false;
+        }
+
+        applied.push_back({ slot, *slot, oldProtect });
+        *slot = reinterpret_cast<uint64_t>(replacement);
+
+        DWORD ignored = 0;
+        if (!VirtualProtect(slot, sizeof(uint64_t), oldProtect, &ignored))
+        {
+            why = std::format("could not restore descriptor protection at {:X}", reinterpret_cast<uintptr_t>(slot));
+            rollback();
+            return false;
+        }
+    }
+
+    if (applied.empty())
+    {
+        why = "no descriptor slots found";
+        return false;
+    }
+
+    return true;
+}
 
 struct TemporalTarget
 {
@@ -722,29 +786,15 @@ unsigned int ApplyMidpointFix(HMODULE module, std::string& detail)
     }
     std::memcpy(mem, rebuilt.data(), rebuilt.size());
 
-    for (uint64_t* slot : target.slots)
-    {
-        if (!IsInsideSection(module, reinterpret_cast<uintptr_t>(slot), sizeof(uint64_t), nullptr))
-            continue;
-
-        DWORD oldProtect = 0;
-        if (VirtualProtect(slot, sizeof(uint64_t), PAGE_READWRITE, &oldProtect) == 0)
-            continue;
-
-        g_patches.push_back({ slot, *slot });
-        *slot = reinterpret_cast<uint64_t>(mem);
-
-        DWORD ignored = 0;
-        VirtualProtect(slot, sizeof(uint64_t), oldProtect, &ignored);
-    }
-
-    if (g_patches.empty())
+    std::vector<Patch> applied;
+    if (!RedirectDescriptorSlots(module, target.slots, mem, applied, why))
     {
         VirtualFree(mem, 0, MEM_RELEASE);
-        detail = "no descriptor slot was writable";
+        detail = why;
         return 0;
     }
 
+    g_patches = std::move(applied);
     g_allocation = mem;
     detail = std::format("redirected {} {} descriptor(s) from a {}-byte fatbin to a {}-byte temporal-corrected rebuild",
                          g_patches.size(), target.profile->descriptorName, target.fatSize, rebuilt.size());
@@ -1057,29 +1107,15 @@ unsigned int Apply(HMODULE module, int mode, std::string& detail)
     }
     std::memcpy(mem, rebuilt.data(), rebuilt.size());
 
-    for (uint64_t* slot : target.slots)
-    {
-        if (!IsInsideSection(module, reinterpret_cast<uintptr_t>(slot), sizeof(uint64_t), nullptr))
-            continue;
-
-        DWORD oldProtect = 0;
-        if (VirtualProtect(slot, sizeof(uint64_t), PAGE_READWRITE, &oldProtect) == 0)
-            continue;
-
-        g_patches.push_back({ slot, *slot });
-        *slot = reinterpret_cast<uint64_t>(mem);
-
-        DWORD ignored = 0;
-        VirtualProtect(slot, sizeof(uint64_t), oldProtect, &ignored);
-    }
-
-    if (g_patches.empty())
+    std::vector<midpoint::Patch> applied;
+    if (!midpoint::RedirectDescriptorSlots(module, target.slots, mem, applied, why))
     {
         VirtualFree(mem, 0, MEM_RELEASE);
-        detail = "no descriptor slot was writable";
+        detail = why;
         return 0;
     }
 
+    g_patches = std::move(applied);
     g_allocation = mem;
     detail = std::format("redirected {} {} descriptor(s) to the {} boundary guard program",
                          g_patches.size(), target.profile->descriptorName,
@@ -1317,26 +1353,18 @@ void MfgUnlock::TryApply(HMODULE requestedModule)
     if (!IsSupportedGpu())
         return;
 
-    // Latches once nvngx_dlssg.dll is present; before that every call rescans for it.
-    static bool snippetDone = false;
+    // Only patch the provider registered from the game's nvngx_dlssg load. Calls
+    // from OTA model loads, the SM86 sidecar, or OptiScaler's private bootstrap
+    // must never be allowed to select an arbitrary module.
+    static HMODULE snippetModule = nullptr;
+    auto module = requestedModule ? requestedModule : State::Instance().nativeDlssgModule;
+    if (module == nullptr || State::Instance().nativeDlssgModule != module)
+        return;
 
-    if (!snippetDone)
-    {
-        auto module = requestedModule ? requestedModule : GetModuleHandleW(L"nvngx_dlssg.dll");
-        if (module == nullptr)
-            return;
+    if (snippetModule == module)
+        return;
 
-        // Verify this is actually a DLSS-G module before inspecting or latching
-        wchar_t modPath[MAX_PATH] = {};
-        if (GetModuleFileNameW(module, modPath, MAX_PATH))
-        {
-            std::wstring p(modPath);
-            std::transform(p.begin(), p.end(), p.begin(), ::towlower);
-            if (p.find(L"dlssg") == std::wstring::npos)
-                return;
-        }
-
-        snippetDone = true;
+    snippetModule = module;
         g_status.ModuleFound = true;
         g_status.SnippetVersion = ModuleVersion(module);
 
@@ -1407,7 +1435,6 @@ void MfgUnlock::TryApply(HMODULE requestedModule)
             LOG_INFO("MFG unlock: nvngx_dlssg.dll patched for {} generated frames", kMaxGeneratedFrames);
         else
             LOG_WARN("MFG unlock: nvngx_dlssg.dll incomplete, advertise {}, validate {}", advertise, validate);
-    }
 }
 
 unsigned int MfgUnlock::UnlockedMax()
@@ -1435,4 +1462,3 @@ bool MfgUnlock::Pending()
 }
 
 const MfgUnlock::Status& MfgUnlock::LastStatus() { return g_status; }
-

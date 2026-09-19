@@ -145,8 +145,9 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
             if (normalizedPath.contains(L"\\dlssg\\") || normalizedPath.contains(L"/dlssg/"))
             {
-                if (MfgUnlock::Pending())
-                    MfgUnlock::TryApply(loadedBin);
+                // OTA model binaries are not the native nvngx_dlssg provider. Keep
+                // them out of the in-memory MFG patcher's target set.
+                LOG_TRACE("Loaded DLSS-G OTA model: {}", wstring_to_string(lpLibFullPath));
             }
         }
         return loadedBin;
@@ -181,9 +182,13 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
             dlssgModule = NtdllProxy::LoadLibraryExW_Ldr(lpLibFullPath, NULL, 0);
         }
 
-        if (dlssgModule != nullptr && MfgUnlock::Pending())
+        if (dlssgModule != nullptr && StreamlineHooks::registerNativeDlssgModule(dlssgModule))
         {
             MfgUnlock::TryApply(dlssgModule);
+
+            if (MfgUnlock::UnlockedMax() > 0)
+                State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or(
+                    Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default());
         }
         return dlssgModule;
     }

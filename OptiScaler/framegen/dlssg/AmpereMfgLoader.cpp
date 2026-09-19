@@ -10,7 +10,16 @@
 
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 #include <mutex>
+#include <optional>
+#include <string_view>
+#include <vector>
+#include <array>
+#include <cstring>
+#include <bcrypt.h>
+
+#pragma comment(lib, "bcrypt.lib")
 
 #ifndef NV_GPU_ARCHITECTURE_GA100
 #define NV_GPU_ARCHITECTURE_GA100 0x00000170
@@ -23,6 +32,107 @@ namespace
 Status s_status;
 bool s_setupAttempted = false;
 std::recursive_mutex s_mutex;
+
+struct NativeRuntimeSource
+{
+    std::string_view sha256;
+    std::string_view label;
+    bool supports6x;
+};
+
+constexpr NativeRuntimeSource kNativeRuntimeSources[] = {
+    { "3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d", "0.3.1", true },
+    { "a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d", "0.3.0", false },
+};
+
+constexpr std::wstring_view kNativeRuntimeNames[] = {
+    L"version.dll",
+    L"dlssg_sm86.dll",
+    L"dlssg_native_031.dll",
+};
+
+struct NativeRuntime
+{
+    std::filesystem::path path;
+    std::string label;
+    bool supports6x = false;
+};
+
+std::optional<NativeRuntime> s_nativeRuntime;
+
+std::string Sha256File(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        return {};
+
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+        return {};
+
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    std::string hex;
+    if (BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) >= 0)
+    {
+        bool ok = true;
+        std::vector<uint8_t> buffer(1 << 16);
+        while (file && ok)
+        {
+            file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+            const auto read = file.gcount();
+            if (read > 0 && BCryptHashData(hash, buffer.data(), static_cast<ULONG>(read), 0) < 0)
+                ok = false;
+        }
+
+        std::array<uint8_t, 32> digest {};
+        if (ok && BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) >= 0)
+        {
+            hex.reserve(digest.size() * 2);
+            for (const auto byte : digest)
+                hex += std::format("{:02x}", byte);
+        }
+        BCryptDestroyHash(hash);
+    }
+
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return hex;
+}
+
+std::optional<NativeRuntime> FindNativeRuntime(const std::vector<std::filesystem::path>& dirs, std::string& detail)
+{
+    std::error_code error;
+    std::vector<std::wstring> visited;
+
+    for (const auto& dir : dirs)
+    {
+        const auto normalized = dir.lexically_normal().wstring();
+        if (std::find(visited.begin(), visited.end(), normalized) != visited.end())
+            continue;
+        visited.push_back(normalized);
+
+        for (const auto& name : kNativeRuntimeNames)
+        {
+            const auto candidate = dir / name;
+            if (!std::filesystem::exists(candidate, error))
+                continue;
+
+            const auto hash = Sha256File(candidate);
+            for (const auto& source : kNativeRuntimeSources)
+            {
+                if (hash != source.sha256)
+                    continue;
+
+                detail = std::format("sdli1995 {} runtime detected at {} ({})", source.label,
+                                     wstring_to_string(candidate.filename().wstring()),
+                                     source.supports6x ? "6X" : "4X ceiling");
+                return NativeRuntime { candidate, std::string(source.label), source.supports6x };
+            }
+        }
+    }
+
+    detail = "no hash-pinned sdli1995 0.3.x runtime found in the sidecar folder";
+    return std::nullopt;
+}
 } // namespace
 
 Status LastStatus()
@@ -46,6 +156,15 @@ std::string ResolveRouter()
 
 std::string GenerateIniContent()
 {
+    if (s_nativeRuntime.has_value())
+    {
+        const auto router = ResolveRouter();
+        const int maxFrames = s_nativeRuntime->supports6x ? 5 : 3;
+        LOG_INFO("AmpereMfgLoader: Router selected: {} for GPU: {}, native sdli1995 {} runtime, maxFrames: {}",
+                 router, IdentifyGpu::getPrimaryGpu().name, s_nativeRuntime->label, maxFrames);
+        return FormatNativeIniContent(maxFrames, router, 1);
+    }
+
     auto* cfg = Config::Instance();
     int maxFrames = cfg->FGDLSSGAmpereMfgMaxFrames.value_or_default();
     if (cfg->FGDLSSGOverrideInterpolationCount.has_value() &&
@@ -90,6 +209,8 @@ void WriteIniFiles()
     targets.push_back(basePath / L"dlssg_sm86.ini");
     targets.push_back(basePath / L"OptiScaler" / L"dlssg_sm86.ini");
     targets.push_back(basePath / L"OptiScaler" / L"dlssg_sm86" / L"dlssg_sm86.ini");
+    if (s_nativeRuntime.has_value())
+        targets.push_back(s_nativeRuntime->path.parent_path() / L"dlssg_sm86.ini");
 
     for (const auto& iniPath : targets)
     {
@@ -166,21 +287,54 @@ void TrySetup()
     {
         dllPath = basePath / L"dlssg_sm86" / L"dlssg_sm86.dll";
     }
-    if (!std::filesystem::exists(dllPath, fileError))
+    bool dllFound = std::filesystem::exists(dllPath, fileError);
+    if (!dllFound)
     {
         // Fallback: check directly beside OptiScaler DLL
         auto fallbackPath = basePath / L"dlssg_sm86.dll";
         if (std::filesystem::exists(fallbackPath, fileError))
         {
             dllPath = fallbackPath;
+            dllFound = true;
+        }
+    }
+
+    // The native sidecar is opt-in and hash-pinned. It is loaded exactly as
+    // shipped, so a missing or unknown binary falls back to the proven 0.2.x path.
+    if (cfg->FGDLSSGAmpereNative6XRuntime.value_or_default())
+    {
+        s_status.Native6XRequested = true;
+        std::vector<std::filesystem::path> dirs;
+        if (dllFound)
+            dirs.push_back(dllPath.parent_path());
+        dirs.push_back(std::filesystem::path(cfg->MainDllPath.value_or(basePath.wstring())) / L"dlssg_sm86");
+        dirs.push_back(basePath / L"OptiScaler" / L"dlssg_sm86");
+        dirs.push_back(basePath / L"dlssg_sm86");
+
+        std::string detail;
+        if (auto runtime = FindNativeRuntime(dirs, detail); runtime.has_value())
+        {
+            s_nativeRuntime = std::move(runtime);
+            s_status.Native6XRuntimeFound = true;
+            s_status.Native6XActive = true;
+            s_status.Native6XMaxFrames = s_nativeRuntime->supports6x ? 5 : 3;
+            s_status.Native6XDetail = std::format("sdli1995 {} native, {}", s_nativeRuntime->label,
+                                                  s_nativeRuntime->supports6x ? "6X" : "4X ceiling");
+            LOG_INFO("AmpereMfgLoader: {} (used as-is, no patching)", s_status.Native6XDetail);
         }
         else
         {
-            s_status.DllFound = false;
-            s_status.ErrorMessage = "dlssg_sm86.dll not found in OptiScaler/dlssg_sm86/ or dlssg_sm86/ subfolders.";
-            LOG_ERROR("AmpereMfgLoader: {}", s_status.ErrorMessage);
-            return;
+            s_status.Native6XDetail = detail;
+            LOG_WARN("AmpereMfgLoader: native 6X requested but {}; keeping the 0.2.x path", detail);
         }
+    }
+
+    if (!dllFound && !s_nativeRuntime.has_value())
+    {
+        s_status.DllFound = false;
+        s_status.ErrorMessage = "dlssg_sm86.dll not found in OptiScaler/dlssg_sm86/ or dlssg_sm86/ subfolders.";
+        LOG_ERROR("AmpereMfgLoader: {}", s_status.ErrorMessage);
+        return;
     }
     s_status.DllFound = true;
 
@@ -188,25 +342,28 @@ void TrySetup()
     WriteIniFiles();
     s_status.IniWritten = true;
 
-    // Load dlssg_sm86.dll
+    const auto loadPath = s_nativeRuntime.has_value() ? s_nativeRuntime->path : dllPath;
+
+    // Load the selected provider.
     NtdllProxy::Init();
-    LOG_INFO("AmpereMfgLoader: Loading {}", wstring_to_string(dllPath.wstring()));
-    HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(dllPath.c_str(), NULL, 0);
+    LOG_INFO("AmpereMfgLoader: Loading {}", wstring_to_string(loadPath.wstring()));
+    HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(loadPath.c_str(), NULL, 0);
     if (!hMod)
-        hMod = LoadLibraryW(dllPath.c_str());
+        hMod = LoadLibraryW(loadPath.c_str());
 
     if (!hMod)
     {
         DWORD err = GetLastError();
         s_status.DllLoaded = false;
-        s_status.ErrorMessage = "Failed to load dlssg_sm86.dll (error code " + std::to_string(err) + ").";
-        LOG_ERROR("AmpereMfgLoader: Failed to load dlssg_sm86.dll, error: {}", err);
+        const auto fileName = wstring_to_string(loadPath.filename().wstring());
+        s_status.ErrorMessage = "Failed to load " + fileName + " (error code " + std::to_string(err) + ").";
+        LOG_ERROR("AmpereMfgLoader: Failed to load {}, error: {}", fileName, err);
         return;
     }
 
     s_status.DllLoaded = true;
     s_status.ErrorMessage.clear();
-    LOG_INFO("AmpereMfgLoader: SM86 MFG loaded successfully from {}", wstring_to_string(dllPath.wstring()));
+    LOG_INFO("AmpereMfgLoader: MFG provider loaded successfully from {}", wstring_to_string(loadPath.wstring()));
 }
 
 } // namespace AmpereMfgLoader

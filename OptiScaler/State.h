@@ -207,6 +207,7 @@ class State
     HMODULE optiSlReflex = nullptr;
     HMODULE optiSlPCL = nullptr;
     HMODULE optiDLSSG = nullptr;
+    HMODULE nativeDlssgModule = nullptr; // Provider selected by the game; never an OTA model or SM86 sidecar
 
     // NGX OTA
     std::string NGX_OTA_Dlss;

@@ -3580,7 +3580,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (isAda)
                 {
                     const auto& mfgStatus = MfgUnlock::LastStatus();
-                    if (mfgStatus.AdvertiseMatched && mfgStatus.ValidateMatched && mfgStatus.KernelsRewritten > 0)
+                    if (mfgStatus.AdvertiseMatched && mfgStatus.ValidateMatched && MfgUnlock::UnlockedMax() > 0)
                     {
                         std::string ver = mfgStatus.SnippetVersion.empty() ? "" : (" (" + mfgStatus.SnippetVersion + ")");
                         ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),MENU_AUTO("MFG Active: nvngx_dlssg.dll%s unlocked (up to %dX, %u kernels retargeted)."),
@@ -3607,7 +3607,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     if (ampereStatus.DllLoaded)
                     {
                         std::string router = AmpereMfgLoader::ResolveRouter();
-                        int maxDisplay = std::max(3, config->FGDLSSGAmpereMfgMaxFrames.value_or_default()) + 1;
+                        int maxDisplay = ampereStatus.Native6XActive
+                                              ? ampereStatus.Native6XMaxFrames + 1
+                                              : std::max(3, config->FGDLSSGAmpereMfgMaxFrames.value_or_default()) + 1;
                         ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),MENU_AUTO("MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX)."),
                                            router.c_str(),
                                            maxDisplay);
@@ -3783,6 +3785,19 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         AmpereMfgLoader::WriteIniFiles();
                     }
                     ShowHelpMarker("Enables fast approximate hardware sampling on SM86 (RTX 30) for improved frametimes. Uncheck for exact output.");
+
+                    if (isAmpere || isTuring)
+                    {
+                        bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
+                        if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X"), &native6x))
+                        {
+                            config->FGDLSSGAmpereNative6XRuntime = native6x;
+                            AmpereMfgLoader::WriteIniFiles();
+                            state.fgSettingsChanged = true;
+                        }
+                        ShowHelpMarker("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
+                                       "It is loaded as-is and falls back to the proven 0.2.x provider when absent.");
+                    }
                 }
 
                 if (config->FGOutput != FGOutput::DLSSG)
@@ -4720,6 +4735,19 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     AmpereMfgLoader::WriteIniFiles();
                 }
                 ShowHelpMarker("Enables fast approximate hardware sampling on SM86 (RTX 30) for improved frametimes. Uncheck for exact output.");
+
+                if (isAmpere || isTuring)
+                {
+                    bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
+                    if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X##DLSSG"), &native6x))
+                    {
+                        config->FGDLSSGAmpereNative6XRuntime = native6x;
+                        AmpereMfgLoader::WriteIniFiles();
+                        state.fgSettingsChanged = true;
+                    }
+                    ShowHelpMarker("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
+                                   "It is loaded as-is and falls back to the proven 0.2.x provider when absent.");
+                }
             }
         }
 

@@ -263,7 +263,7 @@ float IFeature::GetSharpness(const NVSDK_NGX_Parameter* InParameters)
     return sharpness;
 }
 
-void IFeature::TickFrozenCheck()
+void IFeature::TickFrozenCheck(uint32_t presentPerEval)
 {
     static long updatesWithoutFramecountChange = 0;
 
@@ -278,11 +278,8 @@ void IFeature::TickFrozenCheck()
 
         lastFrameCount = _frameCount;
 
-        // This callback is present-driven while _frameCount advances on an evaluate. Frame
-        // generation inserts presents between evaluates, so scale the diagnostic threshold by the
-        // number of generated frames instead of mistaking a healthy feature for a frozen one.
-        const auto presentsPerEvaluate = std::max(1, State::Instance().dlssgDetectedInterpolationCount + 1);
-        _featureFrozen = updatesWithoutFramecountChange > 10L * presentsPerEvaluate;
+        const auto presents = std::max<uint32_t>(1, presentPerEval);
+        _featureFrozen = updatesWithoutFramecountChange > 10L * static_cast<long>(presents);
     }
 }
 
