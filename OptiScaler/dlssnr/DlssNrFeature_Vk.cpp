@@ -747,7 +747,9 @@ AutoExposureStatus GetAutoExposureStatusVk()
 {
     AutoExposureStatus s {};
     s.seenFrames = g_vk.autoExposureFrames;
-    s.active = g_vk.autoExposureActive || g_vk.autoExposure.Valid();
+    // Resource allocation only means the pass is capable of metering. Match the D3D12 status and
+    // report active only after this frame actually dispatched the automatic-exposure stages.
+    s.active = g_vk.autoExposureActive;
     s.exposure = g_vk.autoExposureValue;
     s.preExposure = g_vk.autoExposurePreExposure;
     return s;
@@ -1974,6 +1976,13 @@ void ShutdownVk(bool deviceAlive)
         g_vk.workHeight = 0;
         g_vk.timedFrames = 0;
         g_vk.meterFrames = 0;
+        for (uint32_t& kind : g_vk.meterKind)
+            kind = 0u;
+        for (float& value : g_vk.meterPreExposure)
+            value = 1.0f;
+        g_vk.exposureReadbackSource = 0;
+        g_vk.gameExposure = 0.0f;
+        g_vk.gamePreExposure = 1.0f;
         g_vk.autoExposureValue = 0.0f;
         g_vk.autoExposurePreExposure = 1.0f;
         g_vk.autoExposureFrames = 0;
@@ -2043,6 +2052,17 @@ void ShutdownVk(bool deviceAlive)
     }
 
     g_vk.timedFrames = 0;
+    for (uint32_t& kind : g_vk.meterKind)
+        kind = 0u;
+    for (float& value : g_vk.meterPreExposure)
+        value = 1.0f;
+    g_vk.exposureReadbackSource = 0;
+    g_vk.gameExposure = 0.0f;
+    g_vk.gamePreExposure = 1.0f;
+    g_vk.autoExposureValue = 0.0f;
+    g_vk.autoExposurePreExposure = 1.0f;
+    g_vk.autoExposureFrames = 0;
+    g_vk.autoExposureActive = false;
     g_vk.lastGpuTime.reset();
     g_vk.evaluateCalls = 0;
     g_vk.waitingReason = "";
