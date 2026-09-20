@@ -205,6 +205,7 @@ struct VkState
 
     // Whether the game hands over an exposure texture, and what it said when it did.
     bool exposureOffered = false;
+    bool exposureEverOffered = false;
 
     // The game's own exposure, read off its 1x1 texture, and the scale it multiplied its buffer by.
     //
@@ -743,6 +744,17 @@ unsigned int ActivePassesVk() { return g_vk.activePasses; }
 
 bool ExposureOfferedVk() { return g_vk.exposureOffered; }
 
+ExposureStatus GameExposureStatusVk()
+{
+    ExposureStatus s {};
+    s.seenFrames = g_vk.frames;
+    s.offeredNow = g_vk.exposureOffered;
+    s.everOffered = g_vk.exposureEverOffered;
+    s.exposure = g_vk.gameExposure;
+    s.preExposure = g_vk.gamePreExposure;
+    return s;
+}
+
 AutoExposureStatus GetAutoExposureStatusVk()
 {
     AutoExposureStatus s {};
@@ -863,6 +875,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     }
 
     g_vk.exposureOffered = exposure != nullptr;
+    g_vk.exposureEverOffered = g_vk.exposureEverOffered || g_vk.exposureOffered;
 
     if (havePre && std::isfinite(preExposure) && preExposure > 0.0f)
         g_vk.gamePreExposure = preExposure;
@@ -1981,6 +1994,8 @@ void ShutdownVk(bool deviceAlive)
         for (float& value : g_vk.meterPreExposure)
             value = 1.0f;
         g_vk.exposureReadbackSource = 0;
+        g_vk.exposureOffered = false;
+        g_vk.exposureEverOffered = false;
         g_vk.gameExposure = 0.0f;
         g_vk.gamePreExposure = 1.0f;
         g_vk.autoExposureValue = 0.0f;
@@ -2057,6 +2072,8 @@ void ShutdownVk(bool deviceAlive)
     for (float& value : g_vk.meterPreExposure)
         value = 1.0f;
     g_vk.exposureReadbackSource = 0;
+    g_vk.exposureOffered = false;
+    g_vk.exposureEverOffered = false;
     g_vk.gameExposure = 0.0f;
     g_vk.gamePreExposure = 1.0f;
     g_vk.autoExposureValue = 0.0f;

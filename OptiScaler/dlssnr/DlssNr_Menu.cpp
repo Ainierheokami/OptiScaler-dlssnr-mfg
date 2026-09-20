@@ -16,6 +16,7 @@
 #include <imgui/ImGuiNotify.hpp>
 
 #include <string>
+#include <vector>
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,213 @@ static void HelpMarker(const char* tip)
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
+}
+
+struct ExposureTrimAnchorUi
+{
+    float exposure = 0.0f;
+    float trim = 1.0f;
+};
+
+static std::vector<ExposureTrimAnchorUi> ParseExposureTrimAnchorsUi(const std::string& text)
+{
+    std::vector<ExposureTrimAnchorUi> out;
+    size_t pos = 0;
+
+    while (pos < text.size() && out.size() < 8)
+    {
+        const size_t semi = text.find(';', pos);
+        const std::string token =
+            text.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+        pos = semi == std::string::npos ? text.size() : semi + 1;
+
+        const size_t colon = token.find(':');
+        if (colon == std::string::npos)
+            continue;
+
+        try
+        {
+            const float exposure = std::stof(token.substr(0, colon));
+            const float trim = std::stof(token.substr(colon + 1));
+
+            if (std::isfinite(exposure) && exposure > 1e-8f && std::isfinite(trim) && trim > 0.0f)
+                out.push_back({ exposure, std::clamp(trim, 0.25f, 50.0f) });
+        }
+        catch (...)
+        {
+        }
+    }
+
+    std::sort(out.begin(), out.end(),
+              [](const ExposureTrimAnchorUi& a, const ExposureTrimAnchorUi& b)
+              { return a.exposure < b.exposure; });
+    return out;
+}
+
+static std::string SerializeExposureTrimAnchorsUi(const std::vector<ExposureTrimAnchorUi>& anchors)
+{
+    std::string out;
+    char buf[64];
+
+    for (const auto& anchor : anchors)
+    {
+        snprintf(buf, sizeof(buf), "%.7g:%.7g;", anchor.exposure, anchor.trim);
+        out += buf;
+    }
+
+    return out;
+}
+
+static bool UpsertExposureTrimAnchorUi(std::vector<ExposureTrimAnchorUi>& anchors, float exposure,
+                                       float trim)
+{
+    if (!(std::isfinite(exposure) && exposure > 1e-8f))
+        return false;
+
+    trim = std::clamp(trim, 0.25f, 50.0f);
+
+    for (auto& anchor : anchors)
+    {
+        if (exposure > anchor.exposure * 0.98f && exposure < anchor.exposure * 1.02f)
+        {
+            anchor.exposure = exposure;
+            anchor.trim = trim;
+            std::sort(anchors.begin(), anchors.end(),
+                      [](const ExposureTrimAnchorUi& a, const ExposureTrimAnchorUi& b)
+                      { return a.exposure < b.exposure; });
+            return true;
+        }
+    }
+
+    if (anchors.size() >= 8)
+        return false;
+
+    anchors.push_back({ exposure, trim });
+    std::sort(anchors.begin(), anchors.end(),
+              [](const ExposureTrimAnchorUi& a, const ExposureTrimAnchorUi& b)
+              { return a.exposure < b.exposure; });
+    return true;
+}
+
+static float ExposureTrimForUi(float exposure, float fallback,
+                               const std::vector<ExposureTrimAnchorUi>& anchors, bool preview)
+{
+    fallback = std::clamp(fallback, 0.25f, 50.0f);
+
+    if (preview || anchors.empty() || !(std::isfinite(exposure) && exposure > 1e-8f))
+        return fallback;
+
+    if (anchors.size() == 1)
+        return anchors[0].trim;
+    if (exposure <= anchors.front().exposure)
+        return anchors.front().trim;
+    if (exposure >= anchors.back().exposure)
+        return anchors.back().trim;
+
+    for (size_t i = 0; i + 1 < anchors.size(); ++i)
+    {
+        const auto& a = anchors[i];
+        const auto& b = anchors[i + 1];
+
+        if (exposure >= a.exposure && exposure <= b.exposure &&
+            b.exposure > a.exposure * 1.000001f)
+        {
+            const float t = (std::log(exposure) - std::log(a.exposure)) /
+                            (std::log(b.exposure) - std::log(a.exposure));
+            return std::clamp(std::exp(std::log(a.trim) + t * (std::log(b.trim) - std::log(a.trim))),
+                              0.25f, 50.0f);
+        }
+    }
+
+    return anchors.back().trim;
+}
+
+static void RenderExposureTrimAnchorControls(CustomOptional<std::string>& storedAnchors,
+                                             CustomOptional<bool>& previewSetting, float exposure,
+                                             float sliderTrim, const char* idSuffix)
+{
+    auto anchors = ParseExposureTrimAnchorsUi(storedAnchors.value_or_default());
+    const bool haveExposure = std::isfinite(exposure) && exposure > 1e-8f;
+
+    const std::string addLabel =
+        std::string(MENU_TEXT("Add trim anchor", u8"\u6DFB\u52A0\u4FEE\u6B63\u951A\u70B9")) + "##" + idSuffix;
+    ImGui::BeginDisabled(!haveExposure);
+    if (ImGui::Button(addLabel.c_str()))
+    {
+        if (UpsertExposureTrimAnchorUi(anchors, exposure, sliderTrim))
+            storedAnchors = SerializeExposureTrimAnchorsUi(anchors);
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    bool preview = previewSetting.value_or_default();
+    const std::string previewLabel =
+        std::string(MENU_TEXT("Preview trim for current scene", u8"\u9884\u89C8\u5F53\u524D\u573A\u666F\u4FEE\u6B63")) +
+        "##" + idSuffix;
+    if (ImGui::Checkbox(previewLabel.c_str(), &preview))
+        previewSetting = preview;
+
+    HelpMarker(MENU_TEXT(
+        "Preview temporarily ignores anchor points and applies the Trim slider to the current scene."
+        "\nUse it to find the right Trim for this base white point, then add an anchor."
+        "\nThe preview switch is runtime-only and is not saved across restarts.",
+        u8"\u9884\u89C8\u4F1A\u6682\u65F6\u5FFD\u7565\u951A\u70B9\uFF0C\u5C06\u4FEE\u6B63\u6ED1\u5757\u76F4\u63A5\u5E94\u7528\u4E8E\u5F53\u524D\u573A\u666F\u3002"
+        u8"\n\u7528\u5B83\u627E\u5230\u8FD9\u4E2A\u57FA\u7840\u767D\u70B9\u7684\u5408\u9002\u4FEE\u6B63\uFF0C\u7136\u540E\u6DFB\u52A0\u951A\u70B9\u3002"
+        u8"\n\u9884\u89C8\u5F00\u5173\u4EC5\u5728\u672C\u6B21\u8FD0\u884C\u4E2D\u6709\u6548\uFF0C\u91CD\u542F\u540E\u4E0D\u4F1A\u4FDD\u7559\u3002"));
+
+    if (!haveExposure)
+    {
+        ImGui::TextDisabled("%s", MENU_TEXT(
+            "Waiting for a valid base white point before an anchor can be added.",
+            u8"\u7B49\u5F85\u6709\u6548\u57FA\u7840\u767D\u70B9\u540E\u624D\u80FD\u6DFB\u52A0\u951A\u70B9\u3002"));
+    }
+    else
+    {
+        const float effective = ExposureTrimForUi(exposure, sliderTrim, anchors, preview);
+        ImGui::TextDisabled(MENU_TEXT("Current base white point %.5f -> effective trim %.2fx%s",
+                                      u8"\u5F53\u524D\u57FA\u7840\u767D\u70B9 %.5f -> \u751F\u6548\u4FEE\u6B63 %.2fx%s"),
+                            exposure, effective,
+                            preview ? MENU_TEXT(" (preview)", u8"\uFF08\u9884\u89C8\uFF09") : "");
+    }
+
+    if (anchors.empty())
+    {
+        ImGui::TextDisabled("%s", MENU_TEXT(
+            "No trim anchors: the Trim slider is used for every base white point.",
+            u8"\u6CA1\u6709\u4FEE\u6B63\u951A\u70B9\uFF1A\u6240\u6709\u57FA\u7840\u767D\u70B9\u90FD\u4F7F\u7528\u4FEE\u6B63\u6ED1\u5757\u3002"));
+        return;
+    }
+
+    if (anchors.size() == 1)
+        ImGui::TextDisabled("%s", MENU_TEXT(
+            "1 trim anchor: its Trim is used for every base white point.",
+            u8"1 \u4E2A\u4FEE\u6B63\u951A\u70B9\uFF1A\u6240\u6709\u57FA\u7840\u767D\u70B9\u90FD\u4F7F\u7528\u8BE5\u4FEE\u6B63\u3002"));
+    else
+        ImGui::TextDisabled(MENU_TEXT(
+            "%u trim anchors: Trim is interpolated between base white-point values.",
+            u8"%u \u4E2A\u4FEE\u6B63\u951A\u70B9\uFF1A\u4FEE\u6B63\u503C\u4F1A\u5728\u57FA\u7840\u767D\u70B9\u4E4B\u95F4\u63D2\u503C\u3002"),
+                            (unsigned int) anchors.size());
+
+    ImGui::PushID(idSuffix);
+    for (size_t i = 0; i < anchors.size();)
+    {
+        ImGui::PushID((int) i);
+        if (ImGui::SmallButton("x"))
+        {
+            anchors.erase(anchors.begin() + i);
+            storedAnchors = SerializeExposureTrimAnchorsUi(anchors);
+            ImGui::PopID();
+            continue;
+        }
+
+        ImGui::SameLine();
+        ImGui::Text(MENU_TEXT("Base white point %.5f -> Trim %.2fx",
+                             u8"\u57FA\u7840\u767D\u70B9 %.5f -> \u4FEE\u6B63 %.2fx"),
+                    anchors[i].exposure, anchors[i].trim);
+        ImGui::PopID();
+        ++i;
+    }
+    ImGui::PopID();
 }
 
 // A slider that only writes its value when the handle is released.
@@ -1270,9 +1478,10 @@ void RenderMenu(Config* config, float menuResScale)
         // Each option also says whether it can actually do anything in THIS game, in colour, so the
         // choice is made on what is available rather than on what sounds best.
         {
-            const auto ex = DlssNr::GameExposureStatus();
             const bool vk = DlssNr::IsRunningVk();
-            const bool haveExposure = vk ? DlssNr::ExposureOfferedVk() : ex.everOffered;
+            const auto ex = vk ? DlssNr::GameExposureStatusVk() : DlssNr::GameExposureStatus();
+            const auto autoEx = vk ? DlssNr::GetAutoExposureStatusVk() : DlssNr::GetAutoExposureStatus();
+            const bool haveExposure = ex.everOffered;
 
             const float anchorNow = DlssNr::ExposureScan::BestValue();
             const bool haveAnchor = !DlssNr::ExposureScan::Anchors().empty();
@@ -1321,7 +1530,8 @@ void RenderMenu(Config* config, float menuResScale)
                 u8"\u8BF4\u660E\u7528\u4E8E\u9664\u6570\u7684\u767D\u70B9\u6570\u503C\u6765\u81EA\u54EA\u91CC\u3002"
                 u8"\n\n\u4EC5\u4F7F\u7528\u7EB8\u767D\u53EA\u8BFB\u53D6\u4E0B\u65B9\u6ED1\u5757\uFF0C\u9002\u5408\u66DD\u5149\u4E0D\u53D8\u7684\u6E38\u620F\u3002"
                 u8"\n\n\u6E38\u620F\u81EA\u8EAB\u7684\u66DD\u5149\u4F7F\u7528\u6E38\u620F\u4EA4\u7ED9\u653E\u5927\u5668\u7684\u66DD\u5149\u7EB9\u7406\uFF0C\u5982\u679C\u6E38\u620F\u63D0\u4F9B\uFF0C\u8FD9\u901A\u5E38\u662F\u6700\u597D\u7684\u6765\u6E90\u3002"
-                 u8"\n\n\u626B\u63CF\u627E\u5230\u7684\u7F13\u51B2\u533A\u7528\u4E8E\u6E38\u620F\u5185\u90E8\u8BA1\u7B97\u4E86\u66DD\u5149\u5374\u6CA1\u6709\u4F20\u7ED9\u653E\u5927\u5668\u7684\u60C5\u51B5\u3002\u5B83\u662F\u731C\u6D4B\uFF1A\u9700\u5148\u6821\u51C6\uFF0C\u518D\u68C0\u67E5\u968F\u5149\u7167\u53D8\u5316\u7684\u7ED3\u679C."));
+                u8"\n\nOptiScaler \u81EA\u52A8\u66DD\u5149\u4F1A\u4ECE\u539F\u59CB\u7EBF\u6027 HDR \u5E27\u8FDB\u884C GPU \u8BA1\u7B97\uFF0C\u4E0D\u4F7F\u7528\u6E38\u620F\u7684\u66DD\u5149\u7EB9\u7406\uFF0C\u5E76\u5728\u540C\u4E00\u5E27\u4F7F\u7528\u7ED3\u679C\u3002"
+                u8"\n\n\u626B\u63CF\u627E\u5230\u7684\u7F13\u51B2\u533A\u7528\u4E8E\u6E38\u620F\u5185\u90E8\u8BA1\u7B97\u4E86\u66DD\u5149\u5374\u6CA1\u6709\u4F20\u7ED9\u653E\u5927\u5668\u7684\u60C5\u51B5\u3002\u5B83\u662F\u731C\u6D4B\uFF1A\u9700\u5148\u6821\u51C6\uFF0C\u518D\u68C0\u67E5\u968F\u5149\u7167\u53D8\u5316\u7684\u7ED3\u679C."));
 
             // Availability, in colour, for the option currently chosen.
             if (source == 1)
@@ -1332,23 +1542,50 @@ void RenderMenu(Config* config, float menuResScale)
                     ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
                         "This game supplies no exposure -- paper white is in use. Try the scan instead.",
                         u8"\u6E38\u620F\u6CA1\u6709\u63D0\u4F9B\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u4F7F\u7528\u7EB8\u767D\u3002\u53EF\u6539\u7528\u626B\u63CF\u65B9\u5F0F\u3002"));
-                else if (vk)
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                       "%s", MENU_TEXT("This game supplies an exposure and it is being read.",
-                                                        u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u6B63\u5728\u8BFB\u53D6\u3002"));
                 else if (ex.exposure > 1e-6f)
                 {
-                    const float trim =
-                        std::clamp(config->DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
+                    const auto trimAnchors =
+                        ParseExposureTrimAnchorsUi(config->DlssNrGameExposureTrimAnchors.value_or_default());
+                    const float baseWhitePoint = ex.preExposure / ex.exposure;
+                    const float trim = ExposureTrimForUi(
+                        baseWhitePoint, config->DlssNrWhitePointTrim.value_or_default(), trimAnchors,
+                        config->DlssNrGameExposureTrimPreview.value_or_default());
                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
                                        MENU_TEXT("Game exposure %.4f  ->  white point %.2f%s",
                                                  u8"\u6E38\u620F\u66DD\u5149 %.4f  ->  \u767D\u70B9 %.2f%s"),
-                                       ex.exposure, ex.preExposure / ex.exposure * trim,
+                                       ex.exposure, baseWhitePoint * trim,
                                        ex.offeredNow ? "" : MENU_TEXT("  (held: absent this frame)",
                                                                        u8"  \uFF08\u6682\u505C\uFF1A\u672C\u5E27\u7F3A\u5931\uFF09"));
                 }
+                else if (vk)
+                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                        "This game supplies an exposure and it is being read.",
+                        u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u6B63\u5728\u8BFB\u53D6\u3002"));
                 else
                     ImGui::TextDisabled("%s", MENU_TEXT("Reading the exposure...", u8"\u6B63\u5728\u8BFB\u53D6\u66DD\u5149\u2026"));
+            }
+            else if (source == 2)
+            {
+                if (!autoEx.active)
+                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                        "GPU automatic exposure is waiting for a linear-HDR frame.",
+                        u8"GPU \u81EA\u52A8\u66DD\u5149\u6B63\u5728\u7B49\u5F85\u7EBF\u6027 HDR \u5E27\u3002"));
+                else if (autoEx.exposure > 1e-6f)
+                {
+                    const float baseWhitePoint = autoEx.preExposure / autoEx.exposure;
+                    const auto trimAnchors =
+                        ParseExposureTrimAnchorsUi(config->DlssNrAutoExposureTrimAnchors.value_or_default());
+                    const float trim = ExposureTrimForUi(
+                        baseWhitePoint, config->DlssNrAutoExposureTrim.value_or_default(), trimAnchors,
+                        config->DlssNrAutoExposureTrimPreview.value_or_default());
+                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                                       MENU_TEXT("Automatic exposure %.5f -> white point %.2f",
+                                                 u8"\u81EA\u52A8\u66DD\u5149 %.5f -> \u767D\u70B9 %.2f"),
+                                       autoEx.exposure, baseWhitePoint * trim);
+                }
+                else
+                    ImGui::TextDisabled("%s", MENU_TEXT("Metering the frame...",
+                                                         u8"\u6B63\u5728\u6D4B\u91CF\u5E27\u6570\u636E\u2026"));
             }
             else if (source == 3)
             {
@@ -1584,6 +1821,11 @@ void RenderMenu(Config* config, float menuResScale)
                 "\nmean is converted to exposure.",
                 u8"GPU \u6D4B\u91CF\u539F\u59CB\u7EBF\u6027 HDR \u5E27\u540E\u5199\u5165 1x1 \u66DD\u5149\u7EB9\u7406\uFF0CEncode \u548C Resolve \u5728\u540C\u4E00\u5E27\u76F4\u63A5\u8BFB\u53D6\u3002\n"
                 u8"\u4FEE\u6B63\u662F\u767D\u70B9\u500D\u6570\uFF0C\u9AD8\u5149\u4FDD\u62A4\u4F1A\u5728\u8BA1\u7B97\u524D\u538B\u7F29\u9AD8\u4EAE\u5F02\u5E38\u503C\u3002"));
+
+            const float baseWhitePoint = ae.exposure > 1e-6f ? ae.preExposure / ae.exposure : 0.0f;
+            RenderExposureTrimAnchorControls(
+                config->DlssNrAutoExposureTrimAnchors, config->DlssNrAutoExposureTrimPreview,
+                baseWhitePoint, trim, "automaticExposureTrim");
         }
         else if (wpSource == 1)
         {
@@ -1595,12 +1837,12 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::SliderFloat(ofScan ? MENU_TEXT("Trim (x the scan)", u8"\u626B\u63CF\u4FEE\u6B63\uFF08\u500D\u6570\uFF09")
                                           : MENU_TEXT("Trim (x the game's exposure)", u8"\u6E38\u620F\u66DD\u5149\u4FEE\u6B63\uFF08\u500D\u6570\uFF09"),
                                    &trim,
-                                   0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
+                                   0.25f, 50.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
             {
                 if (ofScan)
                     config->DlssNrScanTrim = std::clamp(trim, 0.25f, 4.0f);
                 else
-                    config->DlssNrWhitePointTrim = std::clamp(trim, 0.25f, 4.0f);
+                    config->DlssNrWhitePointTrim = std::clamp(trim, 0.25f, 50.0f);
             }
 
             ImGui::SameLine();
@@ -1630,6 +1872,15 @@ void RenderMenu(Config* config, float menuResScale)
                 u8"\u5BF9\u6E38\u620F\u63D0\u4F9B\u7684\u66DD\u5149\u503C\u8FDB\u884C\u500D\u6570\u4FEE\u6B63\u30021.00x \u8868\u793A\u5B8C\u5168\u4F7F\u7528\u539F\u503C\uFF0C\u901A\u5E38\u662F\u6B63\u786E\u9009\u62E9\u3002"
                 u8"\n\n\u5B83\u4E0D\u662F\u7528\u6765\u63A9\u76D6\u9519\u8BEF\u8BFB\u53D6\u7684\u6A21\u7CCA\u56E0\u5B50\uFF1B\u5982\u679C\u5FC5\u987B\u8FDC\u79BB 1 \u624D\u6B63\u786E\uFF0C\u8BF4\u660E\u6E38\u620F\u7684\u66DD\u5149\u7F13\u51B2\u533A\u53EF\u80FD\u4E0D\u6B63\u786E\u3002\u5EFA\u8BAE\u4FDD\u6301\u5728 0.8\uFF5E1.25 \u3002"
                 u8"\n\n\u624B\u52A8\u7EB8\u767D\u4F1A\u5355\u72EC\u4FDD\u5B58\uFF0C\u5207\u56DE\u624B\u52A8\u6A21\u5F0F\u65F6\u4ECD\u4FDD\u7559."));
+
+            const auto gameStatus = DlssNr::IsRunningVk() ? DlssNr::GameExposureStatusVk()
+                                                            : DlssNr::GameExposureStatus();
+            const float baseWhitePoint = gameStatus.exposure > 1e-6f
+                                             ? gameStatus.preExposure / gameStatus.exposure
+                                             : 0.0f;
+            RenderExposureTrimAnchorControls(config->DlssNrGameExposureTrimAnchors,
+                                             config->DlssNrGameExposureTrimPreview,
+                                             baseWhitePoint, trim, "gameExposureTrim");
         }
         else
         {

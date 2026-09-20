@@ -77,10 +77,14 @@ unsigned int ActivePassesVk();
 // A timestamp pair either side of the whole pass, read three frames later so the query is retired.
 std::optional<double> LastGpuTimeVk();
 
-// Whether the game offers an exposure texture on this path. Observed only: it is not read, because
-// binding the game's image means naming a layout this side cannot know. For the menu, and to settle
-// whether reading it is worth the risk on any real Vulkan game.
+// Whether the game offers an exposure texture on this path. This is the current-frame availability
+// bit; GameExposureStatusVk also reports the last valid delayed readback for the menu.
 bool ExposureOfferedVk();
+
+// The Vulkan path reads the game's 1x1 exposure through its delayed meter when the game-exposure
+// source is selected. Expose the same status shape as D3D12 so the menu can calibrate trim anchors
+// on native Vulkan instead of treating the value as an INI-only setting.
+ExposureStatus GameExposureStatusVk();
 
 AutoExposureStatus GetAutoExposureStatusVk();
 
