@@ -27,7 +27,9 @@ enum DlssNrMode : uint32_t
     DlssNrMode_NormalizeMotion = 8, // current-to-previous motion in normalized image coordinates
     DlssNrMode_ComposeMotion = 9, // compose two successive fields at the displaced coordinate
     DlssNrMode_ApplyInterpolatedResidual = 10, // t4: R8_UNORM NVIDIA suppression flag
-    DlssNrMode_ZeroMotion = 11 // private reset-only NR/SR guide, never passed to residual FG
+    DlssNrMode_ZeroMotion = 11, // private reset-only NR/SR guide, never passed to residual FG
+    // Automatic exposure is deliberately appended: mode 5 is the signed residual carrier ABI.
+    DlssNrMode_AutoExposure = 12 // raw frame -> tile means -> 1x1 exposure
 };
 
 // A successful sample may be reused only on the immediately following frame.
@@ -258,6 +260,35 @@ struct alignas(256) DlssNrConstants
     uint32_t ResidualHistoryValid;
     uint32_t ResidualMotionBaseX;
     uint32_t ResidualMotionBaseY;
+
+    // Automatic exposure. Appended after every existing field so the residual and ordinary shader
+    // uploads keep their established byte offsets. The two anchor values are (base white point, trim)
+    // pairs in ascending white-point order.
+    float PreExposure;
+    uint32_t ExposureSourceWidth;
+    uint32_t ExposureSourceHeight;
+    uint32_t MeterCopiesExposure;
+    float ExposureTrim;
+    uint32_t UseExposureWhitePoint;
+    uint32_t ExposureTrimAnchorCount;
+    uint32_t ExposureTrimPreview;
+    float ExposureTrimAnchorExposure0;
+    float ExposureTrimAnchorTrim0;
+    float ExposureTrimAnchorExposure1;
+    float ExposureTrimAnchorTrim1;
+    float ExposureTrimAnchorExposure2;
+    float ExposureTrimAnchorTrim2;
+    float ExposureTrimAnchorExposure3;
+    float ExposureTrimAnchorTrim3;
+    float ExposureTrimAnchorExposure4;
+    float ExposureTrimAnchorTrim4;
+    float ExposureTrimAnchorExposure5;
+    float ExposureTrimAnchorTrim5;
+    float ExposureTrimAnchorExposure6;
+    float ExposureTrimAnchorTrim6;
+    float ExposureTrimAnchorExposure7;
+    float ExposureTrimAnchorTrim7;
+    float AutoExposureShadowProtection;
 };
 static_assert(sizeof(DlssNrConstants) == 256);
 

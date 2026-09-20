@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace DlssNr
 {
@@ -213,19 +214,27 @@ struct VkState
     float gameExposure = 0.0f;
     float gamePreExposure = 1.0f;
 
-    // The exposure's courier: an 8x8 R32_FLOAT image the meter writes, and a ring of host-visible
-    // buffers it is copied into. Only texel (0,0) is ever read -- the rest of the grid belongs to the
-    // frame-statistics meter that was removed from the shared shader, and 8x8 is here only so that a
-    // single 8x8 thread group lands entirely inside the image.
+    // Shared 64x64 R32_FLOAT tile means plus the 1x1 GPU exposure result. The readback ring is only
+    // for the menu/diagnostic courier; encode and resolve consume autoExposure directly.
     OwnedImage meter;
+    OwnedImage autoExposure;
     VkBuffer meterReadback[4] = {};
     VkDeviceMemory meterReadbackMemory[4] = {};
     void* meterMapped[4] = {};
     unsigned long long meterFrames = 0;
+    // 0 = none, 1 = game's ExposureTexture, 2 = OptiScaler automatic exposure.
+    uint32_t meterKind[4] = {};
+    float meterPreExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    uint32_t exposureReadbackSource = 0;
+    float autoExposureValue = 0.0f;
+    float autoExposurePreExposure = 1.0f;
+    unsigned long long autoExposureFrames = 0;
+    bool autoExposureActive = false;
 };
 
-// The grid the meter writes, and the size of one readback. 8 * 8 * sizeof(float).
-constexpr uint32_t kMeterSide = 8;
+// Shared 64x64 luminance grid. Game-exposure mode only writes texel (0,0); automatic exposure uses
+// all 4096 tile means, matching the D3D12 path.
+constexpr uint32_t kMeterSide = 64;
 constexpr VkDeviceSize kMeterBytes = kMeterSide * kMeterSide * sizeof(float);
 
 // Four, so the slot being read is four frames behind the slot being written and the read never waits
@@ -441,6 +450,87 @@ void DestroyMeterReadback()
     g_vk.meterFrames = 0;
 }
 
+struct VkExposureTrimAnchor
+{
+    float key = 0.0f;
+    float trim = 1.0f;
+};
+
+std::vector<VkExposureTrimAnchor> ParseExposureTrimAnchorsVk(const std::string& text)
+{
+    std::vector<VkExposureTrimAnchor> out;
+    size_t pos = 0;
+
+    while (pos < text.size() && out.size() < 8)
+    {
+        const size_t semi = text.find(';', pos);
+        const std::string token =
+            text.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+        pos = semi == std::string::npos ? text.size() : semi + 1;
+        const size_t colon = token.find(':');
+        if (colon == std::string::npos)
+            continue;
+
+        try
+        {
+            const float key = std::stof(token.substr(0, colon));
+            const float trim = std::stof(token.substr(colon + 1));
+            if (std::isfinite(key) && key > 1e-8f && std::isfinite(trim) && trim > 0.0f)
+                out.push_back({ key, std::clamp(trim, 0.25f, 50.0f) });
+        }
+        catch (...)
+        {
+        }
+    }
+
+    std::sort(out.begin(), out.end(),
+              [](const VkExposureTrimAnchor& a, const VkExposureTrimAnchor& b) { return a.key < b.key; });
+    return out;
+}
+
+float ExposureTrimForRuntimeVk(float key, float fallback, const std::vector<VkExposureTrimAnchor>& anchors,
+                               bool preview)
+{
+    fallback = std::clamp(fallback, 0.25f, 50.0f);
+    if (preview || anchors.empty() || !(std::isfinite(key) && key > 1e-8f))
+        return fallback;
+    if (anchors.size() == 1)
+        return anchors[0].trim;
+    if (key <= anchors.front().key)
+        return anchors.front().trim;
+    if (key >= anchors.back().key)
+        return anchors.back().trim;
+
+    for (size_t i = 0; i + 1 < anchors.size(); ++i)
+    {
+        const auto& a = anchors[i];
+        const auto& b = anchors[i + 1];
+        if (key >= a.key && key <= b.key && b.key > a.key * 1.000001f)
+        {
+            const float t = (std::log(key) - std::log(a.key)) /
+                            (std::log(b.key) - std::log(a.key));
+            return std::clamp(std::exp(std::log(a.trim) + t * (std::log(b.trim) - std::log(a.trim))),
+                              0.25f, 50.0f);
+        }
+    }
+
+    return anchors.back().trim;
+}
+
+void FillAutoExposureTrimConstantsVk(DlssNrConstants& params, const Config& cfg)
+{
+    params.ExposureTrim = std::clamp(cfg.DlssNrAutoExposureTrim.value_or_default(), 0.25f, 50.0f);
+    params.ExposureTrimPreview = cfg.DlssNrAutoExposureTrimPreview.value_or_default() ? 1u : 0u;
+    const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrAutoExposureTrimAnchors.value_or_default());
+    params.ExposureTrimAnchorCount = (uint32_t) std::min<size_t>(anchors.size(), 8);
+    float* pairs = &params.ExposureTrimAnchorExposure0;
+    for (size_t i = 0; i < params.ExposureTrimAnchorCount; ++i)
+    {
+        pairs[i * 2 + 0] = anchors[i].key;
+        pairs[i * 2 + 1] = anchors[i].trim;
+    }
+}
+
 // A layout transition with the access masks that go with it. Vulkan has no equivalent of D3D12's
 // state promotion, so every read and every write says which layout it needs and this is how it gets
 // there. Tracked per image so a no-op transition is not recorded.
@@ -653,6 +743,16 @@ unsigned int ActivePassesVk() { return g_vk.activePasses; }
 
 bool ExposureOfferedVk() { return g_vk.exposureOffered; }
 
+AutoExposureStatus AutoExposureStatusVk()
+{
+    AutoExposureStatus s {};
+    s.seenFrames = g_vk.autoExposureFrames;
+    s.active = g_vk.autoExposureActive || g_vk.autoExposure.Valid();
+    s.exposure = g_vk.autoExposureValue;
+    s.preExposure = g_vk.autoExposurePreExposure;
+    return s;
+}
+
 std::optional<double> LastGpuTimeVk() { return g_vk.lastGpuTime; }
 
 static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
@@ -765,8 +865,20 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     if (havePre && std::isfinite(preExposure) && preExposure > 0.0f)
         g_vk.gamePreExposure = preExposure;
 
-    // Take the grid written four frames ago. Retired by now, so this reads mapped memory rather than
-    // waiting on the GPU -- which is the whole reason for the ring.
+    const uint32_t requestedWhitePointSource = cfg.DlssNrWhitePointSource.value_or_default();
+    if (requestedWhitePointSource != g_vk.exposureReadbackSource)
+    {
+        g_vk.exposureReadbackSource = requestedWhitePointSource;
+        g_vk.meterFrames = 0;
+        for (uint32_t& kind : g_vk.meterKind)
+            kind = 0u;
+        g_vk.autoExposureValue = 0.0f;
+        g_vk.autoExposurePreExposure = 1.0f;
+    }
+    g_vk.autoExposureActive = false;
+
+    // Take the grid written four dispatches ago. Retired by now, so this reads mapped memory rather
+    // than waiting on the GPU -- which is the whole reason for the ring.
     if (g_vk.meterFrames >= kMeterSlots)
     {
         const void* mapped = g_vk.meterMapped[g_vk.meterFrames % kMeterSlots];
@@ -776,11 +888,15 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             float measured = 0.0f;
             std::memcpy(&measured, mapped, sizeof(float));
 
-            // Believed only if it could be an exposure. A texel read through a layout the game did
-            // not leave it in, or a slot the game stopped filling, fails here and the last good
-            // value stands.
-            if (std::isfinite(measured) && measured > 0.0f)
+            if (g_vk.meterKind[g_vk.meterFrames % kMeterSlots] == 1u &&
+                std::isfinite(measured) && measured > 0.0f)
                 g_vk.gameExposure = measured;
+            else if (g_vk.meterKind[g_vk.meterFrames % kMeterSlots] == 2u &&
+                     std::isfinite(measured) && measured > 0.0f)
+            {
+                g_vk.autoExposureValue = measured;
+                g_vk.autoExposurePreExposure = g_vk.meterPreExposure[g_vk.meterFrames % kMeterSlots];
+            }
         }
     }
 
@@ -1086,14 +1202,16 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
         const VkFormat working = VK_FORMAT_R16G16B16A16_SFLOAT;
 
-        // The meter is a fixed 8x8 whatever the frame is, so it is only built the once -- but it is
-        // built alongside the rest so that a failure here is caught by the same check.
-        const bool meterReady = (g_vk.meter.Valid() || CreateImage(g_vk.meter, kMeterSide, kMeterSide,
-                                                                   VK_FORMAT_R32_SFLOAT, true)) &&
-                                CreateMeterReadback();
+        // The meter and the 1x1 result are fixed-size resources, so they are built once alongside the
+        // rest of the pass. Both are storage + sampled because the two reduction stages run back to back.
+        const bool meterReady =
+            (g_vk.meter.Valid() || CreateImage(g_vk.meter, kMeterSide, kMeterSide,
+                                                VK_FORMAT_R32_SFLOAT, true)) &&
+            (g_vk.autoExposure.Valid() || CreateImage(g_vk.autoExposure, 1, 1, VK_FORMAT_R32_SFLOAT, true)) &&
+            CreateMeterReadback();
 
         if (!meterReady)
-            LOG_WARN("DLSS-NR Vulkan: no exposure meter; the white point stays on the slider");
+            LOG_WARN("DLSS-NR Vulkan: no exposure meter; automatic exposure is unavailable");
 
         DestroyImage(g_vk.proxySmall);
         DestroyImage(g_vk.passScratch);
@@ -1284,10 +1402,14 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // Their value stays in the config untouched, so switching back to manual restores it.
     float whitePoint = cfg.DlssNrWhitePointScale.value_or_default();
 
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 1 && g_vk.gameExposure > 1e-6f)
+    if (requestedWhitePointSource == 1 && g_vk.gameExposure > 1e-6f)
     {
-        const float trim = std::clamp(cfg.DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
-        whitePoint = std::clamp(g_vk.gamePreExposure / g_vk.gameExposure * trim, 0.01f, 4096.0f);
+        const float baseWhitePoint = g_vk.gamePreExposure / g_vk.gameExposure;
+        const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrGameExposureTrimAnchors.value_or_default());
+        const float trim = ExposureTrimForRuntimeVk(
+            baseWhitePoint, cfg.DlssNrWhitePointTrim.value_or_default(), anchors,
+            cfg.DlssNrGameExposureTrimPreview.value_or_default());
+        whitePoint = std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
     }
 
     static bool saidEncoding = false;
@@ -1325,6 +1447,93 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     encode.DebugScale = cfg.DlssNrWhitePointScale.value_or_default();
     encode.GuideWidth = guideWidth;
     encode.GuideHeight = guideHeight;
+    const float framePreExposure =
+        (std::isfinite(preExposure) && preExposure > 1e-6f) ? preExposure : 1.0f;
+    encode.PreExposure = framePreExposure;
+    encode.AutoExposureShadowProtection =
+        std::clamp(cfg.DlssNrAutoExposureShadowProtection.value_or_default(), 0.0f, 100.0f);
+    FillAutoExposureTrimConstantsVk(encode, cfg);
+
+    bool usingAutoExposure = false;
+
+    // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
+    // The 1x1 image is passed through the existing motion descriptor slot, preserving the Vulkan
+    // descriptor layout and avoiding a new binding in the shared shader.
+    if (requestedWhitePointSource == 2 && linearHdr && g_vk.meter.Valid() &&
+        g_vk.autoExposure.Valid())
+    {
+        DlssNrConstants meterParams = encode;
+        meterParams.Mode = DlssNrMode_AutoExposure;
+        meterParams.Width = kMeterSide;
+        meterParams.Height = kMeterSide;
+        meterParams.ExposureSourceWidth = width;
+        meterParams.ExposureSourceHeight = height;
+
+        Transition(cmdBuffer, g_vk.meter, VK_IMAGE_LAYOUT_GENERAL);
+        if (g_vk.pass->Dispatch(cmdBuffer, meterParams, kMeterSide, kMeterSide,
+                                colour->Resource.ImageViewInfo.ImageView, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                VK_NULL_HANDLE, g_vk.meter.view, VK_NULL_HANDLE,
+                                VK_IMAGE_LAYOUT_GENERAL))
+        {
+            Transition(cmdBuffer, g_vk.meter, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            Transition(cmdBuffer, g_vk.autoExposure, VK_IMAGE_LAYOUT_GENERAL);
+
+            DlssNrConstants exposureParams = meterParams;
+            exposureParams.Width = 1;
+            exposureParams.Height = 1;
+            if (g_vk.pass->Dispatch(cmdBuffer, exposureParams, 1, 1, g_vk.meter.view, VK_NULL_HANDLE,
+                                    VK_NULL_HANDLE, VK_NULL_HANDLE, g_vk.autoExposure.view, VK_NULL_HANDLE,
+                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
+            {
+                Transition(cmdBuffer, g_vk.autoExposure, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                usingAutoExposure = true;
+                g_vk.autoExposureActive = true;
+                encode.UseExposureWhitePoint = 1u;
+
+                const unsigned long long slot = g_vk.meterFrames % kMeterSlots;
+                g_vk.meterKind[slot] = 2u;
+                g_vk.meterPreExposure[slot] = framePreExposure;
+                if (g_vk.meterReadback[slot] != VK_NULL_HANDLE)
+                {
+                    Transition(cmdBuffer, g_vk.autoExposure, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+
+                    VkBufferImageCopy region {};
+                    region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                    region.imageExtent = { 1, 1, 1 };
+                    vkCmdCopyImageToBuffer(cmdBuffer, g_vk.autoExposure.image,
+                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                           g_vk.meterReadback[slot], 1, &region);
+                    Transition(cmdBuffer, g_vk.autoExposure, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+                    VkBufferMemoryBarrier toHost {};
+                    toHost.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                    toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                    toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    toHost.buffer = g_vk.meterReadback[slot];
+                    toHost.offset = 0;
+                    toHost.size = kMeterBytes;
+                    vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0,
+                                         nullptr);
+                    g_vk.meterFrames++;
+                    ++g_vk.autoExposureFrames;
+                }
+            }
+        }
+    }
+
+    if (requestedWhitePointSource == 2 && g_vk.autoExposureValue > 1e-6f)
+    {
+        const float baseWhitePoint = g_vk.autoExposurePreExposure / g_vk.autoExposureValue;
+        const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrAutoExposureTrimAnchors.value_or_default());
+        const float trim = ExposureTrimForRuntimeVk(
+            baseWhitePoint, cfg.DlssNrAutoExposureTrim.value_or_default(), anchors,
+            cfg.DlssNrAutoExposureTrimPreview.value_or_default());
+        whitePoint = std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
+    }
+    encode.WhitePoint = whitePoint;
 
     // Open the measurement. Reset immediately before writing: a query pool slot must be reset before
     // it is written again, and doing it here rather than at the end keeps the two in one place.
@@ -1349,7 +1558,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // upscaler's output, a storage image the upscaler has just written, so GENERAL is what it is.
     // Inert on the only hardware this model runs on, wrong everywhere it is read.
     if (!g_vk.pass->Dispatch(cmdBuffer, encode, width, height, colour->Resource.ImageViewInfo.ImageView,
-                             VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, g_vk.proxy.view, g_vk.keep.view,
+                             VK_NULL_HANDLE, VK_NULL_HANDLE,
+                             usingAutoExposure ? g_vk.autoExposure.view : VK_NULL_HANDLE, g_vk.proxy.view,
+                             g_vk.keep.view,
                              VK_IMAGE_LAYOUT_GENERAL))
     {
         Fail("the encode dispatch failed");
@@ -1452,6 +1663,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
         if (g_vk.meterReadback[slot] != VK_NULL_HANDLE)
         {
+            g_vk.meterKind[slot] = 1u;
             DlssNrConstants meter = encode;
             meter.Mode = DlssNrMode_Meter;
             meter.Width = kMeterSide;
@@ -1646,7 +1858,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     }
 
     if (!g_vk.pass->Dispatch(cmdBuffer, resolve, width, height, resolveProxy->view, resolveAnswer->view,
-                             g_vk.keep.view, VK_NULL_HANDLE, resolveTarget,
+                             g_vk.keep.view, usingAutoExposure ? g_vk.autoExposure.view : VK_NULL_HANDLE,
+                             resolveTarget,
                              VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
     {
         Fail("the resolve dispatch failed");
@@ -1745,6 +1958,7 @@ void ShutdownVk(bool deviceAlive)
         g_vk.outputNative = OwnedImage {};
         g_vk.keep = OwnedImage {};
         g_vk.meter = OwnedImage {};
+        g_vk.autoExposure = OwnedImage {};
 
         for (int i = 0; i < 4; ++i)
         {
@@ -1760,6 +1974,10 @@ void ShutdownVk(bool deviceAlive)
         g_vk.workHeight = 0;
         g_vk.timedFrames = 0;
         g_vk.meterFrames = 0;
+        g_vk.autoExposureValue = 0.0f;
+        g_vk.autoExposurePreExposure = 1.0f;
+        g_vk.autoExposureFrames = 0;
+        g_vk.autoExposureActive = false;
         g_vk.lastGpuTime.reset();
         g_vk.evaluateCalls = 0;
         g_vk.waitingReason = "";
@@ -1803,6 +2021,7 @@ void ShutdownVk(bool deviceAlive)
     g_vk.preUpscaleReadPending = false;
     DestroyImage(g_vk.keep);
     DestroyImage(g_vk.meter);
+    DestroyImage(g_vk.autoExposure);
     DestroyMeterReadback();
 
     g_vk.pass.reset();

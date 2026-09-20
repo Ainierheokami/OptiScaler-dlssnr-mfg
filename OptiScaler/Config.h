@@ -499,7 +499,8 @@ class Config
     //
     //   0  the paper white slider, and nothing else
     //   1  the exposure the game hands the upscaler
-    //   2  a buffer the scan found, anchored to a white point the user chose once
+    //   2  OptiScaler automatic exposure, calculated from the original linear-HDR frame
+    //   3  a buffer the scan found, anchored to a white point the user chose once
     //
     // This replaces two independent checkboxes that could both be on. They were made exclusive by
     // greying, which deadlocked -- each disabled the other, so once both were set the only way out
@@ -507,6 +508,21 @@ class Config
     // setting the user had made. Both were attempts to stop an illegal state being REACHED. A single
     // choice cannot reach it: there is nothing to keep consistent, because there is only one value.
     CustomOptional<uint32_t> DlssNrWhitePointSource { 1 };
+
+    // Trim applied to OptiScaler's own GPU-calculated exposure (source 2). Five is the upstream
+    // default, while 1.0 remains the identity for users who want the raw meter result.
+    CustomOptional<float> DlssNrAutoExposureTrim { 5.0f };
+    // 0..100. Higher values compress highlight outliers before calculating the exposure.
+    CustomOptional<float> DlssNrAutoExposureShadowProtection { 100.0f };
+
+    // Optional base-white-point -> trim calibration tables. They are kept separate because the
+    // game's exposure and OptiScaler's meter do not necessarily have the same units.
+    CustomOptional<std::string> DlssNrGameExposureTrimAnchors { std::string() };
+    CustomOptional<std::string> DlssNrAutoExposureTrimAnchors { std::string() };
+
+    // Temporary calibration preview switches. They are intentionally not persisted by SaveConfig.
+    CustomOptional<bool> DlssNrGameExposureTrimPreview { false };
+    CustomOptional<bool> DlssNrAutoExposureTrimPreview { false };
 
     CustomOptional<bool> DlssNrScanMeter { false };
 

@@ -263,9 +263,13 @@ bool DlssNr_Vk::Dispatch(VkCommandBuffer InCmdList, const DlssNrConstants& InCon
     vkCmdBindDescriptorSets(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, _pipelineLayout, 0, 1, &_descriptorSets[slot], 0,
                             nullptr);
 
-    // The shader's thread group is 8x8, the same as the D3D12 path.
-    const uint32_t groupsX = (InThreadsX + 7) / 8;
-    const uint32_t groupsY = (InThreadsY + 7) / 8;
+    // Automatic-exposure stage 1 assigns one whole 8x8 group to each 64x64 tile. All other modes
+    // use the ordinary dispatch dimensions.
+    const bool parallelExposureMeter = InConstants.Mode == DlssNrMode_AutoExposure &&
+                                       InConstants.Width == kDlssNrMeterGrid &&
+                                       InConstants.Height == kDlssNrMeterGrid;
+    const uint32_t groupsX = parallelExposureMeter ? InConstants.Width : (InThreadsX + 7) / 8;
+    const uint32_t groupsY = parallelExposureMeter ? InConstants.Height : (InThreadsY + 7) / 8;
 
     vkCmdDispatch(InCmdList, groupsX, groupsY, 1);
 

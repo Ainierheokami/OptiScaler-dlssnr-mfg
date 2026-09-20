@@ -36,6 +36,42 @@ cbuffer Params : register(b0)
     float gEnvironmentDetail;
     float gEnvironmentColour;
     float gChromaGuard;    // <1 off; otherwise bound result chroma around the untouched frame
+
+    // ResidualAcrossRR fields occupy the same offsets as DlssNrConstants even though this shader
+    // does not consume them. Keep them declared before the appended automatic-exposure fields.
+    float gResidualBlend;
+    uint  gResidualHistoryValid;
+    uint  gResidualMotionBaseX;
+    uint  gResidualMotionBaseY;
+
+    // Automatic exposure. The fields are appended to the shared C++ constant block so existing
+    // modes retain their ABI. The shader uses them only for gMode == DlssNrMode_AutoExposure and
+    // for the optional exposure-derived white point.
+    float gPreExposure;
+    uint  gExposureSourceWidth;
+    uint  gExposureSourceHeight;
+    uint  gMeterCopiesExposure;
+    float gExposureTrim;
+    uint  gUseExposureWhitePoint;
+    uint  gExposureTrimAnchorCount;
+    uint  gExposureTrimPreview;
+    float gExposureTrimAnchorExposure0;
+    float gExposureTrimAnchorTrim0;
+    float gExposureTrimAnchorExposure1;
+    float gExposureTrimAnchorTrim1;
+    float gExposureTrimAnchorExposure2;
+    float gExposureTrimAnchorTrim2;
+    float gExposureTrimAnchorExposure3;
+    float gExposureTrimAnchorTrim3;
+    float gExposureTrimAnchorExposure4;
+    float gExposureTrimAnchorTrim4;
+    float gExposureTrimAnchorExposure5;
+    float gExposureTrimAnchorTrim5;
+    float gExposureTrimAnchorExposure6;
+    float gExposureTrimAnchorTrim6;
+    float gExposureTrimAnchorExposure7;
+    float gExposureTrimAnchorTrim7;
+    float gAutoExposureShadowProtection;
 };
 
 // Bringing an impossible colour back into a possible one.
@@ -263,21 +299,104 @@ RWTexture2D<float4> gKeep     : register(u1);  // encode: the untouched copy. un
 #endif
 SamplerState        gLinear   : register(s0);  // so the edit can be read at a different size
 
-// The picture white point. Sources 0 (paper white) and 2 (scan) resolve it on the CPU and pass it in
-// gWhitePoint; source 1 (the game's own exposure) also passes a CPU value in gWhitePoint as a fallback,
-// but when the exposure texture is bound (D3D12) it is recomputed HERE from the live exposure --
-// gExposurePreMul (= preExposure * trim) / exposure -- which removes the 3-4 frame CPU-readback lag the
-// meter path has. The clamp matches the CPU path's [0.01, 4096]. Vulkan compiles the live path out and
-// always returns the CPU value, so its behaviour is unchanged.
+float ExposureSample()
+{
+#ifdef VK_MODE
+    return gMotion.Load(int3(0, 0, 0)).r;
+#else
+    return gExposure.Load(int3(0, 0, 0)).r;
+#endif
+}
+
+float InterpolateExposureTrimSegment(float exposure, float aExposure, float aTrim,
+                                     float bExposure, float bTrim)
+{
+    aTrim = max(aTrim, 0.25);
+    bTrim = max(bTrim, 0.25);
+    const float denominator = log(max(bExposure, 1e-8)) - log(max(aExposure, 1e-8));
+    if (abs(denominator) < 1e-6)
+        return clamp(aTrim, 0.25, 50.0);
+    const float t = (log(max(exposure, 1e-8)) - log(max(aExposure, 1e-8))) / denominator;
+    return clamp(exp(lerp(log(aTrim), log(bTrim), saturate(t))), 0.25, 50.0);
+}
+
+float EffectiveExposureTrim(float exposure)
+{
+    const float fallback = clamp(isfinite(gExposureTrim) ? gExposureTrim : 5.0, 0.25, 50.0);
+    const uint count = min(gExposureTrimAnchorCount, 8u);
+
+    if (gExposureTrimPreview != 0 || count == 0 || !isfinite(exposure) || exposure <= 1e-8)
+        return fallback;
+
+    if (count == 1)
+        return clamp(gExposureTrimAnchorTrim0, 0.25, 50.0);
+
+    if (exposure <= gExposureTrimAnchorExposure0)
+        return clamp(gExposureTrimAnchorTrim0, 0.25, 50.0);
+
+    if (count >= 2 && exposure <= gExposureTrimAnchorExposure1)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure0,
+                                              gExposureTrimAnchorTrim0, gExposureTrimAnchorExposure1,
+                                              gExposureTrimAnchorTrim1);
+    if (count >= 3 && exposure <= gExposureTrimAnchorExposure2)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure1,
+                                              gExposureTrimAnchorTrim1, gExposureTrimAnchorExposure2,
+                                              gExposureTrimAnchorTrim2);
+    if (count >= 4 && exposure <= gExposureTrimAnchorExposure3)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure2,
+                                              gExposureTrimAnchorTrim2, gExposureTrimAnchorExposure3,
+                                              gExposureTrimAnchorTrim3);
+    if (count >= 5 && exposure <= gExposureTrimAnchorExposure4)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure3,
+                                              gExposureTrimAnchorTrim3, gExposureTrimAnchorExposure4,
+                                              gExposureTrimAnchorTrim4);
+    if (count >= 6 && exposure <= gExposureTrimAnchorExposure5)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure4,
+                                              gExposureTrimAnchorTrim4, gExposureTrimAnchorExposure5,
+                                              gExposureTrimAnchorTrim5);
+    if (count >= 7 && exposure <= gExposureTrimAnchorExposure6)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure5,
+                                              gExposureTrimAnchorTrim5, gExposureTrimAnchorExposure6,
+                                              gExposureTrimAnchorTrim6);
+    if (count >= 8 && exposure <= gExposureTrimAnchorExposure7)
+        return InterpolateExposureTrimSegment(exposure, gExposureTrimAnchorExposure6,
+                                              gExposureTrimAnchorTrim6, gExposureTrimAnchorExposure7,
+                                              gExposureTrimAnchorTrim7);
+
+    if (count == 2) return clamp(gExposureTrimAnchorTrim1, 0.25, 50.0);
+    if (count == 3) return clamp(gExposureTrimAnchorTrim2, 0.25, 50.0);
+    if (count == 4) return clamp(gExposureTrimAnchorTrim3, 0.25, 50.0);
+    if (count == 5) return clamp(gExposureTrimAnchorTrim4, 0.25, 50.0);
+    if (count == 6) return clamp(gExposureTrimAnchorTrim5, 0.25, 50.0);
+    if (count == 7) return clamp(gExposureTrimAnchorTrim6, 0.25, 50.0);
+    return clamp(gExposureTrimAnchorTrim7, 0.25, 50.0);
+}
+
+// The picture white point. Source 2 (OptiScaler automatic exposure) is generated on the GPU and
+// read from the 1x1 texture in the same frame. Source 1 (the game's own exposure) keeps its existing
+// D3D12 zero-latency path. Both fall back to the CPU value when the sample is unavailable.
 float WhitePoint()
 {
+    if (gUseExposureWhitePoint != 0)
+    {
+        const float exposure = ExposureSample();
+        if (isfinite(exposure) && exposure > 1e-8 && exposure < 1e6)
+        {
+            const float preExposure =
+                isfinite(gPreExposure) && gPreExposure > 1e-6 ? gPreExposure : 1.0;
+            const float baseWhitePoint = preExposure / exposure;
+            const float whitePoint = baseWhitePoint * EffectiveExposureTrim(baseWhitePoint);
+            if (isfinite(whitePoint) && whitePoint > 0.0)
+                return clamp(whitePoint, 0.01, 4096.0);
+        }
+    }
+
 #ifndef VK_MODE
     if (gUseGameExposure != 0)
     {
-        float e = gExposure.Load(int3(0, 0, 0)).r;
+        const float e = gExposure.Load(int3(0, 0, 0)).r;
         if (e > 1e-6 && e < 1e6)
             return clamp(gExposurePreMul / e, 0.01, 4096.0);
-        // A missing or absurd sample falls through to the CPU value the meter path still maintains.
     }
 #endif
     return max(gWhitePoint, 1e-4);
@@ -528,9 +647,164 @@ float3 CubeScaleResidual(float3 P, float3 T)
     return P + saturate(alpha) * d;
 }
 
+// Automatic exposure uses one whole 8x8 group per 64x64 meter tile, then one group to reduce the
+// tile means into a 1x1 exposure texture. The shared array is only touched by the new mode.
+groupshared float4 gExposureReduce[64];
+
 [numthreads(8, 8, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID)
+void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID)
 {
+    const uint lane = groupThreadId.y * 8u + groupThreadId.x;
+
+    // Automatic exposure stage 1: one group per 64x64 tile. Every source pixel contributes once to
+    // an exact arithmetic mean, while the additions are distributed over the 64 lanes.
+    if (gMode == 12 && gWidth == 64u && gHeight == 64u)
+    {
+        if (groupId.x >= gWidth || groupId.y >= gHeight)
+            return;
+
+        uint fullW, fullH;
+        gSource.GetDimensions(fullW, fullH);
+
+        const uint tx0 = (groupId.x * fullW) / gWidth;
+        const uint tx1 = (uint) (((float) (groupId.x + 1u) * (float) fullW) / (float) gWidth);
+        const uint ty0 = (groupId.y * fullH) / gHeight;
+        const uint ty1 = (uint) (((float) (groupId.y + 1u) * (float) fullH) / (float) gHeight);
+        const uint endX = max(tx1, tx0 + 1u);
+        const uint endY = max(ty1, ty0 + 1u);
+
+        float localSum = 0.0;
+        [loop] for (uint ty = ty0 + groupThreadId.y; ty < endY; ty += 8u)
+        {
+            [loop] for (uint tx = tx0 + groupThreadId.x; tx < endX; tx += 8u)
+            {
+                const float3 c = max(gSource.Load(int3(min(tx, fullW - 1u), min(ty, fullH - 1u), 0)).rgb,
+                                     0.0);
+                const float luma = dot(c, kLuma);
+                localSum += isfinite(luma) ? max(luma, 0.0) : 0.0;
+            }
+        }
+
+        gExposureReduce[lane] = float4(localSum, 0.0, 0.0, 0.0);
+        GroupMemoryBarrierWithGroupSync();
+        [unroll] for (uint stride = 32u; stride > 0u; stride >>= 1u)
+        {
+            if (lane < stride)
+                gExposureReduce[lane].x += gExposureReduce[lane + stride].x;
+            GroupMemoryBarrierWithGroupSync();
+        }
+
+        if (lane == 0u)
+        {
+            const uint taken = (endX - tx0) * (endY - ty0);
+            gTarget[groupId.xy] = float4(taken > 0u ? gExposureReduce[0].x / (float) taken : 0.0,
+                                         0.0, 0.0, 1.0);
+        }
+        return;
+    }
+
+    // Automatic exposure stage 2: reduce the 4096 tile means into one exposure multiplier. The
+    // source dimensions are carried explicitly because gSource is the 64x64 meter at this point.
+    if (gMode == 12 && gWidth == 1u && gHeight == 1u)
+    {
+        const uint srcW = max(gExposureSourceWidth, 1u);
+        const uint srcH = max(gExposureSourceHeight, 1u);
+        const float preExposure =
+            isfinite(gPreExposure) && gPreExposure > 1e-6 ? gPreExposure : 1.0;
+        const float protection = saturate(gAutoExposureShadowProtection * 0.01);
+
+        float weightedBufferLuma = 0.0;
+        float weightedSceneLogLuma = 0.0;
+        float totalPixels = 0.0;
+
+        [loop] for (uint index = lane; index < 4096u; index += 64u)
+        {
+            const uint tx = index & 63u;
+            const uint ty = index >> 6u;
+            const uint x0 = (tx * srcW) / 64u;
+            const uint x1 = ((tx + 1u) * srcW) / 64u;
+            const uint y0 = (ty * srcH) / 64u;
+            const uint y1 = ((ty + 1u) * srcH) / 64u;
+            const uint tileW = max(x1 - x0, 1u);
+            const uint tileH = max(y1 - y0, 1u);
+            const float pixels = (float) tileW * (float) tileH;
+            const float tileMean = max(SanitizeFinite(gSource.Load(int3(tx, ty, 0)).r, 0.0), 0.0);
+
+            weightedBufferLuma += tileMean * pixels;
+            totalPixels += pixels;
+            if (protection > 0.0)
+            {
+                const float sceneLuma = max(tileMean / preExposure, 1e-8);
+                weightedSceneLogLuma += clamp(log2(sceneLuma), -24.0, 24.0) * pixels;
+            }
+        }
+
+        gExposureReduce[lane] = float4(weightedBufferLuma, weightedSceneLogLuma, totalPixels, 0.0);
+        GroupMemoryBarrierWithGroupSync();
+        [unroll] for (uint stride = 32u; stride > 0u; stride >>= 1u)
+        {
+            if (lane < stride)
+                gExposureReduce[lane].xyz += gExposureReduce[lane + stride].xyz;
+            GroupMemoryBarrierWithGroupSync();
+        }
+
+        const float allPixels = gExposureReduce[0].z;
+        const float averageBufferLuma = allPixels > 0.0 ? gExposureReduce[0].x / allPixels : 0.0;
+        float meteredSceneLuma = averageBufferLuma / preExposure;
+
+        if (protection > 0.0 && allPixels > 0.0)
+        {
+            const float referenceLogLuma = gExposureReduce[0].y / allPixels;
+            const float highlightKneeEv = lerp(3.0, 1.0, protection);
+            const float highlightCompressionSlope = lerp(1.0, 0.35, protection);
+            float protectedLinearSum = 0.0;
+
+            [loop] for (uint index2 = lane; index2 < 4096u; index2 += 64u)
+            {
+                const uint tx2 = index2 & 63u;
+                const uint ty2 = index2 >> 6u;
+                const uint x0 = (tx2 * srcW) / 64u;
+                const uint x1 = ((tx2 + 1u) * srcW) / 64u;
+                const uint y0 = (ty2 * srcH) / 64u;
+                const uint y1 = ((ty2 + 1u) * srcH) / 64u;
+                const uint tileW = max(x1 - x0, 1u);
+                const uint tileH = max(y1 - y0, 1u);
+                const float pixels = (float) tileW * (float) tileH;
+                const float tileMean = max(SanitizeFinite(gSource.Load(int3(tx2, ty2, 0)).r, 0.0), 0.0);
+                const float sceneLuma = max(tileMean / preExposure, 1e-8);
+                const float logLuma = clamp(log2(sceneLuma), -24.0, 24.0);
+                const float deltaEv = logLuma - referenceLogLuma;
+                float compressedLogLuma = logLuma;
+                if (deltaEv > highlightKneeEv)
+                    compressedLogLuma = referenceLogLuma + highlightKneeEv +
+                                        (deltaEv - highlightKneeEv) * highlightCompressionSlope;
+                protectedLinearSum += exp2(clamp(compressedLogLuma, -24.0, 24.0)) * pixels;
+            }
+
+            gExposureReduce[lane].w = protectedLinearSum;
+            GroupMemoryBarrierWithGroupSync();
+            [unroll] for (uint stride2 = 32u; stride2 > 0u; stride2 >>= 1u)
+            {
+                if (lane < stride2)
+                    gExposureReduce[lane].w += gExposureReduce[lane + stride2].w;
+                GroupMemoryBarrierWithGroupSync();
+            }
+
+            const float protectedAverage = gExposureReduce[0].w / allPixels;
+            if (isfinite(protectedAverage) && protectedAverage > 1e-8)
+                meteredSceneLuma = protectedAverage;
+        }
+
+        if (lane == 0u)
+        {
+            float exposure = meteredSceneLuma > 1e-8 ? 0.18 / (meteredSceneLuma * 0.82) : 1.0;
+            if (!isfinite(exposure) || exposure <= 0.0)
+                exposure = 1.0;
+            gTarget[uint2(0, 0)] = float4(exposure, 0.0, 0.0, 1.0);
+        }
+        return;
+    }
+
     if (id.x >= gWidth || id.y >= gHeight)
         return;
 

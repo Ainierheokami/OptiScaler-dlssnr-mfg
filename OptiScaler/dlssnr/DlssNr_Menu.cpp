@@ -1274,12 +1274,13 @@ void RenderMenu(Config* config, float menuResScale)
             static const char* sourceNames[] = {
                 MENU_TEXT("Paper white only", u8"\u4EC5\u4F7F\u7528\u7EB8\u767D"),
                 MENU_TEXT("The game's own exposure", u8"\u6E38\u620F\u81EA\u8EAB\u7684\u66DD\u5149"),
+                MENU_TEXT("OptiScaler automatic exposure", u8"OptiScaler \u81EA\u52A8\u66DD\u5149"),
                 MENU_TEXT("A buffer the scan found", u8"\u626B\u63CF\u627E\u5230\u7684\u7F13\u51B2\u533A")
             };
 
             int source = (int) config->DlssNrWhitePointSource.value_or_default();
 
-            if (source < 0 || source > 2)
+            if (source < 0 || source > 3)
                 source = 0;
 
             if (ImGui::Combo(MENU_TEXT("White point from", u8"\u767D\u70B9\u6765\u6E90"), &source, sourceNames,
@@ -1303,7 +1304,10 @@ void RenderMenu(Config* config, float menuResScale)
                 "\nthe upscaler. The best source there is, because it is decided"
                 "\nupstream and nothing this pass does can move it. Not every game"
                 "\nsupplies one."
-                "\n\nA buffer the scan found -- for games that compute an exposure and"
+                 "\n\nOptiScaler automatic exposure -- a GPU reduction of the original"
+                 "\nlinear-HDR frame. It is independent of the game's exposure texture"
+                 "\nand uses the resulting 1x1 value in the same frame."
+                 "\n\nA buffer the scan found -- for games that compute an exposure and"
                 "\nnever pass it on. A GUESS: candidates are matched by shape, and in"
                 "\nGTA V the best one tracks the real exposure but at its own scale,"
                 "\nwhich the anchor's ratio cancels. Needs anchoring once, and checking"
@@ -1340,7 +1344,7 @@ void RenderMenu(Config* config, float menuResScale)
                 else
                     ImGui::TextDisabled("%s", MENU_TEXT("Reading the exposure...", u8"\u6B63\u5728\u8BFB\u53D6\u66DD\u5149\u2026"));
             }
-            else if (source == 2)
+            else if (source == 3)
             {
                 // "Nothing found" and "found several, none of them moving" are different states,
                 // and this said the first for both. In GTA V the log carried eight candidates while
@@ -1428,7 +1432,7 @@ void RenderMenu(Config* config, float menuResScale)
         if (selectedAnchor >= (int) anchors.size())
             selectedAnchor = -1;
 
-        if (wpSource == 2)
+        if (wpSource == 3)
         {
             const bool editingRow = selectedAnchor >= 0 && selectedAnchor < (int) anchors.size();
 
@@ -1528,6 +1532,52 @@ void RenderMenu(Config* config, float menuResScale)
                     "\npoint and resets the trim to 1.",
                     u8"\u5BF9\u626B\u63CF\u767D\u70B9\u7684\u500D\u6570\u4FEE\u6B63\uFF0C\u7528\u4E8E\u4E24\u4E2A\u6821\u51C6\u70B9\u4E4B\u95F4\u7684\u5149\u7167\u8C03\u6574\u3002\u5148\u8C03\u5230\u753B\u9762\u6B63\u786E\uFF0C\u518D\u70B9\u51FB\u201C\u5728\u6B64\u6821\u51C6\u201D\u4FDD\u5B58\u4E3A\u65B0\u70B9\uFF0C\u5E76\u5C06\u4FEE\u6B63\u6062\u590D\u4E3A 1."));
             }
+        }
+        else if (wpSource == 2)
+        {
+            const auto ae = DlssNr::IsRunningVk() ? DlssNr::AutoExposureStatusVk()
+                                                    : DlssNr::AutoExposureStatus();
+            if (!ae.active)
+            {
+                ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                    "GPU automatic exposure is waiting for a linear-HDR frame.",
+                    u8"GPU \u81EA\u52A8\u66DD\u5149\u6B63\u5728\u7B49\u5F85\u7EBF\u6027 HDR \u5E27\u3002"));
+            }
+            else if (ae.exposure > 1e-6f)
+            {
+                const float baseWhitePoint = ae.preExposure / ae.exposure;
+                const float trim = std::clamp(config->DlssNrAutoExposureTrim.value_or_default(), 0.25f, 50.0f);
+                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                                   MENU_TEXT("Auto exposure %.5f  ->  white point %.2f",
+                                             u8"\u81EA\u52A8\u66DD\u5149 %.5f  ->  \u767D\u70B9 %.2f"),
+                                   ae.exposure, baseWhitePoint * trim);
+            }
+            else
+            {
+                ImGui::TextDisabled("%s", MENU_TEXT("Metering the frame...", u8"\u6B63\u5728\u6D4B\u91CF\u5E27\u6570\u636E\u2026"));
+            }
+
+            float trim = config->DlssNrAutoExposureTrim.value_or_default();
+            if (ImGui::SliderFloat(MENU_TEXT("Auto exposure trim", u8"\u81EA\u52A8\u66DD\u5149\u4FEE\u6B63"),
+                                   &trim, 0.25f, 50.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
+                config->DlssNrAutoExposureTrim = std::clamp(trim, 0.25f, 50.0f);
+            ResetOptionButton(MENU_TEXT("Reset##auto-exposure-trim", u8"\u91CD\u7F6E##auto-exposure-trim"),
+                              &config->DlssNrAutoExposureTrim, 5.0f);
+
+            float protection = config->DlssNrAutoExposureShadowProtection.value_or_default();
+            if (ImGui::SliderFloat(MENU_TEXT("Highlight protection", u8"\u9AD8\u5149\u4FDD\u62A4"),
+                                   &protection, 0.0f, 100.0f, "%.0f%%"))
+                config->DlssNrAutoExposureShadowProtection = std::clamp(protection, 0.0f, 100.0f);
+            ResetOptionButton(MENU_TEXT("Reset##auto-exposure-protection", u8"\u91CD\u7F6E##auto-exposure-protection"),
+                              &config->DlssNrAutoExposureShadowProtection, 100.0f);
+
+            HelpMarker(MENU_TEXT(
+                "The GPU meter averages the original linear-HDR frame, then writes a 1x1 exposure"
+                "\ntexture that Encode and Resolve read immediately. Trim is a multiplier on that"
+                "\nbase white point; highlight protection compresses bright outliers before the"
+                "\nmean is converted to exposure.",
+                u8"GPU \u6D4B\u91CF\u539F\u59CB\u7EBF\u6027 HDR \u5E27\u540E\u5199\u5165 1x1 \u66DD\u5149\u7EB9\u7406\uFF0CEncode \u548C Resolve \u5728\u540C\u4E00\u5E27\u76F4\u63A5\u8BFB\u53D6\u3002\n"
+                u8"\u4FEE\u6B63\u662F\u767D\u70B9\u500D\u6570\uFF0C\u9AD8\u5149\u4FDD\u62A4\u4F1A\u5728\u8BA1\u7B97\u524D\u538B\u7F29\u9AD8\u4EAE\u5F02\u5E38\u503C\u3002"));
         }
         else if (wpSource == 1)
         {

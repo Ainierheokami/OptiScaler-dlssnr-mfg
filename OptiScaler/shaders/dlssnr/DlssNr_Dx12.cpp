@@ -399,6 +399,16 @@ struct NrState
     ID3D12Resource* meter = nullptr;
     ID3D12Resource* meterReadback[4] = {};
 
+    // GPU automatic exposure: the 64x64 meter is reduced into this 1x1 R32_FLOAT texture and is
+    // consumed directly by the encode/resolve in the same command list. The readback ring is only
+    // for diagnostics and menu readouts; it never drives the rendered frame.
+    ID3D12Resource* autoExposure = nullptr;
+    bool autoExposureReadable = false;
+    float autoExposureValue = 0.0f;
+    float autoExposurePreExposure = 1.0f;
+    unsigned long long autoExposureFrames = 0;
+    uint32_t exposureReadbackSource = 0;
+
     // The calibration grid: what scale the game's buffer is on, measured from the untouched copy.
     // Its own surface and ring rather than sharing the meter's, because the two run at different
     // sizes -- the meter fetches one texel and this reads the whole frame.
@@ -428,7 +438,9 @@ struct NrState
     //
     // The grid is read three frames after it is written, so the flag has to travel with the slot
     // rather than being asked of the current frame.
-    bool meterExposureValid[4] = {};
+    // 0 = no value, 1 = game's ExposureTexture, 2 = OptiScaler automatic exposure.
+    uint32_t meterExposureKind[4] = {};
+    float meterExposurePreExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     unsigned int meterSlot = 0;
     unsigned long long meterFrames = 0;
 
@@ -1007,7 +1019,7 @@ void CopyMeterToReadback(ID3D12GraphicsCommandList* cmdList, ID3D12Device* devic
         return;
 
     // Travels with the grid: read back three frames from now, alongside the tiles it describes.
-    g_nr.meterExposureValid[slot] = exposureBound;
+    g_nr.meterExposureKind[slot] = exposureBound ? 1u : 0u;
 
     D3D12_TEXTURE_COPY_LOCATION src {};
     src.pResource = g_nr.meter;
@@ -1029,6 +1041,46 @@ void CopyMeterToReadback(ID3D12GraphicsCommandList* cmdList, ID3D12Device* devic
     Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     g_nr.meterFrames++;
+}
+
+void CopyAutoExposureToReadback(ID3D12GraphicsCommandList* cmdList, float preExposure)
+{
+    if (g_nr.autoExposure == nullptr)
+        return;
+
+    const unsigned int slot = (unsigned int) (g_nr.meterFrames % 4);
+    ID3D12Resource* buffer = g_nr.meterReadback[slot];
+    if (buffer == nullptr)
+        return;
+
+    g_nr.meterExposureKind[slot] = 2u;
+    g_nr.meterExposurePreExposure[slot] =
+        std::isfinite(preExposure) && preExposure > 1e-6f ? preExposure : 1.0f;
+
+    D3D12_TEXTURE_COPY_LOCATION src {};
+    src.pResource = g_nr.autoExposure;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+
+    D3D12_TEXTURE_COPY_LOCATION dst {};
+    dst.pResource = buffer;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Offset = 0;
+    dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R32_FLOAT;
+    dst.PlacedFootprint.Footprint.Width = 1;
+    dst.PlacedFootprint.Footprint.Height = 1;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    // The readback allocation is kMeterBytes and the first row is all that is copied.
+    dst.PlacedFootprint.Footprint.RowPitch = kMeterRowBytes;
+
+    Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    g_nr.meterFrames++;
+    g_nr.autoExposureFrames++;
 }
 
 // Takes the game's exposure out of tile 0 of the grid recorded three frames ago.
@@ -1165,8 +1217,13 @@ void ConsumeMeterReadback()
     //
     // When it is not believed gameExposure keeps its last good value, or stays 0 and lets
     // ResolveWhitePoint fall back to the slider, which is what a game supplying none should get.
-    if (g_nr.meterExposureValid[slot] && std::isfinite(src[0]) && src[0] > 0.0f)
+    if (g_nr.meterExposureKind[slot] == 1u && std::isfinite(src[0]) && src[0] > 0.0f)
         g_nr.gameExposure = src[0];
+    else if (g_nr.meterExposureKind[slot] == 2u && std::isfinite(src[0]) && src[0] > 0.0f)
+    {
+        g_nr.autoExposureValue = src[0];
+        g_nr.autoExposurePreExposure = g_nr.meterExposurePreExposure[slot];
+    }
 
     D3D12_RANGE nothingWritten { 0, 0 };
     buffer->Unmap(0, &nothingWritten);
@@ -1192,13 +1249,101 @@ void ConsumeMeterReadback()
 void InvalidateExposureMeter()
 {
     g_nr.gameExposure = 0.0f;
+    g_nr.autoExposureValue = 0.0f;
+    g_nr.autoExposurePreExposure = 1.0f;
 
-    for (bool& valid : g_nr.meterExposureValid)
-        valid = false;
+    for (uint32_t& kind : g_nr.meterExposureKind)
+        kind = 0u;
 
     // Re-arms the `< 4` guard in ConsumeMeterReadback, so nothing is read back until four frames
     // have genuinely been queued since this point.
     g_nr.meterFrames = 0;
+}
+
+struct ExposureTrimAnchorRuntime
+{
+    float exposure = 0.0f;
+    float trim = 1.0f;
+};
+
+std::vector<ExposureTrimAnchorRuntime> ParseExposureTrimAnchorsRuntime(const std::string& text)
+{
+    std::vector<ExposureTrimAnchorRuntime> out;
+    size_t pos = 0;
+
+    while (pos < text.size() && out.size() < 8)
+    {
+        const size_t semi = text.find(';', pos);
+        const std::string token =
+            text.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+        pos = semi == std::string::npos ? text.size() : semi + 1;
+
+        const size_t colon = token.find(':');
+        if (colon == std::string::npos)
+            continue;
+
+        try
+        {
+            const float exposure = std::stof(token.substr(0, colon));
+            const float trim = std::stof(token.substr(colon + 1));
+            if (std::isfinite(exposure) && exposure > 1e-8f && std::isfinite(trim) && trim > 0.0f)
+                out.push_back({ exposure, std::clamp(trim, 0.25f, 50.0f) });
+        }
+        catch (...)
+        {
+        }
+    }
+
+    std::sort(out.begin(), out.end(),
+              [](const ExposureTrimAnchorRuntime& a, const ExposureTrimAnchorRuntime& b)
+              { return a.exposure < b.exposure; });
+    return out;
+}
+
+float ExposureTrimForRuntime(float exposure, float fallback,
+                             const std::vector<ExposureTrimAnchorRuntime>& anchors, bool preview)
+{
+    fallback = std::clamp(fallback, 0.25f, 50.0f);
+    if (preview || anchors.empty() || !(std::isfinite(exposure) && exposure > 1e-8f))
+        return fallback;
+
+    if (anchors.size() == 1)
+        return anchors[0].trim;
+    if (exposure <= anchors.front().exposure)
+        return anchors.front().trim;
+    if (exposure >= anchors.back().exposure)
+        return anchors.back().trim;
+
+    for (size_t i = 0; i + 1 < anchors.size(); ++i)
+    {
+        const auto& a = anchors[i];
+        const auto& b = anchors[i + 1];
+        if (exposure >= a.exposure && exposure <= b.exposure && b.exposure > a.exposure * 1.000001f)
+        {
+            const float t = (std::log(exposure) - std::log(a.exposure)) /
+                            (std::log(b.exposure) - std::log(a.exposure));
+            return std::clamp(std::exp(std::log(a.trim) + t * (std::log(b.trim) - std::log(a.trim))),
+                              0.25f, 50.0f);
+        }
+    }
+
+    return anchors.back().trim;
+}
+
+void FillAutoExposureTrimConstants(DlssNrConstants& params, const Config& cfg)
+{
+    params.ExposureTrim = std::clamp(cfg.DlssNrAutoExposureTrim.value_or_default(), 0.25f, 50.0f);
+    params.ExposureTrimPreview = cfg.DlssNrAutoExposureTrimPreview.value_or_default() ? 1u : 0u;
+
+    const auto anchors =
+        ParseExposureTrimAnchorsRuntime(cfg.DlssNrAutoExposureTrimAnchors.value_or_default());
+    params.ExposureTrimAnchorCount = (uint32_t) std::min<size_t>(anchors.size(), 8);
+    float* pairs = &params.ExposureTrimAnchorExposure0;
+    for (size_t i = 0; i < params.ExposureTrimAnchorCount; ++i)
+    {
+        pairs[i * 2 + 0] = anchors[i].exposure;
+        pairs[i * 2 + 1] = anchors[i].trim;
+    }
 }
 
 // Turns what the meter saw into the divisor the encode uses, or falls back to the slider.
@@ -1244,7 +1389,7 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
     // menu. A game that hands over a real exposure has no business being driven by a buffer found by
     // its shape, and two sources fighting over one number is the class of bug worth making
     // unreachable rather than merely unlikely.
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 2)
+    if (cfg.DlssNrWhitePointSource.value_or_default() == 3)
     {
         // Multi-point: one or more calibration points the user placed, interpolated in log space by
         // the current scan value. One point is the original ratio law; more fit the buffer's actual
@@ -1274,7 +1419,24 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
         // number they arrived at. It is only what this path consumes that is limited.
         const float trim = std::clamp(cfg.DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
 
-        return std::clamp(g_nr.gamePreExposure / g_nr.gameExposure * trim, 0.01f, 4096.0f);
+        const float baseWhitePoint = g_nr.gamePreExposure / g_nr.gameExposure;
+        const auto anchors =
+            ParseExposureTrimAnchorsRuntime(cfg.DlssNrGameExposureTrimAnchors.value_or_default());
+        const float trim = ExposureTrimForRuntime(
+            baseWhitePoint, cfg.DlssNrWhitePointTrim.value_or_default(), anchors,
+            cfg.DlssNrGameExposureTrimPreview.value_or_default());
+        return std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
+    }
+
+    if (cfg.DlssNrWhitePointSource.value_or_default() == 2 && g_nr.autoExposureValue > 1e-6f)
+    {
+        const float baseWhitePoint = g_nr.autoExposurePreExposure / g_nr.autoExposureValue;
+        const auto anchors =
+            ParseExposureTrimAnchorsRuntime(cfg.DlssNrAutoExposureTrimAnchors.value_or_default());
+        const float trim = ExposureTrimForRuntime(
+            baseWhitePoint, cfg.DlssNrAutoExposureTrim.value_or_default(), anchors,
+            cfg.DlssNrAutoExposureTrimPreview.value_or_default());
+        return std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
     }
 
     // Otherwise the slider, and only the slider.
@@ -2448,6 +2610,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             LOG_INFO("DLSS-NR: white point meter up, {}x{} tiles", kDlssNrMeterGrid, kDlssNrMeterGrid);
     }
 
+    if (g_nr.autoExposure == nullptr)
+    {
+        g_nr.autoExposure = CreateScratch(device, DXGI_FORMAT_R32_FLOAT, 1, 1);
+        g_nr.autoExposureReadable = false;
+
+        if (g_nr.autoExposure == nullptr)
+            LOG_WARN("DLSS-NR: could not allocate the 1x1 auto-exposure texture");
+        else
+            LOG_INFO("DLSS-NR: GPU auto exposure is available");
+    }
+
     if (g_nr.feature == nullptr && g_nr.output != nullptr && g_nr.colorCopy != nullptr &&
         g_nr.hdrCopy != nullptr)
     {
@@ -2787,7 +2960,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // Gated on the source the menu actually writes. This read the retired WhitePointFromExposure
     // flag while consumption keyed on WhitePointSource == 1, so choosing "the game's own exposure"
     // never dispatched the meter and the white point silently fell back to the slider.
-    const bool exposureSettingOn = cfg.DlssNrWhitePointSource.value_or_default() == 1;
+    const uint32_t whitePointSource = cfg.DlssNrWhitePointSource.value_or_default();
+    const bool exposureSettingOn = whitePointSource == 1 || whitePointSource == 2;
 
     // Nothing held from before the option was switched off may survive switching it back on. See
     // InvalidateExposureMeter for what froze and why it read as a colour cast.
@@ -2833,6 +3007,60 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     g_nr.gamePreExposure = frame.PreExposure;
 
+    const bool automaticExposureSelected = whitePointSource == 2;
+    bool usingAutoExposure = false;
+
+    // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
+    // The CPU readback below is diagnostic only; Encode/Resolve consume the GPU texture directly.
+    if (automaticExposureSelected && isHdrBuffer && g_nr.meter != nullptr &&
+        g_nr.autoExposure != nullptr)
+    {
+        DlssNrConstants meterParams {};
+        meterParams.Mode = DlssNrMode_AutoExposure;
+        meterParams.Width = kDlssNrMeterGrid;
+        meterParams.Height = kDlssNrMeterGrid;
+        meterParams.ExposureSourceWidth = width;
+        meterParams.ExposureSourceHeight = height;
+        meterParams.PreExposure = frame.PreExposure;
+        meterParams.AutoExposureShadowProtection =
+            std::clamp(cfg.DlssNrAutoExposureShadowProtection.value_or_default(), 0.0f, 100.0f);
+
+        const D3D12_RESOURCE_STATES priorTargetState = targetState;
+        TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (DispatchPass(cmdList, meterParams, target, nullptr, nullptr, nullptr, nullptr,
+                         g_nr.meter, nullptr))
+        {
+            Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+            if (g_nr.autoExposureReadable)
+                Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+            DlssNrConstants exposureParams = meterParams;
+            exposureParams.Width = 1;
+            exposureParams.Height = 1;
+            if (DispatchPass(cmdList, exposureParams, g_nr.meter, nullptr, nullptr, nullptr, nullptr,
+                             g_nr.autoExposure, nullptr))
+            {
+                Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                g_nr.autoExposureReadable = true;
+                usingAutoExposure = true;
+                CopyAutoExposureToReadback(cmdList, frame.PreExposure);
+                ConsumeMeterReadback();
+            }
+            else
+            {
+                Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+        }
+        TransitionTarget(priorTargetState);
+    }
+
     float whitePoint = frame.WhitePointOverride > 0.0f ? frame.WhitePointOverride : ResolveWhitePoint(cfg, isHdrBuffer);
 
     // Zero-latency exposure (D3D12, source 1): when the game hands us a live exposure texture, the
@@ -2841,15 +3069,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // fallback the shader uses if the live sample is missing or absurd. Bound at t4 (InPrevEdit) below.
     ID3D12Resource* exposureTex = nullptr;
     uint32_t useGameExposure = 0;
+    uint32_t useExposureWhitePoint = usingAutoExposure ? 1u : 0u;
     float exposurePreMul = 0.0f;
 
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 1 && frame.ExposureTexture != nullptr)
+    if (whitePointSource == 1 && frame.ExposureTexture != nullptr)
     {
         exposureTex = (ID3D12Resource*) frame.ExposureTexture;
         useGameExposure = 1;
         const float trim = std::clamp(cfg.DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
         exposurePreMul = g_nr.gamePreExposure * trim;
     }
+
+    if (usingAutoExposure)
+        exposureTex = g_nr.autoExposure;
 
     // Frame hold. Freeze the encode's input so a live setting change re-renders the same frame. This
     // is self-contained on purpose: it copies the output aside on hold-on and copies it BACK over the
@@ -2926,6 +3158,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     encodeParams.WhitePoint = whitePoint;
     encodeParams.UseGameExposure = useGameExposure;
     encodeParams.ExposurePreMul = exposurePreMul;
+    encodeParams.PreExposure = frame.PreExposure;
+    encodeParams.AutoExposureShadowProtection =
+        std::clamp(cfg.DlssNrAutoExposureShadowProtection.value_or_default(), 0.0f, 100.0f);
+    FillAutoExposureTrimConstants(encodeParams, cfg);
+    encodeParams.UseExposureWhitePoint = useExposureWhitePoint;
     encodeParams.ReversibleMode = cfg.DlssNrReversibleMode.value_or_default();
     // Match only takes effect once a fit exists; until then the table is empty and the shader would
     // read a curve of zeros, so it falls back to the plain proxy.
@@ -3279,6 +3516,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         resolveParams.WhitePoint = whitePoint;
         resolveParams.UseGameExposure = useGameExposure;
         resolveParams.ExposurePreMul = exposurePreMul;
+        resolveParams.PreExposure = frame.PreExposure;
+        resolveParams.AutoExposureShadowProtection =
+            std::clamp(cfg.DlssNrAutoExposureShadowProtection.value_or_default(), 0.0f, 100.0f);
+        FillAutoExposureTrimConstants(resolveParams, cfg);
+        resolveParams.UseExposureWhitePoint = useExposureWhitePoint;
         resolveParams.Width = width;
         resolveParams.Height = height;
         resolveParams.TransferStrength = cfg.DlssNrTransferStrength.value_or_default();
@@ -4475,6 +4717,16 @@ ExposureStatus GameExposureStatus()
     return s;
 }
 
+AutoExposureStatus AutoExposureStatus()
+{
+    AutoExposureStatus s {};
+    s.seenFrames = g_nr.autoExposureFrames;
+    s.active = g_nr.autoExposureReadable;
+    s.exposure = g_nr.autoExposureValue;
+    s.preExposure = g_nr.autoExposurePreExposure;
+    return s;
+}
+
 std::optional<double> LastGpuTime() { return g_lastGpuTime; }
 
 
@@ -4624,6 +4876,17 @@ void Shutdown()
         g_nr.meter = nullptr;
     }
 
+    if (g_nr.autoExposure != nullptr)
+    {
+        g_nr.autoExposure->Release();
+        g_nr.autoExposure = nullptr;
+    }
+    g_nr.autoExposureReadable = false;
+    g_nr.autoExposureValue = 0.0f;
+    g_nr.autoExposurePreExposure = 1.0f;
+    g_nr.autoExposureFrames = 0;
+    g_nr.exposureReadbackSource = 0;
+
     if (g_nr.calib != nullptr)
     {
         g_nr.calib->Release();
@@ -4660,8 +4923,8 @@ void Shutdown()
     // transition within the same scene, and dropping to the slider for a few frames would be the
     // flicker the held value exists to prevent. The user switching the option off is the case where
     // the held value has to go, and that is handled at the edge in Dispatch.
-    for (bool& valid : g_nr.meterExposureValid)
-        valid = false;
+    for (uint32_t& kind : g_nr.meterExposureKind)
+        kind = 0u;
 
     g_nr.meterFrames = 0;
 

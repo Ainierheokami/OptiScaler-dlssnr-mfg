@@ -35,6 +35,8 @@ class Config;
 namespace DlssNr
 {
 
+struct AutoExposureStatus;
+
 // Runs the model over what the upscaler just wrote, on the same command buffer.
 //
 // Everything Vulkan needs that D3D12 does not is passed rather than looked up: the device handles
@@ -80,6 +82,8 @@ std::optional<double> LastGpuTimeVk();
 // binding the game's image means naming a layout this side cannot know. For the menu, and to settle
 // whether reading it is worth the risk on any real Vulkan game.
 bool ExposureOfferedVk();
+
+AutoExposureStatus AutoExposureStatusVk();
 
 void ShutdownVk(bool deviceAlive = true);
 
