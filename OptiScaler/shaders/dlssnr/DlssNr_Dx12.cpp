@@ -1417,8 +1417,6 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
         //
         // Their value is left in the config untouched, so switching back to manual restores the
         // number they arrived at. It is only what this path consumes that is limited.
-        const float trim = std::clamp(cfg.DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
-
         const float baseWhitePoint = g_nr.gamePreExposure / g_nr.gameExposure;
         const auto anchors =
             ParseExposureTrimAnchorsRuntime(cfg.DlssNrGameExposureTrimAnchors.value_or_default());
@@ -2963,6 +2961,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const uint32_t whitePointSource = cfg.DlssNrWhitePointSource.value_or_default();
     const bool exposureSettingOn = whitePointSource == 1 || whitePointSource == 2;
 
+    // The readback ring carries values from either automatic source. A source switch must discard
+    // entries queued for the previous source, otherwise the first frames of the new mode can consume
+    // an old game-exposure or auto-exposure sample as if it belonged to the current mode.
+    if (whitePointSource != g_nr.exposureReadbackSource)
+    {
+        g_nr.exposureReadbackSource = whitePointSource;
+        InvalidateExposureMeter();
+    }
+
     // Nothing held from before the option was switched off may survive switching it back on. See
     // InvalidateExposureMeter for what froze and why it read as a colour cast.
     if (exposureSettingOn && !g_nr.exposureSettingWasOn)
@@ -3056,6 +3063,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             {
                 Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                // Stage 2 may have transitioned the result to UAV before failing. Keep the state
+                // tracker aligned with the actual resource for the next attempt.
+                g_nr.autoExposureReadable = false;
             }
         }
         TransitionTarget(priorTargetState);
@@ -4717,7 +4727,7 @@ ExposureStatus GameExposureStatus()
     return s;
 }
 
-AutoExposureStatus AutoExposureStatus()
+AutoExposureStatus GetAutoExposureStatus()
 {
     AutoExposureStatus s {};
     s.seenFrames = g_nr.autoExposureFrames;
@@ -4886,6 +4896,7 @@ void Shutdown()
     g_nr.autoExposurePreExposure = 1.0f;
     g_nr.autoExposureFrames = 0;
     g_nr.exposureReadbackSource = 0;
+    g_nr.exposureSettingWasOn = false;
 
     if (g_nr.calib != nullptr)
     {

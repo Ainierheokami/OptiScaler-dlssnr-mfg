@@ -743,7 +743,7 @@ unsigned int ActivePassesVk() { return g_vk.activePasses; }
 
 bool ExposureOfferedVk() { return g_vk.exposureOffered; }
 
-AutoExposureStatus AutoExposureStatusVk()
+AutoExposureStatus GetAutoExposureStatusVk()
 {
     AutoExposureStatus s {};
     s.seenFrames = g_vk.autoExposureFrames;

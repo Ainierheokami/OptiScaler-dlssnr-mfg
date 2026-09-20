@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 
 #include <shaders/dlssnr/DlssNr_Common.h>
+#include "DlssNrFeature_Dx12.h"
 
 #include <optional>
 #include <nvsdk_ngx.h>
@@ -34,8 +35,6 @@ class Config;
 
 namespace DlssNr
 {
-
-struct AutoExposureStatus;
 
 // Runs the model over what the upscaler just wrote, on the same command buffer.
 //
@@ -83,7 +82,7 @@ std::optional<double> LastGpuTimeVk();
 // whether reading it is worth the risk on any real Vulkan game.
 bool ExposureOfferedVk();
 
-AutoExposureStatus AutoExposureStatusVk();
+AutoExposureStatus GetAutoExposureStatusVk();
 
 void ShutdownVk(bool deviceAlive = true);
 

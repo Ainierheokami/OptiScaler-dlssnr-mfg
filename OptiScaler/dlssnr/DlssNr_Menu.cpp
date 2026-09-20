@@ -196,6 +196,12 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrUseProxy = false;
     config->DlssNrScanExposure = false;
     config->DlssNrWhitePointSource = 1u;
+    config->DlssNrAutoExposureTrim = 5.0f;
+    config->DlssNrAutoExposureShadowProtection = 100.0f;
+    config->DlssNrGameExposureTrimAnchors = std::string {};
+    config->DlssNrAutoExposureTrimAnchors = std::string {};
+    config->DlssNrGameExposureTrimPreview = false;
+    config->DlssNrAutoExposureTrimPreview = false;
     config->DlssNrScanMeter = false;
     config->DlssNrScanAnchorValue = 0.0f;
     config->DlssNrScanAnchorWhitePoint = 0.0f;
@@ -1535,8 +1541,8 @@ void RenderMenu(Config* config, float menuResScale)
         }
         else if (wpSource == 2)
         {
-            const auto ae = DlssNr::IsRunningVk() ? DlssNr::AutoExposureStatusVk()
-                                                    : DlssNr::AutoExposureStatus();
+            const auto ae = DlssNr::IsRunningVk() ? DlssNr::GetAutoExposureStatusVk()
+                                                    : DlssNr::GetAutoExposureStatus();
             if (!ae.active)
             {
                 ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
@@ -1715,7 +1721,7 @@ void RenderMenu(Config* config, float menuResScale)
                 // cannot light up.
                 bool meter = config->DlssNrScanMeter.value_or_default();
 
-                if (config->DlssNrWhitePointSource.value_or_default() == 2)
+                if (config->DlssNrWhitePointSource.value_or_default() == 3)
                 {
                     if (ImGui::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
                                         &meter))
@@ -1750,7 +1756,7 @@ void RenderMenu(Config* config, float menuResScale)
                 float low = 0.0f, high = 0.0f;
                 const float live = DlssNr::ExposureScan::BestValue(&which, &low, &high);
 
-                const bool isSource = config->DlssNrWhitePointSource.value_or_default() == 2;
+                const bool isSource = config->DlssNrWhitePointSource.value_or_default() == 3;
 
                 // Anchor captures (currentScan, currentPaperWhite) and ADDS a row -- it does not
                 // replace. One row is the old single-anchor ratio law; add a second in different
