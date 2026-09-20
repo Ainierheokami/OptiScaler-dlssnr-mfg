@@ -423,6 +423,10 @@ FodyWeavers.xsd
 !external/streamline_bin/*.dll
 !OptiScaler/dlssg_sm86/*.dll
 
+# Streamline 2.14 and DLSS 310.9 redistributables used by the optional test package.
+!dist/nvngx/*.dll
+!dist/streamline/*.dll
+
 # Fortran module files
 *.mod
 *.smod

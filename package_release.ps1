@@ -6,7 +6,8 @@
 # refuses anything not on it.
 #
 # What is deliberately NOT here: nvngx_dlssnr.dll. That is NVIDIA's, it is not ours to redistribute,
-# and the user supplies their own copy per game folder. Only the ~108 KB forwarder ships.
+# and the user supplies their own copy per game folder. The small forwarder and the optional checked-in
+# DLSS/Streamline compatibility runtimes are shipped separately.
 
 param(
     [string]$Version = "v0.1.0-dlssnr-mfg",
@@ -63,6 +64,32 @@ if (-not $SkipBuild) {
 $src = "$root\x64\Release\a"
 if (-not (Test-Path -LiteralPath $src)) { throw "Build staging directory was not found: $src" }
 
+# The normal build output contains the checked-in development runtimes from external/. The test
+# package deliberately overlays the newer upstream set from dist/ so a game can exercise the loader
+# and Streamline compatibility changes without modifying its own files. Keep this list explicit:
+# missing one is a packaging error, and an unrelated DLL cannot silently slip into the archive.
+$runtimeFiles = @(
+    @{ Source = "$root\dist\nvngx\nvngx_dlss.dll"; Destination = "$stage\OptiScaler\nvngx_dlss.dll" },
+    @{ Source = "$root\dist\nvngx\nvngx_dlssd.dll"; Destination = "$stage\OptiScaler\nvngx_dlssd.dll" },
+    @{ Source = "$root\dist\nvngx\nvngx_dlssg.dll"; Destination = "$stage\OptiScaler\nvngx_dlssg.dll" },
+    @{ Source = "$root\dist\nvngx\nvngx_dlssg.dll"; Destination = "$stage\OptiScaler\streamline\nvngx_dlssg.dll" },
+    @{ Source = "$root\dist\streamline\sl.common.dll"; Destination = "$stage\OptiScaler\streamline\sl.common.dll" },
+    @{ Source = "$root\dist\streamline\sl.deepdvc.dll"; Destination = "$stage\OptiScaler\streamline\sl.deepdvc.dll" },
+    @{ Source = "$root\dist\streamline\sl.dlss.dll"; Destination = "$stage\OptiScaler\streamline\sl.dlss.dll" },
+    @{ Source = "$root\dist\streamline\sl.dlss_d.dll"; Destination = "$stage\OptiScaler\streamline\sl.dlss_d.dll" },
+    @{ Source = "$root\dist\streamline\sl.dlss_g.dll"; Destination = "$stage\OptiScaler\streamline\sl.dlss_g.dll" },
+    @{ Source = "$root\dist\streamline\sl.dlss_nr.dll"; Destination = "$stage\OptiScaler\streamline\sl.dlss_nr.dll" },
+    @{ Source = "$root\dist\streamline\sl.interposer.dll"; Destination = "$stage\OptiScaler\streamline\sl.interposer.dll" },
+    @{ Source = "$root\dist\streamline\sl.nis.dll"; Destination = "$stage\OptiScaler\streamline\sl.nis.dll" },
+    @{ Source = "$root\dist\streamline\sl.pcl.dll"; Destination = "$stage\OptiScaler\streamline\sl.pcl.dll" },
+    @{ Source = "$root\dist\streamline\sl.reflex.dll"; Destination = "$stage\OptiScaler\streamline\sl.reflex.dll" }
+)
+$runtimeLicenses = @(
+    "nis.license.txt",
+    "nvngx_dlss.license.txt",
+    "reflex.license.txt"
+)
+
 # The forwarder is taken from its own build output, not from the shared folder. The solution build
 # does not reliably rebuild it, and a stale one here would ship silently.
 #
@@ -115,6 +142,25 @@ foreach ($d in @("Licenses", "OptiScaler")) {
 
 Copy-Item $forwarder "$stage\nvngx.dll_dlssnr.dll" -Force
 Copy-Item -LiteralPath "$root\docs" -Destination "$stage\docs" -Recurse -Force
+
+foreach ($runtime in $runtimeFiles) {
+    if (-not (Test-Path -LiteralPath $runtime.Source)) {
+        throw "Required runtime file is missing: $($runtime.Source)"
+    }
+    $destinationDir = Split-Path -Parent $runtime.Destination
+    New-Item -ItemType Directory -Force -Path $destinationDir | Out-Null
+    Copy-Item -LiteralPath $runtime.Source -Destination $runtime.Destination -Force
+    $runtimeHash = (Get-FileHash -LiteralPath $runtime.Source -Algorithm SHA256).Hash
+    Write-Host ("runtime: {0} ({1:N0} bytes, SHA-256 {2})" -f (Split-Path -Leaf $runtime.Destination), (Get-Item -LiteralPath $runtime.Source).Length, $runtimeHash)
+}
+
+foreach ($license in $runtimeLicenses) {
+    $licenseSource = "$root\dist\streamline\$license"
+    if (-not (Test-Path -LiteralPath $licenseSource)) {
+        throw "Required runtime license is missing: $licenseSource"
+    }
+    Copy-Item -LiteralPath $licenseSource -Destination "$stage\OptiScaler\streamline\$license" -Force
+}
 
 # Logging on, in the release only.
 #
