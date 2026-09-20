@@ -17,13 +17,14 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Table of Contents
 
-**1.** [**About**](#about)  
-**2.** [**How it works?**](#how-it-works)  
-**3.** [**Supported APIs and Upscalers**](#which-apis-and-upscalers-are-supported)  
-**4.** [**Installation**](#installation)  
-**5.** [**Known Issues**](#known-issues)  
-**6.** [**Compilation and Credits**](#compilation)  
-**7.** [**Wiki**](https://github.com/optiscaler/OptiScaler/wiki)
+**1.** [**About**](#about)<br />
+**2.** [**How it works?**](#how-it-works)<br />
+**3.** [**Heokami versioning and integration ledger**](#heokami-versioning-and-integration-ledger)<br />
+**4.** [**Supported APIs and Upscalers**](#which-apis-and-upscalers-are-supported)<br />
+**5.** [**Installation**](#installation)<br />
+**6.** [**Known Issues**](#known-issues)<br />
+**7.** [**Compilation and Credits**](#compilation)<br />
+**8.** [**Wiki**](https://github.com/optiscaler/OptiScaler/wiki)
 
 <br />
 
@@ -53,6 +54,41 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 - Since v0.7.8, OptiScaler is now automatically applying certain game patches for a better out-of-the-box experience
 - This integration keeps Intel XeFG and standalone FSR Frame Generation as explicit outputs.
 - For a detailed list of all features, check [Features](Features.md)
+
+
+## Heokami versioning and integration ledger
+
+The current integration package is **`heokami-001`**. Future delivered integration
+milestones increment this namespace (`heokami-002`, `heokami-003`, ...); upstream
+OptiScaler release numbers are not reused as this project's package version.
+
+`OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
+identifier** used when initializing the upstream API and by the upstream release
+checker. It is deliberately separate from the user-facing Heokami version. The
+window title, log banner, Windows product string, CI artifacts and release archive
+names use `HEOKAMI_VERSION_STR` instead.
+
+This table is the integration ledger for work adopted from elsewhere. Commit IDs
+are kept so a future maintainer can inspect the exact local merge or port with
+`git show`; code or assets with additional license obligations are also listed in
+`NOTICE.md` and `THIRD_PARTY_NOTICES.md`.
+
+| Source | Adopted work | Trace kept in this repository |
+| --- | --- | --- |
+| [OptiScaler](https://github.com/optiscaler/OptiScaler) | Core middleware, NGX/Streamline/FFX interfaces, menu and compatibility baseline | Upstream compatibility ports `bd6407d`, `f6bba06`, `1ec11b8`, `7168655`, `42dc02a`, `b0dd6b0`, `04bf0b0`, `d817d5b`; local ports `6c455193`, `68d39e23`, `fafefa39`, `e4fd0f48`, `df699ee5` |
+| [Dagherbou/OptiScaler_DLSSNR](https://github.com/Dagherbou/OptiScaler_DLSSNR) and [wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass) | DLSS Neural Rendering forwarder, DX12/Vulkan/D3D11 bridge architecture, multipass routing, exposure tools and precompiled shaders | Integration merge `c9a64726`; full architecture merge `fd3023ad`; exposure and Vulkan follow-ups `e67e2dfb`, `59855487`, `b5b0d7bc`, `f8dab565`, `6e3b3fa2`. The source project's reviewed PR trail is retained in history, including PRs [#2](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/2), [#8](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/8), [#11](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/11), [#13](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/13), [#17](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/17) and [#26](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/26). |
+| [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG) | Ada/Turing/Ampere MFG unlock flow, Streamline presentation path, kernel loader and unified menu | Combined at `c9a64726` and `fd3023ad`; the verified-kernel and hybrid-status work is traceable to [PR #23](https://github.com/evairx/OptiScaler-MFG/pull/23) and [PR #28](https://github.com/evairx/OptiScaler-MFG/pull/28). |
+| [y4my4my4m/OptiScaler_DLSSNR_Multipass_MFG](https://github.com/y4my4my4m/OptiScaler_DLSSNR_Multipass_MFG) | GPLv3 MFG kernel scanning, in-place retargeting and conservative provider flow used as the native unlock foundation | `OptiScaler/framegen/dlssg/MfgUnlock.cpp` and `.h` record the source tag `v4` / `7b7220bb`; the integration merge is `fd3023ad`. |
+| [MFGAdaUnlock-RenoDx](https://github.com/mavismmg/MFGAdaUnlock-RenoDx) | MIT-licensed Ada midpoint fallback and 1.0 boundary-artifact mitigation technique | Ported and guarded in `31ff8869`, with Blackwell retargeting and payload hardening in `65abeeb5` and `e6837921`; full MIT text is in `THIRD_PARTY_NOTICES.md`. |
+| [Coldwood1026/dlssg_for_sm75](https://github.com/Coldwood1026/dlssg_for_sm75) | SM75/SM86 CUDA re-host assets for the RTX 20/30 fallback runtime | Pinned source commit `c60c2aa363c7e66a523122aa5cec9c884658ad5f` and the corresponding license/source note are in `OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt`. |
+| sdli1995 0.3.x native sidecar | Optional hash-pinned native 6X provider for the Ampere/Turing path | Added by `e1c88ca0`; accepted hashes `3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d` (310.9/6X) and `a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d` (310.1/4X). The binary is user-supplied, loaded as-is, not patched or redistributed, and no public source URL is claimed without a verifiable provenance record. |
+| [RenoDX](https://github.com/clshortfuse/renodx) | DLSS-NR colour composition: luminance-ratio upgrade, OkLab hue correction, neutral-axis gamut compression and blend model | Reimplemented in `OptiScaler/shaders/dlssnr/precompile/dlssnr.hlsl`; attribution and MIT text are in `Licenses/RenoDX_ATTRIBUTION.txt`. |
+| NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | Proprietary NGX/DLSS and Streamline runtime contracts and presentation behavior | Runtime binaries remain separately identified in `dist/` and their license files; NVIDIA binaries are not relicensed by this project. |
+| AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
+
+The ledger covers integration-specific reuse. Ordinary vendored libraries such as
+Dear ImGui, FreeType, Detours and JSON for Modern C++ retain their own upstream
+notices; see the repository's license files before redistributing a build.
 
 
 > [!IMPORTANT]
