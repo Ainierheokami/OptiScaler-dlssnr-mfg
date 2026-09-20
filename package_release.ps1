@@ -10,7 +10,7 @@
 # DLSS/Streamline compatibility runtimes are shipped separately.
 
 param(
-    [string]$Version = "v0.1.0-dlssnr-mfg",
+    [string]$Version = "",
     [switch]$SkipBuild,
     [switch]$Force
 )
@@ -21,6 +21,15 @@ $ErrorActionPreference = "Stop"
 # than one now -- the experiment runs in a git worktree beside the main tree, and a hardcoded root
 # silently packages the other one's build output while reporting success.
 $root = Split-Path -Parent $PSCommandPath
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $resourceFile = Join-Path $root "OptiScaler\resource.h"
+    $versionMatch = Select-String -Path $resourceFile -Pattern '^\s*#define\s+OPTI_VERSION\s+"([^"]+)"' |
+        Select-Object -First 1
+    if (-not $versionMatch) {
+        throw "Could not read OPTI_VERSION from $resourceFile. Pass -Version explicitly."
+    }
+    $Version = "v$($versionMatch.Matches[0].Groups[1].Value)"
+}
 if ($Version -notmatch '^[A-Za-z0-9._-]+$') {
     throw "Version must contain only letters, numbers, dots, underscores or hyphens."
 }
