@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-002`**. Future delivered integration
-milestones increment this namespace (`heokami-002`, `heokami-003`, ...); upstream
+The current integration package is **`heokami-003`**. Future delivered integration
+milestones increment this namespace (`heokami-003`, `heokami-004`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-003` (2026-09-21, timestamp to be recorded after the verified commit): made the drag-and-drop Pipeline editor the primary UI, moved duplicate fixed placement/pass controls into collapsed compatibility inspectors, and kept legacy INI preset hints available without crowding the live layer editor.
 - `heokami-002` (`d443d6e0`, 2026-09-21): added a drag-and-drop pipeline editor for the supported NR/SR-RR/FG chains and a synchronized three-layer NR stack editor. The persisted `DlssNr.PassOrder` mapping is consumed by both DX12 and native Vulkan, so layer reordering changes execution rather than only the display order.
 
 The ledger covers integration-specific reuse. Ordinary vendored libraries such as

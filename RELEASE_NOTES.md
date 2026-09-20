@@ -1,6 +1,11 @@
-# OptiScaler-dlssnr-mfg heokami-002 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-003 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-002)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-003)**! 🚀 🎮
+
+### 🧩 What's New in heokami-003:
+- **Primary dynamic UI**: the draggable `SR/RR`, `NR`, and `FG` pipeline editor is now the default control surface.
+- **Compatibility inspectors**: legacy placement and per-pass controls are collapsed by default, while INI preset hints remain available for audits and keyboard-driven workflows.
+- **Documentation**: installation guidance now points to the live NR layer cards and records the compatibility path.
 
 ### 🧩 What's New in heokami-002:
 - **Dynamic DLSS-NR pipeline editor**: drag the supported `NR -> SR/RR -> FG`,

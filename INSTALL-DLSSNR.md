@@ -134,10 +134,11 @@ an override is set.
 
 ## Individual pass controls
 
-Under **DLSS Neural Rendering → Model passes**, expand Pass 1, Pass 2, or Pass 3. Each contains
-Style, Intensity, Local structure, Local tone, Skin structure, and Auto skin mask. Sliders commit
-when released to avoid rebuilding the model on every movement. Set the model pass count to 2 or 3
-to activate later passes; editing inactive passes prepares their settings without running them.
+Use the **NR layer stack** cards in the Pipeline editor to expand Pass 1, Pass 2, or Pass 3. Each
+card contains Style, Intensity, Local structure, Local tone, Skin structure, and Auto skin mask.
+Sliders commit when released to avoid rebuilding the model on every movement. Use **+ NR layer**
+to activate a second or third layer; removing a layer leaves the stored profile available for later
+reuse without running it.
 
 Later passes inherit pass 1 unless overridden, except Local tone, which defaults to 0 to preserve
 the earlier build's appearance. Reset on a later-pass slider clears its override. Intensity,
@@ -148,9 +149,10 @@ Use `auto` for the default behavior. Styles retain `Pass2Style` / `Pass3Style`.
 
 These controls apply to D3D12 multipass and its bridges, and to native Vulkan multipass where the
 requested layer count can be created successfully. The driver-proxy backend remains single-pass.
-Preset hints are still transmitted
-at model creation, but a changed hint is not proof of a changed model. They are preserved under
-**Advanced preset hints (effect unverified)** and in the INI for compatibility.
+Preset hints are still transmitted at model creation, but a changed hint is not proof of a changed
+model. They remain available under **Compatibility inspector (legacy model profiles)** in the menu
+and in the INI for compatibility. The older fixed pass controls are intentionally kept there as an
+audit path; the draggable layer cards are the primary editor.
 
 ## Padded DLSS input sizes
 

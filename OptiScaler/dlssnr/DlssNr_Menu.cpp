@@ -849,6 +849,12 @@ void RenderMenu(Config* config, float menuResScale)
             }
         }
 
+        if (ImGui::TreeNode(MENU_TEXT("Compatibility inspector (legacy placement)",
+                                      u8"\u517c\u5bb9\u6027\u68c0\u67e5\u5668\uff08\u65e7\u7248\u4f4d\u7f6e\u63a7\u5236\uff09")))
+        {
+        ImGui::TextWrapped("%s", MENU_TEXT(
+            "The drag editor above is the primary control. This inspector keeps the older INI-style controls for keyboard users and compatibility checks.",
+            u8"\u4e0a\u65b9\u7684\u62d6\u653e\u7f16\u8f91\u5668\u662f\u4e3b\u8981\u5165\u53e3\u3002\u6b64\u68c0\u67e5\u5668\u4fdd\u7559\u65e7\u7248 INI \u98ce\u683c\u63a7\u5236\uff0c\u65b9\u4fbf\u952e\u76d8\u7528\u6237\u548c\u517c\u5bb9\u6027\u68c0\u67e5\u3002"));
         int pipelineChoice = beforeSrConfigured ? 0 : (afterFgConfigured ? 2 : 1);
         const char* pipelineChoices[] = {
             MENU_TEXT("NR -> SR/RR -> FG", u8"NR \u2192 SR/RR \u2192 FG"),
@@ -931,6 +937,8 @@ void RenderMenu(Config* config, float menuResScale)
                               &config->DlssNrFgPlacement, DlssNrStagePlacement::Before);
             HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
                                  u8"FG \u540E\u5904\u7406\u662F\u771F\u6B63 Present \u524D\u7684\u6700\u540E\u4E00\u6B65\uFF0C\u4EC5\u652F\u6301\u539F\u751F DX12\u3002\u5176\u4ED6 API \u4F1A\u56DE\u9000\u5230 FG \u524D\u5904\u7406\u3002"));
+        }
+        ImGui::TreePop();
         }
         ImGui::TreePop();
         }
@@ -1595,6 +1603,12 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u66FF\u6362\u6A21\u5F0F\u4F1A\u7ECF\u8FC7\u7CBE\u786E\u9006\u53D8\u76F4\u63A5\u8F93\u51FA\u6A21\u578B\uFF0C\u8FD0\u52A8\u4E2D\u53EF\u80FD\u95EA\u70C1\uFF0C\u66F4\u9002\u5408\u53C2\u8003\u3002"
             u8"\n\n\u6DF7\u5408\u66FF\u6362\u5728\u4E2D\u95F4\u8C03\u4FDD\u6301\u7A33\u5B9A\uFF0C\u95EA\u70C1\u4E3B\u8981\u9650\u5236\u5728\u771F\u6B63\u7684\u9AD8\u5149\u533A\u3002"));
 
+        if (ImGui::TreeNode(MENU_TEXT("Compatibility inspector (legacy model profiles)",
+                                      u8"\u517c\u5bb9\u6027\u68c0\u67e5\u5668\uff08\u65e7\u7248\u6a21\u578b\u914d\u7f6e\uff09")))
+        {
+        ImGui::TextWrapped("%s", MENU_TEXT(
+            "The draggable NR layer cards above are the primary editor. Expand this inspector only when you need to audit legacy per-pass values or preset hints kept for INI compatibility.",
+            u8"\u4e0a\u65b9\u53ef\u62d6\u52a8\u7684 NR \u5c42\u5361\u7247\u662f\u4e3b\u8981\u7f16\u8f91\u5668\u3002\u4ec5\u5728\u9700\u8981\u68c0\u67e5\u65e7\u7248\u6bcf\u5c42\u503c\u6216\u4e3a INI \u517c\u5bb9\u4fdd\u7559\u7684\u9884\u8bbe\u63d0\u793a\u65f6\u5c55\u5f00\u6b64\u68c0\u67e5\u5668\u3002"));
         ImGui::SeparatorText(MENU_TEXT("Model passes", u8"\u6A21\u578B\u6B21\u6570"));
         ImGui::TextWrapped("%s", MENU_TEXT("Each pass has its own style and model strengths. Changes apply when you release a slider.",
                                            u8"\u6BCF\u4E2A\u6B21\u6570\u90FD\u6709\u81EA\u5DF1\u7684\u98CE\u683C\u548C\u6A21\u578B\u5F3A\u5EA6\u3002\u677E\u5F00\u6ED1\u5757\u540E\u624D\u5E94\u7528\u53D8\u66F4\u3002"));
@@ -1716,6 +1730,8 @@ void RenderMenu(Config* config, float menuResScale)
         }
         ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to DX12 and native Vulkan. Vulkan creates independent temporal histories and waits for GPU creation completion. The driver-proxy backend remains single-pass.",
             u8"\u6bcf\u6b21\u8986\u76d6\u9002\u7528\u4e8e DX12 \u548c\u539f\u751f Vulkan\u3002Vulkan \u4f7f\u7528\u72ec\u7acb\u65f6\u5e8f\u5386\u53f2\uff0c\u7b49\u5f85 GPU \u5b8c\u6210\u521b\u5efa\u540e\u542f\u7528\u3002\u9a71\u52a8\u4ee3\u7406\u540e\u7aef\u4ecd\u4e3a\u5355\u6b21\u6570\u3002"));
+        ImGui::TreePop();
+        }
 
         ImGui::SeparatorText(MENU_TEXT("Colour", u8"\u989C\u8272"));
 
