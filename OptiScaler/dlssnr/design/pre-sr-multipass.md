@@ -8,6 +8,8 @@ This experimental branch adds two opt-in controls to the `[DlssNr]` section:
   `RunBeforeSR` now applies to combined RR+SR too — see "Across-RR residual" below for why the
   naive combination is weak and what `ResidualAcrossRR` does about it.
 - `Passes=N` selects one to three sequential model layers. The default is `1`.
+- `PassOrder=1,2,3` maps the stored Pass 1/2/3 identities onto those sequential evaluations. The
+  default preserves the legacy order; the in-game layer editor may persist another permutation.
 - `Pass2Preset`, `Pass2Style`, `Pass3Preset`, and `Pass3Style` optionally select a different built-in
   profile for later layers. `auto` inherits pass 1. These are profiles inside one model runtime, not
   separate model DLLs.
@@ -26,6 +28,9 @@ passes inherit those values unless their override is set. Changing an active lay
 whole generation for deferred release and rebuilds it through the same one-feature-per-submission
 sequence. Changing an inactive layer does not disturb pass 1; its profile is read when that layer is
 later enabled.
+
+The order is resolved before the tuning comparison on both backends. A drag therefore changes which
+stored layer is created/evaluated at each sequential position; it is not a presentation-only reorder.
 
 The frame is encoded once. Its base proxy remains immutable while model answers ping-pong through two
 same-format, same-size resources:

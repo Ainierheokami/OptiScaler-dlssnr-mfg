@@ -58,6 +58,9 @@ SRPlacement=1
 ; 0 = NR before FG (default), 1 = NR after FG (native DX12 only)
 FGPlacement=0
 Passes=1
+; Optional stable NR layer order. The editor also writes this key when layers are dragged.
+; 1,2,3 is the legacy order; values are the stored Pass 1/2/3 identities, not stage numbers.
+PassOrder=1,2,3
 WorkingScale=1.0
 ; Optional: hold DLSS-NR colour close to the game's frame while keeping luminance/detail.
 ChromaGuard=1.01
@@ -75,14 +78,14 @@ run before Super Resolution. The supported chains are:
 |---:|---:|---|
 | 0 | 0 | Original -> NR -> SR/RR -> FG |
 | 1 | 0 | Original -> SR/RR -> NR -> FG |
-| 0 | 1 | Original -> NR -> SR/RR -> FG -> NR |
+| 0 | 1 | Rejected and migrated to `FGPlacement=0` for stability |
 | 1 | 1 | Original -> SR/RR -> FG -> NR |
 
 `FGPlacement=1` is applied in the FG provider's swap-chain Present seam, after the provider has
 submitted its generated frame and before the real Present call. It currently works only for native
 DirectX 12. Native Vulkan and D3D11/Vulkan-to-D3D12 bridge paths automatically fall back to the
 before-FG position and show that fallback in the menu. Selecting both `SRPlacement=0` and
-`FGPlacement=1` intentionally runs two NR passes: one before SR and one after FG.
+`FGPlacement=1` is rejected and migrated to the stable pre-SR/before-FG chain.
 
 If you are reusing an INI from the y4my4my4m build, its `PreUpscale=true` key is also accepted when
 `SRPlacement` is left at `auto` or omitted. The legacy `RunBeforeSR=true` key is still accepted and
@@ -119,6 +122,16 @@ OptiScaler into pass-through mode, which means no menu and no Neural Rendering.
 Do not install the RenoDX DLSS add-on merely to obtain its compatibility runtime. This OptiScaler
 fork drives `nvngx_dlssnr.dll` itself, and two Neural Rendering injectors can conflict.
 
+## Dynamic pipeline and layer controls
+
+The in-game **Pipeline editor** presents `SR/RR`, `NR`, and `FG` as draggable stages. It accepts
+the three execution paths listed above and rejects permutations that the renderer cannot safely
+provide. The **NR layer stack** can add or remove up to three sequential model layers. Dragging a
+layer updates `DlssNr.PassOrder`, and both DX12 and native Vulkan use that order when creating and
+evaluating the model features. Each layer card exposes its own Style, Intensity, Local structure,
+Local tone, Skin structure, and Auto skin mask controls; later stored layers inherit pass 1 until
+an override is set.
+
 ## Individual pass controls
 
 Under **DLSS Neural Rendering → Model passes**, expand Pass 1, Pass 2, or Pass 3. Each contains
@@ -133,8 +146,9 @@ following local structure. The corresponding INI keys are `Pass2Intensity`, `Pas
 `Pass2LocalTone`, `Pass2SkinStructure`, and `Pass2AutoMask`, with matching `Pass3...` keys.
 Use `auto` for the default behavior. Styles retain `Pass2Style` / `Pass3Style`.
 
-These controls apply to D3D12 multipass and its bridges, both before/after SR and after native RR.
-Native Vulkan and the driver-proxy backend remain single-pass. Preset hints are still transmitted
+These controls apply to D3D12 multipass and its bridges, and to native Vulkan multipass where the
+requested layer count can be created successfully. The driver-proxy backend remains single-pass.
+Preset hints are still transmitted
 at model creation, but a changed hint is not proof of a changed model. They are preserved under
 **Advanced preset hints (effect unverified)** and in the INI for compatibility.
 

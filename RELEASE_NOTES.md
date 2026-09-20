@@ -1,11 +1,21 @@
-# OptiScaler-dlssnr-mfg heokami-001 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-002 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-001)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-002)**! 🚀 🎮
+
+### 🧩 What's New in heokami-002:
+- **Dynamic DLSS-NR pipeline editor**: drag the supported `NR -> SR/RR -> FG`,
+  `SR/RR -> NR -> FG`, or native-DX12 `SR/RR -> FG -> NR` stages in the in-game menu.
+  Unsupported permutations remain rejected by the editor.
+- **Dynamic NR layer stack**: add or remove up to three layers, drag active layers
+  into a new execution order, and tune each layer's style, intensity, local structure,
+  local tone, skin structure, and automatic skin mask independently.
+- **Runtime synchronization**: the saved `DlssNr.PassOrder` is interpreted by both
+  the DX12 and native Vulkan backends; the UI order is the actual model order.
 
 This build combines the DLSS-NR integration from Dagherbou/OptiScaler_DLSSNR
 with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
 
-### 🆕 What's New in heokami-001:
+### 🧱 Baseline carried forward from heokami-001:
 - **DLSS-NR integration**:
   - Adds the optional DLSS 5 Neural Rendering module, forwarder, DX12/Vulkan
     composition path, exposure tools, and in-game configuration panel.
@@ -70,12 +80,12 @@ with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
   - When playing games with **Native DLSS-G** (Cyberpunk, Wukong, Silent Hill 2), only the Native Game DLSS-G section is shown.
   - When playing games with **OptiFG** (`FG Output = DLSSG`), all controls (`Active`, `Unlock MFG`, and `Multi-Frame Ratio`) are consolidated into a single unified control block that applies dynamically in real time.
 - **Custom Branding**:
-  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg heokami-001 - <GameExe>`.
+  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg heokami-002 - <GameExe>`.
 
 ---
 
 ### 📦 What Comes Bundled:
-- **OptiScaler-dlssnr-mfg heokami-001** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
+- **OptiScaler-dlssnr-mfg heokami-002** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
 - **dlssg_sm86 runtime** (`OptiScaler/dlssg_sm86/` with `dlssg_sm86.dll` & optimized PTX JIT profile)
 - **NVIDIA Streamline 2.7.x binaries** (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll` v310.7.129.0)
 - **AMD FidelityFX SDK** (FSR 3.1 & FSR 2.2 upscalers and FG)

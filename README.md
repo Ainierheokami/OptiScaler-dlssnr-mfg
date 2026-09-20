@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-001`**. Future delivered integration
+The current integration package is **`heokami-002`**. Future delivered integration
 milestones increment this namespace (`heokami-002`, `heokami-003`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -85,6 +85,10 @@ are kept so a future maintainer can inspect the exact local merge or port with
 | [RenoDX](https://github.com/clshortfuse/renodx) | DLSS-NR colour composition: luminance-ratio upgrade, OkLab hue correction, neutral-axis gamut compression and blend model | Reimplemented in `OptiScaler/shaders/dlssnr/precompile/dlssnr.hlsl`; attribution and MIT text are in `Licenses/RenoDX_ATTRIBUTION.txt`. |
 | NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | Proprietary NGX/DLSS and Streamline runtime contracts and presentation behavior | Runtime binaries remain separately identified in `dist/` and their license files; NVIDIA binaries are not relicensed by this project. |
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
+
+### Recent Heokami milestones
+
+- `heokami-002` (`d443d6e0`, 2026-09-21): added a drag-and-drop pipeline editor for the supported NR/SR-RR/FG chains and a synchronized three-layer NR stack editor. The persisted `DlssNr.PassOrder` mapping is consumed by both DX12 and native Vulkan, so layer reordering changes execution rather than only the display order.
 
 The ledger covers integration-specific reuse. Ordinary vendored libraries such as
 Dear ImGui, FreeType, Detours and JSON for Modern C++ retain their own upstream
