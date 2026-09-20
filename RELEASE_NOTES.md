@@ -1,11 +1,11 @@
-# OptiScaler-dlssnr-mfg v10.0.2-pre3 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-001 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (v10.0.2-pre3)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-001)**! 🚀 🎮
 
 This build combines the DLSS-NR integration from Dagherbou/OptiScaler_DLSSNR
 with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
 
-### 🆕 What's New in v10.0.2-pre3:
+### 🆕 What's New in heokami-001:
 - **DLSS-NR integration**:
   - Adds the optional DLSS 5 Neural Rendering module, forwarder, DX12/Vulkan
     composition path, exposure tools, and in-game configuration panel.
@@ -70,12 +70,12 @@ with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
   - When playing games with **Native DLSS-G** (Cyberpunk, Wukong, Silent Hill 2), only the Native Game DLSS-G section is shown.
   - When playing games with **OptiFG** (`FG Output = DLSSG`), all controls (`Active`, `Unlock MFG`, and `Multi-Frame Ratio`) are consolidated into a single unified control block that applies dynamically in real time.
 - **Custom Branding**:
-  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg v10.0.1 - <GameExe>`.
+  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg heokami-001 - <GameExe>`.
 
 ---
 
 ### 📦 What Comes Bundled:
-- **OptiScaler-dlssnr-mfg v10.0.1** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
+- **OptiScaler-dlssnr-mfg heokami-001** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
 - **dlssg_sm86 runtime** (`OptiScaler/dlssg_sm86/` with `dlssg_sm86.dll` & optimized PTX JIT profile)
 - **NVIDIA Streamline 2.7.x binaries** (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll` v310.7.129.0)
 - **AMD FidelityFX SDK** (FSR 3.1 & FSR 2.2 upscalers and FG)

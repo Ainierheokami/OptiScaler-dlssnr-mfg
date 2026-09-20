@@ -23,12 +23,12 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSCommandPath
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $resourceFile = Join-Path $root "OptiScaler\resource.h"
-    $versionMatch = Select-String -Path $resourceFile -Pattern '^\s*#define\s+OPTI_VERSION\s+"([^"]+)"' |
+    $versionMatch = Select-String -Path $resourceFile -Pattern '^\s*#define\s+HEOKAMI_VERSION_STR\s+"([^"]+)"' |
         Select-Object -First 1
     if (-not $versionMatch) {
-        throw "Could not read OPTI_VERSION from $resourceFile. Pass -Version explicitly."
+        throw "Could not read HEOKAMI_VERSION_STR from $resourceFile. Pass -Version explicitly."
     }
-    $Version = "v$($versionMatch.Matches[0].Groups[1].Value)"
+    $Version = $versionMatch.Matches[0].Groups[1].Value
 }
 if ($Version -notmatch '^[A-Za-z0-9._-]+$') {
     throw "Version must contain only letters, numbers, dots, underscores or hyphens."

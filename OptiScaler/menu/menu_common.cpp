@@ -8159,7 +8159,7 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     // Main menu window
     if (windowTitle.empty())
     {
-        windowTitle = StrFmt("OptiScaler-dlssnr-mfg v%s - %s %s %s %s", OPTI_VERSION, state.gameExe.c_str(),
+        windowTitle = StrFmt("OptiScaler-dlssnr-mfg %s - %s %s %s %s", HEOKAMI_VERSION_STR, state.gameExe.c_str(),
                              state.gameName.empty() ? "" : StrFmt("- %s", state.gameName.c_str()).c_str(),
                              (state.detectedQuirks.size() > 0) ? "(Q)" : "", state.isOptiPatcherSucceed ? "(OP)" : "");
     }

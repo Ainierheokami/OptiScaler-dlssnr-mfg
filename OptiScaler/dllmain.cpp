@@ -1869,7 +1869,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
         PrepareLogger();
 
-        spdlog::warn("OptiScaler-dlssnr-mfg v{0} loaded", VER_PRODUCT_VERSION_STR);
+        spdlog::warn("OptiScaler-dlssnr-mfg {0} loaded", HEOKAMI_VERSION_STR);
         spdlog::warn("---------------------------------");
         spdlog::warn("OptiScaler is freely downloadable from");
         spdlog::warn("GitHub : https://github.com/optiscaler/OptiScaler/releases");

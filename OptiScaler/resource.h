@@ -34,10 +34,14 @@
 #define VER_FILE_VERSION VER_MAJOR_VERSION, VER_MINOR_VERSION, VER_HOTFIX_VERSION, VER_BUILD_NUMBER
 #define VER_FILE_VERSION_STR                                                                                           \
     STRINGIZE(VER_MAJOR_VERSION) "." STRINGIZE(VER_MINOR_VERSION) "." STRINGIZE(VER_HOTFIX_VERSION) "." STRINGIZE(VER_BUILD_NUMBER)
+
+// The NGX/OptiScaler compatibility identifier is intentionally kept numeric and
+// is separate from the Heokami integration package version shown to users.
 #define OPTI_VERSION "10.0.2-pre3"
+#define HEOKAMI_VERSION_STR "heokami-001"
 
 #define VER_PRODUCT_VERSION VER_FILE_VERSION
 
-#define VER_PRODUCT_VERSION_STR "10.0.2-pre3"
+#define VER_PRODUCT_VERSION_STR HEOKAMI_VERSION_STR
 
-#define VER_PRODUCT_NAME "OptiScaler v" VER_PRODUCT_VERSION_STR
+#define VER_PRODUCT_NAME "OptiScaler " HEOKAMI_VERSION_STR
