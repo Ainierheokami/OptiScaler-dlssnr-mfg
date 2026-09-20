@@ -580,6 +580,10 @@ class Config
     // again -- so 3 costs three times, near enough. There is no shortcut and no amortisation: the
     // passes are sequential and each one needs the last one's output.
     CustomOptional<uint32_t> DlssNrPasses { 1 };
+    // Stable layer identities mapped onto sequential evaluations. The default keeps the legacy
+    // Pass 1 -> Pass 2 -> Pass 3 order; the UI may reorder active layers without changing their
+    // individual settings or their INI keys.
+    CustomOptional<std::string> DlssNrPassOrder { "1,2,3" };
 
     // Which depth convention the model is told the guide uses.
     //

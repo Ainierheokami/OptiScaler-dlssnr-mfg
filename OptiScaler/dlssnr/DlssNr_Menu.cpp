@@ -16,11 +16,14 @@
 #include <imgui/ImGuiNotify.hpp>
 
 #include <string>
+#include <array>
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+
+#include "DlssNrPassOrder.h"
 
 namespace DlssNr
 {
@@ -418,6 +421,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrWhitePointTrim = 1.0f;
     config->DlssNrScanTrim = 1.0f;
     config->DlssNrPasses = 1u;
+    config->DlssNrPassOrder = "1,2,3";
     config->DlssNrAutoCapture = true;
     config->DlssNrWhitePointScale = 1.0f;
 
@@ -447,6 +451,319 @@ static const char* PipelineOrderChinese(bool beforeSr, bool afterFg)
     if (afterFg)
         return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u004E\u0052");
     return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u004E\u0052\u0020\u2192\u0046\u0047");
+}
+
+enum class PipelineStageUi : unsigned int
+{
+    SrRr,
+    Nr,
+    Fg,
+};
+
+static const char* PipelineStageLabel(PipelineStageUi stage)
+{
+    switch (stage)
+    {
+    case PipelineStageUi::SrRr:
+        return MENU_TEXT("SR/RR", u8"SR/RR");
+    case PipelineStageUi::Nr:
+        return MENU_TEXT("NR", u8"NR");
+    case PipelineStageUi::Fg:
+        return MENU_TEXT("FG", u8"FG");
+    }
+
+    return "";
+}
+
+static std::array<PipelineStageUi, 3> PipelineOrderFromConfig(const Config* config)
+{
+    if (ShouldRunBeforeSR())
+        return { PipelineStageUi::Nr, PipelineStageUi::SrRr, PipelineStageUi::Fg };
+    if (config->DlssNrFgPlacement.value_or_default() == DlssNrStagePlacement::After)
+        return { PipelineStageUi::SrRr, PipelineStageUi::Fg, PipelineStageUi::Nr };
+    return { PipelineStageUi::SrRr, PipelineStageUi::Nr, PipelineStageUi::Fg };
+}
+
+static bool IsSupportedPipelineOrder(const std::array<PipelineStageUi, 3>& order)
+{
+    return order == std::array<PipelineStageUi, 3> { PipelineStageUi::Nr, PipelineStageUi::SrRr,
+                                                     PipelineStageUi::Fg } ||
+           order == std::array<PipelineStageUi, 3> { PipelineStageUi::SrRr, PipelineStageUi::Nr,
+                                                     PipelineStageUi::Fg } ||
+           order == std::array<PipelineStageUi, 3> { PipelineStageUi::SrRr, PipelineStageUi::Fg,
+                                                     PipelineStageUi::Nr };
+}
+
+static bool ApplyPipelineOrder(Config* config, const std::array<PipelineStageUi, 3>& order)
+{
+    if (!IsSupportedPipelineOrder(order))
+        return false;
+
+    const bool beforeSr = order[0] == PipelineStageUi::Nr;
+    const bool afterFg = order[2] == PipelineStageUi::Nr;
+    config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
+    config->DlssNrRunBeforeSr = beforeSr;
+    config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+    DlssNr::RetryAfterFailure();
+    DlssNr::RetryAfterFailureVk();
+    return true;
+}
+
+static void RenderPipelineEditor(Config* config)
+{
+    ImGui::SeparatorText(MENU_TEXT("Pipeline editor", u8"\u6D41\u6C34\u7EBF\u7F16\u8F91\u5668"));
+    ImGui::TextWrapped("%s", MENU_TEXT(
+        "Drag a stage to reorder the live path. Unsupported combinations stay disabled so the UI and renderer cannot drift apart.",
+        u8"\u62D6\u52A8\u9636\u6BB5\u5373\u53EF\u91CD\u6392\u5B9E\u9645\u5904\u7406\u8DEF\u5F84\u3002\u4E0D\u652F\u6301\u7684\u7EC4\u5408\u4F1A\u4FDD\u6301\u7981\u7528\uFF0C\u786E\u4FDD\u754C\u9762\u987A\u5E8F\u4E0E\u6E32\u67D3\u987A\u5E8F\u4E00\u81F4\u3002"));
+
+    auto order = PipelineOrderFromConfig(config);
+    const float cardWidth = std::max(108.0f, (ImGui::GetContentRegionAvail().x - 48.0f) / 3.0f);
+    bool reordered = false;
+
+    for (int index = 0; index < static_cast<int>(order.size()); ++index)
+    {
+        ImGui::PushID(index);
+        const std::string label = std::string(PipelineStageLabel(order[index])) + "##pipeline-stage";
+        ImGui::Button(label.c_str(), ImVec2(cardWidth, 0.0f));
+
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+        {
+            const int source = index;
+            ImGui::SetDragDropPayload("DLSS_NR_PIPELINE_STAGE", &source, sizeof(source));
+            ImGui::Text("%s", PipelineStageLabel(order[index]));
+            ImGui::EndDragDropSource();
+        }
+
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("DLSS_NR_PIPELINE_STAGE"))
+            {
+                if (payload->DataSize == sizeof(int))
+                {
+                    const int source = *static_cast<const int*>(payload->Data);
+                    if (source >= 0 && source < static_cast<int>(order.size()) && source != index)
+                    {
+                        auto candidate = order;
+                        const PipelineStageUi moved = candidate[source];
+                        if (source < index)
+                        {
+                            for (int i = source; i < index; ++i)
+                                candidate[i] = candidate[i + 1];
+                        }
+                        else
+                        {
+                            for (int i = source; i > index; --i)
+                                candidate[i] = candidate[i - 1];
+                        }
+                        candidate[index] = moved;
+                        reordered = ApplyPipelineOrder(config, candidate);
+                    }
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+
+        ImGui::PopID();
+        if (index + 1 < static_cast<int>(order.size()))
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("\xE2\x86\x92");
+            ImGui::SameLine();
+        }
+    }
+
+    if (reordered)
+        ImGui::TextDisabled("%s", MENU_TEXT("Pipeline order applied; the next frame rebuilds the affected stage.",
+                                             u8"\u6D41\u6C34\u7EBF\u987A\u5E8F\u5DF2\u5E94\u7528\uFF1B\u4E0B\u4E00\u5E27\u4F1A\u91CD\u5EFA\u53D7\u5F71\u54CD\u7684\u9636\u6BB5\u3002"));
+    else
+        ImGui::TextDisabled("%s", MENU_TEXT(
+            "Available paths: NR -> SR/RR -> FG, SR/RR -> NR -> FG, or SR/RR -> FG -> NR on native DX12.",
+            u8"\u53EF\u7528\u8DEF\u5F84\uFF1ANR \u2192 SR/RR \u2192 FG\u3001SR/RR \u2192 NR \u2192 FG\uFF0C\u6216\u539F\u751F DX12 \u4E0A\u7684 SR/RR \u2192 FG \u2192 NR\u3002"));
+}
+
+static void RenderNrLayerBody(Config* config, unsigned int source)
+{
+    static const char* styles[] = {
+        MENU_TEXT("Standard", u8"\u6807\u51C6"),
+        MENU_TEXT("Natural", u8"\u81EA\u7136"),
+        MENU_TEXT("Cinematic", u8"\u7535\u5F71")
+    };
+    static const char* inheritedStyles[] = {
+        MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u5C42\uFF09"),
+        MENU_TEXT("Standard", u8"\u6807\u51C6"),
+        MENU_TEXT("Natural", u8"\u81EA\u7136"),
+        MENU_TEXT("Cinematic", u8"\u7535\u5F71")
+    };
+
+    if (source == 0)
+    {
+        int style = static_cast<int>(std::min(config->DlssNrStyle.value_or_default(), 2u));
+        if (ImGui::Combo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &style, styles,
+                         IM_ARRAYSIZE(styles)))
+            config->DlssNrStyle = static_cast<uint32_t>(style);
+        ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
+                          &config->DlssNrStyle, 0u);
+        DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrIntensity,
+                       0.0f, 2.0f, 1.0f);
+        DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+                       &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
+        DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrLocalTone,
+                       0.0f, 2.0f, 1.0f);
+        DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+                       &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
+        bool mask = config->DlssNrAutoMask.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+            config->DlssNrAutoMask = mask;
+        ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
+                          &config->DlssNrAutoMask, true);
+        return;
+    }
+
+    if (source == 1)
+    {
+        InheritedProfileCombo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &config->DlssNrPass2Style,
+                              inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
+        ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
+                                   &config->DlssNrPass2Style);
+        DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrPass2Intensity,
+                       0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
+        DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+                       &config->DlssNrPass2LocalStructure, 0.0f, 2.0f,
+                       config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
+        DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrPass2LocalTone,
+                       0.0f, 2.0f, 0.0f, "%.2f", true);
+        DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+                       &config->DlssNrPass2SkinStructure, -1.0f, 2.0f,
+                       config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
+        bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value()
+                                                              : config->DlssNrAutoMask.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+            config->DlssNrPass2AutoMask = mask;
+        ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
+                                   &config->DlssNrPass2AutoMask);
+        return;
+    }
+
+    InheritedProfileCombo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &config->DlssNrPass3Style,
+                          inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
+    ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
+                               &config->DlssNrPass3Style);
+    DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrPass3Intensity,
+                   0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
+    DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+                   &config->DlssNrPass3LocalStructure, 0.0f, 2.0f,
+                   config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
+    DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrPass3LocalTone,
+                   0.0f, 2.0f, 0.0f, "%.2f", true);
+    DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+                   &config->DlssNrPass3SkinStructure, -1.0f, 2.0f,
+                   config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
+    bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value()
+                                                          : config->DlssNrAutoMask.value_or_default();
+    if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+        config->DlssNrPass3AutoMask = mask;
+    ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
+                               &config->DlssNrPass3AutoMask);
+}
+
+static void RenderNrLayerEditor(Config* config)
+{
+    int activePasses = static_cast<int>(std::clamp(config->DlssNrPasses.value_or_default(), 1u,
+                                                   DlssNr::MaxPassCount));
+    auto order = DlssNr::PassOrder(*config);
+
+    ImGui::SeparatorText(MENU_TEXT("NR layer stack", u8"NR \u5C42\u53E0"));
+    ImGui::TextWrapped("%s", MENU_TEXT(
+        "Insert up to three sequential NR layers. Drag a layer to change the order used by DX12 and native Vulkan; each layer keeps its own effect and mask settings.",
+        u8"\u6700\u591A\u63D2\u5165\u4E09\u5C42\u8FDE\u7EED NR\u3002\u62D6\u52A8\u5C42\u5373\u53EF\u6539\u53D8 DX12 \u4E0E\u539F\u751F Vulkan \u7684\u5B9E\u9645\u987A\u5E8F\uFF1B\u6BCF\u5C42\u4FDD\u7559\u72EC\u7ACB\u7684\u6548\u679C\u4E0E\u8499\u7248\u8BBE\u7F6E\u3002"));
+
+    if (ImGui::SmallButton(MENU_TEXT("+ NR layer##nr-stack-add", u8"+ \u6DFB\u52A0 NR \u5C42##nr-stack-add")))
+    {
+        config->DlssNrPasses = static_cast<uint32_t>(std::min(activePasses + 1, static_cast<int>(DlssNr::MaxPassCount)));
+        DlssNr::RetryAfterFailure();
+        DlssNr::RetryAfterFailureVk();
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(MENU_TEXT("- Remove last layer##nr-stack-remove", u8"- \u79FB\u9664\u672B\u5C42##nr-stack-remove")))
+    {
+        config->DlssNrPasses = static_cast<uint32_t>(std::max(activePasses - 1, 1));
+        DlssNr::RetryAfterFailure();
+        DlssNr::RetryAfterFailureVk();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled(MENU_TEXT("%d / %u active", u8"%d / %u \u5C42\u5DF2\u542F\u7528"), activePasses,
+                        DlssNr::MaxPassCount);
+
+    bool reordered = false;
+    for (int logical = 0; logical < activePasses; ++logical)
+    {
+        const unsigned int source = order[logical];
+        ImGui::PushID("nr-dynamic-layer");
+        ImGui::PushID(static_cast<int>(source));
+        const char* stored = source == 0 ? MENU_TEXT("Pass 1", u8"\u7B2C 1 \u5C42")
+                                         : (source == 1 ? MENU_TEXT("Pass 2", u8"\u7B2C 2 \u5C42")
+                                                        : MENU_TEXT("Pass 3", u8"\u7B2C 3 \u5C42"));
+        const bool open = ImGui::TreeNodeEx("nr-layer-card", ImGuiTreeNodeFlags_DefaultOpen,
+                                            MENU_TEXT("NR layer %d  (%s)", u8"NR \u7B2C %d \u5C42\uFF08%s\uFF09"), logical + 1,
+                                            stored);
+
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+        {
+            const int sourceIndex = logical;
+            ImGui::SetDragDropPayload("DLSS_NR_LAYER", &sourceIndex, sizeof(sourceIndex));
+            ImGui::Text(MENU_TEXT("NR layer %d", u8"NR \u7B2C %d \u5C42"), logical + 1);
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("DLSS_NR_LAYER"))
+            {
+                if (payload->DataSize == sizeof(int))
+                {
+                    const int sourceIndex = *static_cast<const int*>(payload->Data);
+                    if (sourceIndex >= 0 && sourceIndex < activePasses && sourceIndex != logical)
+                    {
+                        auto candidate = order;
+                        const unsigned int moved = candidate[sourceIndex];
+                        if (sourceIndex < logical)
+                        {
+                            for (int i = sourceIndex; i < logical; ++i)
+                                candidate[i] = candidate[i + 1];
+                        }
+                        else
+                        {
+                            for (int i = sourceIndex; i > logical; --i)
+                                candidate[i] = candidate[i - 1];
+                        }
+                        candidate[logical] = moved;
+                        if (DlssNr::IsValidPassOrder(candidate))
+                        {
+                            config->DlssNrPassOrder = DlssNr::SerializePassOrder(candidate);
+                            DlssNr::RetryAfterFailure();
+                            DlssNr::RetryAfterFailureVk();
+                            reordered = true;
+                        }
+                    }
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+
+        if (open)
+        {
+            ImGui::TextDisabled(MENU_TEXT("Stored profile: %s", u8"\u5B58\u50A8\u914D\u7F6E\uFF1A%s"), stored);
+            RenderNrLayerBody(config, source);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+        if (reordered)
+            break;
+    }
+
+    if (reordered)
+        ImGui::TextDisabled("%s", MENU_TEXT("NR layer order applied; the next frame rebuilds the stack.",
+                                             u8"NR \u5C42\u987A\u5E8F\u5DF2\u5E94\u7528\uFF1B\u4E0B\u4E00\u5E27\u4F1A\u91CD\u5EFA\u5C42\u53E0\u3002"));
 }
 
 void RenderMenu(Config* config, float menuResScale)
@@ -486,6 +803,8 @@ void RenderMenu(Config* config, float menuResScale)
                              u8"\n  nvngx_dlssnr.dll       NVIDIA \u6a21\u578b\uff08\u7ea6 165 MB\uff0c\u9700\u81ea\u884c\u63d0\u4f9b\uff09"
                              u8"\n  nvngx.dll_dlssnr.dll   \u8f6c\u53d1\u5668\uff08\u7ea6 13 KB\uff0c\u968f\u5305\u63d0\u4f9b\uff09"
                              u8"\n\u8be5\u63a5\u53e3\u672a\u516c\u5f00\u6587\u6863\uff0c\u529f\u80fd\u901a\u8fc7\u76f4\u63a5\u8c03\u7528\u5b9e\u73b0\uff0c\u56e0\u6b64\u4e0d\u5c5e\u4e8e\u5b98\u65b9\u652f\u6301\u3002"));
+
+        RenderPipelineEditor(config);
 
         const auto activeFeature = State::Instance().currentFeature;
         const bool nativeDx12 = activeFeature == nullptr ||
@@ -722,6 +1041,8 @@ void RenderMenu(Config* config, float menuResScale)
         else
             HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
                                  u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
+
+        RenderNrLayerEditor(config);
 
         if (!showPass2)
             ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));

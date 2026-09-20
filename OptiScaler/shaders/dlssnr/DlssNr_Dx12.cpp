@@ -5,6 +5,7 @@
 #include <resource_tracking/ResTrack_Dx12.h>
 
 #include <dlssnr/DlssNr.h>
+#include <dlssnr/DlssNrPassOrder.h>
 #include <dlssnr/DlssNrNative.h>
 #include <dlssnr/ResidualFg.h>
 #include <DirectXMath.h>
@@ -1743,12 +1744,13 @@ void SetExtras(const Config& cfg, ID3D12Resource* ui, ID3D12Resource* backbuffer
 
 unsigned int PassPreset(const Config& cfg, unsigned int pass)
 {
+    const unsigned int source = DlssNr::PassSourceIndex(cfg, pass);
     const unsigned int base = std::min(cfg.DlssNrPreset.value_or_default(), 3u);
 
-    if (pass == 1 && cfg.DlssNrPass2Preset.has_value())
+    if (source == 1 && cfg.DlssNrPass2Preset.has_value())
         return std::min(cfg.DlssNrPass2Preset.value(), 3u);
 
-    if (pass == 2 && cfg.DlssNrPass3Preset.has_value())
+    if (source == 2 && cfg.DlssNrPass3Preset.has_value())
         return std::min(cfg.DlssNrPass3Preset.value(), 3u);
 
     return base;
@@ -1756,12 +1758,13 @@ unsigned int PassPreset(const Config& cfg, unsigned int pass)
 
 unsigned int PassStyle(const Config& cfg, unsigned int pass)
 {
+    const unsigned int source = DlssNr::PassSourceIndex(cfg, pass);
     const unsigned int base = std::min(cfg.DlssNrStyle.value_or_default(), 2u);
 
-    if (pass == 1 && cfg.DlssNrPass2Style.has_value())
+    if (source == 1 && cfg.DlssNrPass2Style.has_value())
         return std::min(cfg.DlssNrPass2Style.value(), 2u);
 
-    if (pass == 2 && cfg.DlssNrPass3Style.has_value())
+    if (source == 2 && cfg.DlssNrPass3Style.has_value())
         return std::min(cfg.DlssNrPass3Style.value(), 2u);
 
     return base;
@@ -1769,12 +1772,13 @@ unsigned int PassStyle(const Config& cfg, unsigned int pass)
 
 NrPassTuning PassTuning(const Config& cfg, unsigned int pass)
 {
+    const unsigned int source = DlssNr::PassSourceIndex(cfg, pass);
     NrPassTuning result { cfg.DlssNrIntensity.value_or_default(),
                           cfg.DlssNrLocalStructure.value_or_default(),
-                          pass == 0 ? cfg.DlssNrLocalTone.value_or_default() : 0.0f,
+                          source == 0 ? cfg.DlssNrLocalTone.value_or_default() : 0.0f,
                           cfg.DlssNrSkinStructure.value_or_default(),
                           cfg.DlssNrAutoMask.value_or_default() };
-    if (pass == 1)
+    if (source == 1)
     {
         if (cfg.DlssNrPass2Intensity.has_value())
             result.intensity = cfg.DlssNrPass2Intensity.value();
@@ -1787,7 +1791,7 @@ NrPassTuning PassTuning(const Config& cfg, unsigned int pass)
         if (cfg.DlssNrPass2AutoMask.has_value())
             result.autoMask = cfg.DlssNrPass2AutoMask.value();
     }
-    if (pass == 2)
+    if (source == 2)
     {
         if (cfg.DlssNrPass3Intensity.has_value())
             result.intensity = cfg.DlssNrPass3Intensity.value();
@@ -1805,7 +1809,7 @@ NrPassTuning PassTuning(const Config& cfg, unsigned int pass)
     };
     result.intensity = bounded(result.intensity, 1.0f, 0.0f);
     result.structure = bounded(result.structure, 1.0f, 0.0f);
-    result.tone = bounded(result.tone, pass == 0 ? 1.0f : 0.0f, 0.0f);
+    result.tone = bounded(result.tone, source == 0 ? 1.0f : 0.0f, 0.0f);
     result.skin = bounded(result.skin, -1.0f, -1.0f);
     return result;
 }
