@@ -121,6 +121,8 @@ class MenuCommon
     inline static void ShowTooltip(const char* tip);
 
     inline static void ShowHelpMarker(const char* tip);
+    static void RenderAmpereKernelImageControl(Config* config, float menuResScale, const char* idSuffix,
+                                               bool* settingsChanged);
     inline static void ShowResetButton(CustomOptional<bool, NoDefault>* initFlag, std::string buttonName);
     inline static void ReInitUpscaler();
 

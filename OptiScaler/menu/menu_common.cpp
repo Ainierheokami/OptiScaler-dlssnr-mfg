@@ -298,6 +298,48 @@ void MenuCommon::ShowHelpMarker(const char* tip)
     ShowTooltip(tip);
 }
 
+void MenuCommon::RenderAmpereKernelImageControl(Config* config, float menuResScale, const char* idSuffix,
+                                                bool* settingsChanged)
+{
+    const std::string resolvedAuto = AmpereMfgLoader::ResolveAutoKernelImage();
+    std::string autoLabel = MENU_AUTO("Auto");
+    if (resolvedAuto != "Auto")
+    {
+        autoLabel += " (";
+        autoLabel += resolvedAuto;
+        autoLabel += MENU_TEXT(" on this GPU", u8" \u5F53\u524D\u663E\u5361");
+        autoLabel += ")";
+    }
+
+    const char* kernelOptions[] = { autoLabel.c_str(), "PTX", "Cubin" };
+    const std::string current = config->FGDLSSGAmpereMfgKernelImage.value_or("Auto");
+    int kernelIndex = current == "PTX" ? 1 : current == "Cubin" ? 2 : 0;
+
+    const std::string label = std::string(MENU_AUTO("Kernel image")) + "##" + idSuffix;
+    ImGui::PushItemWidth(175.0f * menuResScale);
+    if (ImGui::BeginCombo(label.c_str(), kernelOptions[kernelIndex]))
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            if (ImGui::Selectable(kernelOptions[i], kernelIndex == i))
+            {
+                static constexpr const char* storedOptions[] = { "Auto", "PTX", "Cubin" };
+                config->FGDLSSGAmpereMfgKernelImage = std::string(storedOptions[i]);
+                AmpereMfgLoader::WriteIniFiles();
+                if (settingsChanged != nullptr)
+                    *settingsChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopItemWidth();
+
+    ShowHelpMarker(MENU_TEXT(
+        "Auto selects the safest kernel image for this GPU and driver. PTX uses driver JIT and is the"
+        " portable choice; Cubin requires an exact SM match on Windows. Restart the game after changing it.",
+        u8"\u81EA\u52A8\u4F1A\u4E3A\u5F53\u524D\u663E\u5361\u548C\u9A71\u52A8\u9009\u62E9\u6700\u7A33\u59A5\u7684\u5185\u6838\u683C\u5F0F\u3002PTX \u4F7F\u7528\u9A71\u52A8 JIT\uFF0C\u517C\u5BB9\u6027\u6700\u597D\uFF1BCubin \u5728 Windows \u4E0A\u8981\u6C42\u7CBE\u786E\u5339\u914D SM \u67B6\u6784\u3002\u66F4\u6539\u540E\u8BF7\u91CD\u542F\u6E38\u620F\u3002"));
+}
+
 void MenuCommon::ShowResetButton(CustomOptional<bool, NoDefault>* initFlag, std::string buttonName)
 {
     ImGui::SameLine();
@@ -3783,7 +3825,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         ImGui::EndCombo();
                     }
                     ImGui::PopItemWidth();
-                    ShowHelpMarker("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X, or up to 6X with the verified native sidecar). Overrides game setting in real-time.");
+                    ShowHelpMarker(MENU_AUTO("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X, or up to 6X with the verified native sidecar). Overrides game setting in real-time."));
 
                     bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
                     if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)"), &qGuard))
@@ -3802,6 +3844,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
                     if (isAmpere || isTuring)
                     {
+                        RenderAmpereKernelImageControl(config, menuResScale, "sm86-kernel", &state.fgSettingsChanged);
+
                         bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
                         if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X"), &native6x))
                         {
@@ -3809,8 +3853,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                             AmpereMfgLoader::WriteIniFiles();
                             state.fgSettingsChanged = true;
                         }
-                        ShowHelpMarker("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
-                                       "It is loaded as-is and falls back to the proven 0.2.x provider when absent.");
+                        ShowHelpMarker(MENU_AUTO("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
+                                                 "It is loaded as-is and falls back to the proven 0.2.x provider when absent."));
                     }
                 }
 
@@ -4752,6 +4796,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
                 if (isAmpere || isTuring)
                 {
+                    RenderAmpereKernelImageControl(config, menuResScale, "sm86-kernel-opti", &state.fgSettingsChanged);
+
                     bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
                     if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X##DLSSG"), &native6x))
                     {
@@ -4759,8 +4805,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                         AmpereMfgLoader::WriteIniFiles();
                         state.fgSettingsChanged = true;
                     }
-                    ShowHelpMarker("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
-                                   "It is loaded as-is and falls back to the proven 0.2.x provider when absent.");
+                    ShowHelpMarker(MENU_AUTO("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
+                                             "It is loaded as-is and falls back to the proven 0.2.x provider when absent."));
                 }
             }
         }
