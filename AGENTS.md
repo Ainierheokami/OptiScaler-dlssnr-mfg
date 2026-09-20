@@ -32,5 +32,7 @@ session that changes this repository.
   packaging.
 - Confirm that the package uses the current `heokami-NNN` name, contains no
   development artifacts, and leaves experimental features disabled by default.
+- Include an ISO 8601 date/time stamp in every hand-off and test/package result;
+  use Asia/Shanghai time unless the user specifies another timezone.
 - Keep useful recovery commits for multi-step work and report the commit IDs and
   verification results in the hand-off.
