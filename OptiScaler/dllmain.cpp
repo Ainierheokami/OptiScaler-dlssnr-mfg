@@ -1762,21 +1762,26 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
 
         if (isAmpere || isTuring)
         {
-            if (!Config::Instance()->FGDLSSGAmpereMfgUnlock.has_value())
-            {
-                Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(true);
-            }
+            // MFG sidecars and in-memory kernel patches are experimental. Keep the user's
+            // explicit setting, but do not turn them on merely because an RTX 20/30 card is
+            // present. This also prevents the Ampere loader from racing the game's native path.
+            const bool ampereUnlock = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default();
+            Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(ampereUnlock);
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(false);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(false);
-            State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default();
+            State::Instance().activeUnlockAmpereMFG = ampereUnlock;
             State::Instance().activeUnlockAdaMFG = false;
         }
         else if (isAda)
         {
-            Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(true);
-            Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(true);
+            // The Ada unlock rewrites the native DLSS-G module in memory and must remain an
+            // explicit opt-in. An "auto"/missing INI value must leave native 2X untouched.
+            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
+            Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(adaUnlock);
+            Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(false);
-            State::Instance().activeUnlockAdaMFG = true;
+            State::Instance().activeUnlockAdaMFG = adaUnlock;
             State::Instance().activeUnlockAmpereMFG = false;
         }
     }

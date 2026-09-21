@@ -1017,7 +1017,10 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
         Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         auto unlockedMax = MfgUnlock::UnlockedMax();
-        return unlockedMax > 0 ? unlockedMax : 5;
+        // Do not advertise 6X while the version-specific in-memory patch is still pending or
+        // failed validation. The caller can keep the provider's native limit; 1 is the safe
+        // fallback for a provider that reports no usable unlocked capability.
+        return unlockedMax > 0 ? unlockedMax : 1;
     }
 
     if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default() ||

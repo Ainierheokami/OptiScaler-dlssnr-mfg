@@ -36,7 +36,7 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
     {
         MfgUnlock::TryApply();
         auto unlocked = MfgUnlock::UnlockedMax();
-        maxInterpolationCount = std::max(maxInterpolationCount, unlocked > 0 ? static_cast<int>(unlocked) : 5);
+        maxInterpolationCount = std::max(maxInterpolationCount, unlocked > 0 ? static_cast<int>(unlocked) : 1);
         return;
     }
 
@@ -78,7 +78,7 @@ int DLSSG_Dx12::GetMaxInterpolationCount() const
         Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         auto unlocked = MfgUnlock::UnlockedMax();
-        return unlocked > 0 ? static_cast<int>(unlocked) : 5;
+        return unlocked > 0 ? static_cast<int>(unlocked) : 1;
     }
 
     if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default())

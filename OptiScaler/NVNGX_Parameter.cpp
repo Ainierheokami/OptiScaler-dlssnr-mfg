@@ -815,7 +815,7 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
         {
             MfgUnlock::TryApply();
             countMax = MfgUnlock::UnlockedMax();
-            if (countMax == 0) countMax = 5;
+            if (countMax == 0) countMax = 1;
         }
         else if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default())
         {
