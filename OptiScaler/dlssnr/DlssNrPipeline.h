@@ -127,8 +127,10 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
 
     result.valid = true;
 
-    // A contiguous NR block maps directly to one runtime stage. Multiple non-empty stages are
-    // evaluated at their own seam, with one feature history per stored NR profile.
+    // A contiguous NR block maps directly to one runtime stage. The one two-boundary shape is
+    // deliberately routed through the deferred SR bridge: its private generation owns separate
+    // render/output-sized resources and an explicit completion lifetime. Sending both seams through
+    // the ordinary NR state would rebuild the same feature every time the frame changes resolution.
     const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg > 0);
@@ -137,10 +139,8 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
                                         (result.betweenSrFg > 0 ? 1u : 0u) +
                                         (result.afterFg > 0 ? 1u : 0u);
 
-    // NR1 -> SR/RR -> NR2 is a normal two-seam pipeline. Keep the legacy flag false so it cannot
-    // silently select the private deferred-DLSS bridge and collapse the second layer.
-    result.usesDeferredBridge = false;
-    result.runtimeSupported = oneBlock || nonEmptyStages >= 2u;
+    result.usesDeferredBridge = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 0;
+    result.runtimeSupported = oneBlock || result.usesDeferredBridge || nonEmptyStages >= 2u;
     return result;
 }
 
@@ -151,10 +151,19 @@ inline PipelineLayout ParsePipeline(std::string_view text)
     for (char ch : text)
     {
         if (ch == '-' || ch == '>' || ch == ';' || ch == '|')
-            normalized.push_back(',');
+        {
+            // Accept the human-readable `NR -> SR/RR -> NR -> FG` form as well as the persisted
+            // comma form. Collapse a two-character arrow into one separator so empty tokens cannot
+            // invalidate an otherwise valid pipeline.
+            if (!normalized.empty() && normalized.back() != ',')
+                normalized.push_back(',');
+        }
         else if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n')
             normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
     }
+
+    if (!normalized.empty() && normalized.back() == ',')
+        normalized.pop_back();
 
     std::vector<PipelineNode> nodes;
     std::size_t begin = 0;
@@ -257,6 +266,8 @@ inline PipelineLayout RuntimePipeline(const Config& config)
 inline unsigned int PipelinePassCount(const Config& config)
 {
     const auto layout = RuntimePipeline(config);
+    if (layout.usesDeferredBridge)
+        return 1u;
     return layout.beforeSr + layout.betweenSrFg + layout.afterFg;
 }
 

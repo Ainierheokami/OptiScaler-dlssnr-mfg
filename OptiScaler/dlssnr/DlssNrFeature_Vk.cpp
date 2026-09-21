@@ -815,6 +815,23 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         physicalDevice == VK_NULL_HANDLE)
         return;
 
+    // The two-seam `NR -> SR/RR -> NR` layout uses the DX12 deferred bridge. Native Vulkan has no
+    // private SR boundary, so running both stages through this one feature state would alternate
+    // render/output dimensions and rebuild the feature on every frame. Keep the clean SR/RR input
+    // on the pre seam and run the first NR profile once after SR/RR instead.
+    const bool deferredBridge = PipelineUsesDeferredBridge(cfg);
+    if (deferredBridge && beforeUpscale)
+    {
+        static bool warnedDeferredPipeline = false;
+        if (!warnedDeferredPipeline)
+        {
+            warnedDeferredPipeline = true;
+            LOG_WARN("DLSS-NR Vulkan: NR -> SR/RR -> NR uses the DX12 deferred bridge; "
+                     "falling back to one post-SR/RR NR layer");
+        }
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(g_vkMutex);
 
     ++g_vk.evaluateCalls;
@@ -1157,7 +1174,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
-    const auto passRange = PipelinePassesForStage(cfg, beforeUpscale);
+    auto passRange = PipelinePassesForStage(cfg, beforeUpscale);
+    if (deferredBridge)
+        passRange = { 0u, 1u };
     const unsigned int requestedPasses = passRange.count;
     const unsigned int passOffset = passRange.offset;
     const unsigned int requestedPassEnd = std::min(passOffset + requestedPasses, MaxPassCount);
