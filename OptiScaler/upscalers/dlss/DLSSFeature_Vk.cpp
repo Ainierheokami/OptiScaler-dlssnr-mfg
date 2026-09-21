@@ -3,6 +3,7 @@
 #include <Logger.h>
 
 #include "DLSSFeature_Vk.h"
+#include <dlssnr/DlssNrFeature_Vk.h>
 
 bool DLSSFeatureVk::InitInternal(VkCommandBuffer InCmdList, NVSDK_NGX_Parameter* InParameters)
 {
@@ -81,6 +82,13 @@ bool DLSSFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
 
     if (NVNGXProxy::VULKAN_EvaluateFeature() != nullptr)
     {
+        // Check if NR pipeline was changed and DLSS needs temporal reset
+        if (DlssNr::ConsumePendingDlssResetVk())
+        {
+            LOG_INFO("Pipeline changed, resetting DLSS temporal buffers (Vulkan)");
+            InParameters->Set(NVSDK_NGX_Parameter_Reset, 1);
+        }
+
         ProcessEvaluateParams(InParameters);
 
         NVSDK_NGX_Result nvResult =

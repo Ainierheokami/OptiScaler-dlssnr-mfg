@@ -482,9 +482,11 @@ static bool ApplyPipelineOrder(Config* config, const PipelineLayout& layout)
         }
     }
     config->DlssNrPassOrder = SerializePassOrder(order);
+    // BUG FIX: Calculate total NR pass count by summing all stages, not taking max
+    const unsigned int totalNrPasses = layout.beforeSr + layout.betweenSrFg + layout.afterFg;
     config->DlssNrPasses = layout.usesDeferredBridge
                                ? 1u
-                               : std::max({ layout.beforeSr, layout.betweenSrFg, layout.afterFg, 1u });
+                               : std::max(totalNrPasses, 1u);
     DlssNr::RetryAfterFailure();
     DlssNr::RetryAfterFailureVk();
     return true;
@@ -618,14 +620,15 @@ static void RenderPipelineEditor(Config* config)
     const float cardWidth = std::max(108.0f,
         (ImGui::GetContentRegionAvail().x - 24.0f * std::max(1u, static_cast<unsigned int>(order.size()) - 1u)) /
         std::max(1u, static_cast<unsigned int>(order.size())));
+    bool isDragging = false;
     for (int index = 0; index < static_cast<int>(order.size()); ++index)
     {
         ImGui::PushID(index);
         const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
 
         // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
-        bool isDragging = ImGui::GetDragDropPayload() != nullptr &&
-                          ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
+        isDragging = ImGui::GetDragDropPayload() != nullptr &&
+                     ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
         if (isDragging)
         {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
@@ -662,10 +665,10 @@ static void RenderPipelineEditor(Config* config)
                         const auto candidate = AnalysePipeline(std::move(candidateNodes));
 
                         // BUG FIX 2: 验证SR/RR过渡 - 确保SR节点前后的数据流正确
+                        bool validTransition = true;
                         if (candidate.valid)
                         {
                             // 检查SR/RR节点位置，确保数据传输正确
-                            bool validTransition = true;
                             if (candidate.srIndex > 0 && candidate.srIndex < candidate.nodes.size())
                             {
                                 // SR前后必须有有效的数据流
@@ -876,16 +879,17 @@ static void RenderNrLayerEditor(Config* config)
                         const unsigned int movedProfile = candidate[sourceIndex];
 
                         // 根据拖动方向进行移位操作
+                        int i;
                         if (sourceIndex < logical)
                         {
                             // 从前往后拖：将中间的元素前移
-                            for (int i = sourceIndex; i < logical; ++i)
+                            for (i = sourceIndex; i < logical; ++i)
                                 candidate[i] = candidate[i + 1];
                         }
                         else
                         {
                             // 从后往前拖：将中间的元素后移
-                            for (int i = sourceIndex; i > logical; --i)
+                            for (i = sourceIndex; i > logical; --i)
                                 candidate[i] = candidate[i - 1];
                         }
 

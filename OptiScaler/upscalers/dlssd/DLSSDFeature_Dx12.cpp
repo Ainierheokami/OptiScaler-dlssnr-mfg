@@ -2,6 +2,7 @@
 #include "DLSSDFeature_Dx12.h"
 #include <dxgi1_4.h>
 #include <Config.h>
+#include <dlssnr/DlssNrFeature_Dx12.h>
 
 bool DLSSDFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
 {
@@ -87,6 +88,13 @@ bool DLSSDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList
 
     if (NVNGXProxy::D3D12_EvaluateFeature() != nullptr)
     {
+        // Check if NR pipeline was changed and DLSSD needs temporal reset
+        if (DlssNr::ConsumePendingDlssReset())
+        {
+            LOG_INFO("Pipeline changed, resetting DLSSD temporal buffers");
+            InParameters->Set(NVSDK_NGX_Parameter_Reset, 1);
+        }
+
         ProcessEvaluateParams(InParameters);
 
         nvResult = NVNGXProxy::D3D12_EvaluateFeature()(InCommandList, _p_dlssdHandle, InParameters, NULL);

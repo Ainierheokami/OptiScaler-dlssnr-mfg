@@ -254,6 +254,10 @@ inline unsigned int PipelinePassCount(const Config& config)
     const auto layout = RuntimePipeline(config);
     if (layout.usesDeferredBridge)
         return 1;
+    // This function returns the pass count for the currently active stage:
+    // - Before SR: returns beforeSr count
+    // - Between SR/FG: returns betweenSrFg count (when beforeSr is 0)
+    // - After FG: returns afterFg count (when both beforeSr and betweenSrFg are 0)
     if (layout.beforeSr > 0)
         return layout.beforeSr;
     if (layout.betweenSrFg > 0)

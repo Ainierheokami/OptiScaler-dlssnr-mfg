@@ -196,6 +196,7 @@ struct VkState
     uint32_t workWidth = 0;
     uint32_t workHeight = 0;
     bool reset = true;
+    bool pendingDlssReset = false;
     unsigned long long frames = 0;
     unsigned long long evaluateCalls = 0;
     const char* waitingReason = "";
@@ -737,6 +738,15 @@ void RetryAfterFailureVk()
     g_vk.passNeedsReset.fill(true);
     g_vk.activePasses = 0;
     g_vk.frameGenerationPaused = false;
+    g_vk.pendingDlssReset = true;
+}
+
+bool ConsumePendingDlssResetVk()
+{
+    std::lock_guard<std::mutex> lock(g_vkMutex);
+    bool result = g_vk.pendingDlssReset;
+    g_vk.pendingDlssReset = false;
+    return result;
 }
 
 bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }

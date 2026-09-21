@@ -77,6 +77,9 @@ void RenderMenu(::Config* config, float menuResScale);
 // Clears the session failure latch, so a failure caused by transient thrash does not cost a restart.
 void RetryAfterFailure();
 
+// Check and consume the pending DLSS reset flag (set by RetryAfterFailure)
+bool ConsumePendingDlssReset();
+
 std::string FinishedPictureStatus();
 bool WaitForFinishedPicture();
 void FinishedPictureResetCommandList(ID3D12CommandList* cmd);

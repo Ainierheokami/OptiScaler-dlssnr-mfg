@@ -59,6 +59,9 @@ const char* FailureReasonVk();
 // Clears the Vulkan session failure latch, matching the DX12 retry action in the menu.
 void RetryAfterFailureVk();
 
+// Check and consume the pending DLSS reset flag (Vulkan version)
+bool ConsumePendingDlssResetVk();
+
 // Whether a valid Vulkan upscaler evaluate call has reached the NR hook, and why the most recent
 // call was held back before model creation. A held-back call is not a fatal session failure: games
 // can submit incomplete parameter blocks during loading or while changing resolution.

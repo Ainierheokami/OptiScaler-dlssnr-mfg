@@ -482,6 +482,7 @@ struct NrState
     bool beforeUpscale = false;
     bool afterRayReconstruction = false;
     bool reset = true;
+    bool pendingDlssReset = false;
 
     // Dimensions of the guides as the upscaler handed them over, kept for the present path, which runs
     // long after that call has returned.
@@ -3938,7 +3939,15 @@ void RetryAfterFailure()
     g_nr.temporalContext.valid = false;
     g_nr.lastSubmissionView.valid = false;
     g_nr.alternateViewSkips = 0;
+    g_nr.pendingDlssReset = true;
 
+}
+
+bool ConsumePendingDlssReset()
+{
+    bool result = g_nr.pendingDlssReset;
+    g_nr.pendingDlssReset = false;
+    return result;
 }
 
 // Consume only the residual produced by this exact CPU evaluate. Dispatch failures
