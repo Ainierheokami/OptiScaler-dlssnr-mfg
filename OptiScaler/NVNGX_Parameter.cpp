@@ -810,8 +810,8 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
 
         // Advertise the multi-frame ceiling when Ada MFG unlock or Ampere/Turing MFG is enabled
         uint32_t countMax = 1;
-        if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-            Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
+        if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
         {
             MfgUnlock::TryApply();
             countMax = MfgUnlock::UnlockedMax();

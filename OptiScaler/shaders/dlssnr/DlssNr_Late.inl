@@ -284,6 +284,14 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
         Late::Cancel();
         return;
     }
+
+    const auto pipeline = RuntimePipeline(*Config::Instance());
+    const auto lateContext = afterFg
+                                 ? PipelineRuntimeContext::AfterFg
+                                 : (ShouldRunBeforeSR() ? PipelineRuntimeContext::BeforeSr
+                                                        : PipelineContextFor(pipeline, false, true));
+    const NrContextScope contextScope(lateContext);
+
     if (!swapchain || !queue || State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
         return;
     Late::ComPtr<IDXGISwapChain3> sc;

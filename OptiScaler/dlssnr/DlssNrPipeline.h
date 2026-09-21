@@ -40,7 +40,16 @@ struct PipelineLayout
     bool runtimeSupported = false;
     bool usesDeferredBridge = false;
     bool requiresStageIsolation = false;
-    bool runtimeFallback = false;
+};
+
+// A runtime context owns one NR feature and all of the temporal/resources that belong to it.  A
+// pipeline with NR on both sides of SR/RR must never reuse one context while recording the frame.
+enum class PipelineRuntimeContext : unsigned int
+{
+    Shared,
+    BeforeSr,
+    BetweenSrFg,
+    AfterFg,
 };
 
 struct PipelinePassRange
@@ -115,7 +124,6 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
     if (srCount != 1 || fgCount != 1 || result.srIndex >= result.fgIndex)
         return result;
 
-    // BUG FIX 2: 统计各阶段的NR层数量，确保过渡转换正确
     result.beforeSr = 0;
     result.betweenSrFg = 0;
     result.afterFg = 0;
@@ -129,11 +137,8 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
 
     result.valid = true;
 
-    // A contiguous NR block maps directly to one runtime stage. A request that places NR on both
-    // sides of SR/RR (or both before and after FG) needs two independent temporal/resource contexts.
-    // The current DX12/Vulkan implementations intentionally keep one context, so mark this shape
-    // for an explicit runtime fallback instead of pretending it is safe to rebuild that context
-    // halfway through one submitted command list.
+    // A request that places NR in more than one seam needs independent temporal/resource contexts.
+    // This is a property of the runtime state, not a reason to change the requested topology.
     const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg > 0);
@@ -148,62 +153,6 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
     result.requiresStageIsolation = nonEmptyStages > 1u;
     result.runtimeSupported = oneBlock || result.usesDeferredBridge || nonEmptyStages >= 2u;
     return result;
-}
-
-inline PipelineLayout CollapseToSafeStage(const PipelineLayout& requested)
-{
-    if (!requested.valid || !requested.requiresStageIsolation)
-        return requested;
-
-    std::vector<PipelineNode> nodes;
-    nodes.reserve(requested.nodes.size());
-
-    // A post-upscale stage is the stable boundary: it sees the completed SR/RR output and does not
-    // replace the game's Color resource while the native upscaler still owns it. Prefer that stage
-    // whenever the requested layout has one. If it does not, keep a pre-SR stage; an after-FG-only
-    // request remains the last resort for the native-DX12 late path.
-    const unsigned int begin = requested.betweenSrFg > 0
-                                   ? requested.srIndex + 1u
-                                   : (requested.beforeSr > 0 ? 0u : requested.fgIndex + 1u);
-    const unsigned int end = requested.betweenSrFg > 0
-                                 ? requested.fgIndex
-                                 : (requested.beforeSr > 0 ? requested.srIndex
-                                                            : static_cast<unsigned int>(requested.nodes.size()));
-
-    nodes.push_back({ PipelineStage::SrRr, 0 });
-    if (requested.betweenSrFg > 0)
-    {
-        // Collapse the selected stage to the first sequential profile. The dynamic config keeps the
-        // user's PassOrder separately, so this still uses the first configured NR tuning without
-        // asking the single runtime context to jump to a non-contiguous profile slot.
-        unsigned int profile = 0;
-        for (unsigned int i = begin; i < end; ++i)
-            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
-                nodes.push_back({ PipelineStage::Nr, profile++ });
-        nodes.push_back({ PipelineStage::Fg, 0 });
-    }
-    else if (requested.beforeSr > 0)
-    {
-        unsigned int profile = 0;
-        for (unsigned int i = begin; i < end; ++i)
-            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
-                nodes.insert(nodes.begin() + profile++, { PipelineStage::Nr, profile - 1u });
-        // The SR marker must follow the selected pre-SR block.
-        nodes.push_back({ PipelineStage::SrRr, 0 });
-        nodes.push_back({ PipelineStage::Fg, 0 });
-    }
-    else
-    {
-        nodes.push_back({ PipelineStage::Fg, 0 });
-        unsigned int profile = 0;
-        for (unsigned int i = begin; i < end; ++i)
-            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
-                nodes.push_back({ PipelineStage::Nr, profile++ });
-    }
-
-    auto safe = AnalysePipeline(std::move(nodes));
-    safe.runtimeFallback = true;
-    return safe;
 }
 
 inline PipelineLayout ParsePipeline(std::string_view text)
@@ -321,8 +270,29 @@ inline PipelineLayout RuntimePipeline(const Config& config)
 {
     const auto parsed = PipelineFromConfig(config);
     if (parsed.runtimeSupported)
-        return CollapseToSafeStage(parsed);
+        return parsed;
     return LegacyPipeline(config);
+}
+
+inline PipelineRuntimeContext PipelineContextFor(const PipelineLayout& layout, bool beforeUpscale,
+                                                 bool finishedPicture = false)
+{
+    if (!layout.requiresStageIsolation)
+        return PipelineRuntimeContext::Shared;
+
+    if (beforeUpscale && layout.beforeSr > 0)
+        return PipelineRuntimeContext::BeforeSr;
+
+    if (finishedPicture && layout.afterFg > 0)
+        return PipelineRuntimeContext::AfterFg;
+
+    if (!beforeUpscale && layout.betweenSrFg > 0)
+        return PipelineRuntimeContext::BetweenSrFg;
+
+    if (!beforeUpscale && layout.afterFg > 0)
+        return PipelineRuntimeContext::AfterFg;
+
+    return layout.beforeSr > 0 ? PipelineRuntimeContext::BeforeSr : PipelineRuntimeContext::Shared;
 }
 
 inline unsigned int PipelinePassCount(const Config& config)

@@ -513,7 +513,44 @@ struct NrState
     const char* reason = "";
 };
 
-NrState g_nr;
+NrState g_nrDefault;
+std::array<NrState, 3> g_nrIsolated;
+NrState* g_activeNr = &g_nrDefault;
+NrState* g_lastNr = &g_nrDefault;
+
+NrState& NrContextState(DlssNr::PipelineRuntimeContext context)
+{
+    switch (context)
+    {
+    case DlssNr::PipelineRuntimeContext::BeforeSr:
+        return g_nrIsolated[0];
+    case DlssNr::PipelineRuntimeContext::BetweenSrFg:
+        return g_nrIsolated[1];
+    case DlssNr::PipelineRuntimeContext::AfterFg:
+        return g_nrIsolated[2];
+    case DlssNr::PipelineRuntimeContext::Shared:
+    default:
+        return g_nrDefault;
+    }
+}
+
+NrState& ActiveNrState() { return *g_activeNr; }
+
+struct NrContextScope
+{
+    NrState* previous = nullptr;
+
+    explicit NrContextScope(DlssNr::PipelineRuntimeContext context) : previous(g_activeNr)
+    {
+        g_activeNr = &NrContextState(context);
+        g_lastNr = g_activeNr;
+    }
+
+    ~NrContextScope() { g_activeNr = previous; }
+};
+
+#define g_nr (ActiveNrState())
+
 std::unique_ptr<DlssNr_Dx12> g_compose;
 
 // What the pass costs on the GPU, for the breakdown in the overlay.
@@ -648,6 +685,33 @@ float WhitePointForMean(float meanLuma)
 
 std::filesystem::path g_dllDir;
 
+void AdoptNrApi(NrState& destination, const NrState& source)
+{
+    destination.forwarder = source.forwarder;
+    destination.create = source.create;
+    destination.evaluate = source.evaluate;
+    destination.release = source.release;
+    destination.setExtras = source.setExtras;
+    destination.setFloatSlot = source.setFloatSlot;
+    destination.probeFloat = source.probeFloat;
+    destination.floatSlotKnown = source.floatSlotKnown;
+    destination.queryRatio = source.queryRatio;
+    destination.lastRatioStage = source.lastRatioStage;
+    destination.lastInit = source.lastInit;
+    destination.lastCreate = source.lastCreate;
+    destination.lastModelError = source.lastModelError;
+    destination.capabilityParams = source.capabilityParams;
+}
+
+NrState* FindNrApiState()
+{
+    for (NrState* candidate : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+        if (candidate->forwarder != nullptr && candidate->create != nullptr && candidate->evaluate != nullptr)
+            return candidate;
+
+    return nullptr;
+}
+
 const char* SelectedModelFile()
 {
     return "nvngx_dlssnr.dll";
@@ -666,6 +730,18 @@ bool EnsureForwarder()
 {
     if (g_nr.forwarder != nullptr)
         return g_nr.create != nullptr;
+
+    // The DLL entry points and capability block are process-wide. Isolated contexts only own the
+    // feature, temporal history and GPU resources, so they borrow this API surface instead of loading
+    // another logical session for every seam.
+    if (g_activeNr != &g_nrDefault)
+    {
+        if (auto* shared = FindNrApiState(); shared != nullptr)
+        {
+            AdoptNrApi(g_nr, *shared);
+            return true;
+        }
+    }
 
     if (g_dllDir.empty())
         g_dllDir = Util::DllPath().remove_filename();
@@ -731,6 +807,12 @@ bool EnsureCapabilityParams(ID3D12Device* device)
 {
     if (g_nr.capabilityParams != nullptr)
         return true;
+
+    if (auto* shared = FindNrApiState(); shared != nullptr && shared->capabilityParams != nullptr)
+    {
+        AdoptNrApi(g_nr, *shared);
+        return true;
+    }
 
     if (!NVNGXProxy::IsDx12Inited() && !NVNGXProxy::InitDx12(device))
     {
@@ -868,11 +950,23 @@ void DiscoverFloatSlot(NVSDK_NGX_Parameter* params)
 struct NrRetired
 {
     void* feature = nullptr;
+    PFN_NrRelease release = nullptr;
     ID3D12Resource* resource = nullptr;
     int framesLeft = 32;
 };
 
-std::vector<NrRetired> g_nrRetired;
+std::array<std::vector<NrRetired>, 4> g_nrRetired;
+
+std::vector<NrRetired>& ActiveNrRetired()
+{
+    if (g_activeNr == &g_nrIsolated[0])
+        return g_nrRetired[1];
+    if (g_activeNr == &g_nrIsolated[1])
+        return g_nrRetired[2];
+    if (g_activeNr == &g_nrIsolated[2])
+        return g_nrRetired[3];
+    return g_nrRetired[0];
+}
 
 void ParkNrFeature(void*& feature)
 {
@@ -881,8 +975,9 @@ void ParkNrFeature(void*& feature)
 
     NrRetired r;
     r.feature = feature;
+    r.release = g_nr.release;
     feature = nullptr;
-    g_nrRetired.push_back(r);
+    ActiveNrRetired().push_back(r);
 }
 
 void ParkNrResource(ID3D12Resource*& res)
@@ -893,26 +988,27 @@ void ParkNrResource(ID3D12Resource*& res)
     NrRetired r;
     r.resource = res;
     res = nullptr;
-    g_nrRetired.push_back(r);
+    ActiveNrRetired().push_back(r);
 }
 
 void TickNrRetired()
 {
-    for (size_t i = 0; i < g_nrRetired.size();)
+    auto& retired = ActiveNrRetired();
+    for (size_t i = 0; i < retired.size();)
     {
-        if (--g_nrRetired[i].framesLeft > 0)
+        if (--retired[i].framesLeft > 0)
         {
             ++i;
             continue;
         }
 
-        if (g_nrRetired[i].feature != nullptr && g_nr.release != nullptr)
-            g_nr.release(g_nrRetired[i].feature);
+        if (retired[i].feature != nullptr && retired[i].release != nullptr)
+            retired[i].release(retired[i].feature);
 
-        if (g_nrRetired[i].resource != nullptr)
-            g_nrRetired[i].resource->Release();
+        if (retired[i].resource != nullptr)
+            retired[i].resource->Release();
 
-        g_nrRetired.erase(g_nrRetired.begin() + i);
+        retired.erase(retired.begin() + i);
     }
 }
 
@@ -3939,23 +4035,30 @@ std::string DeferredDlssStatus() { return SynchronousDeferredDlssStatus(); }
 
 void RetryAfterFailure()
 {
-    g_nr.failed = false;
-    g_nr.reason = "";
-    g_nr.reset = true;
-    g_nr.wroteTarget = false;
-    g_nr.preOriginalReady = false;
-    g_nr.frameGenerationPaused = false;
-    g_nr.temporalContext.valid = false;
-    g_nr.lastSubmissionView.valid = false;
-    g_nr.alternateViewSkips = 0;
-    g_nr.pendingDlssReset = true;
+    for (NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+    {
+        state->failed = false;
+        state->reason = "";
+        state->reset = true;
+        state->wroteTarget = false;
+        state->preOriginalReady = false;
+        state->frameGenerationPaused = false;
+        state->temporalContext.valid = false;
+        state->lastSubmissionView.valid = false;
+        state->alternateViewSkips = 0;
+        state->pendingDlssReset = true;
+    }
 
 }
 
 bool ConsumePendingDlssReset()
 {
-    bool result = g_nr.pendingDlssReset;
-    g_nr.pendingDlssReset = false;
+    bool result = false;
+    for (NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+    {
+        result = result || state->pendingDlssReset;
+        state->pendingDlssReset = false;
+    }
     return result;
 }
 
@@ -4033,6 +4136,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
     const Config& cfg = *Config::Instance();
+    const auto requestedPipeline = PipelineFromConfig(cfg);
+    const auto activePipeline = RuntimePipeline(cfg);
+    const NrContextScope contextScope(PipelineContextFor(activePipeline, beforeUpscale));
     // forcePost is the bridge's marker for a native Ray Reconstruction evaluate.
     // Finished-picture mode is handled before the ordinary same-command-list path so the
     // game's final image is not modified until the late queue has a complete frame.
@@ -4046,20 +4152,6 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         lastPrecision = precision;
     }
     DlssNrNative::SetPrecision(precision);
-    const auto requestedPipeline = PipelineFromConfig(cfg);
-    const auto activePipeline = RuntimePipeline(cfg);
-    if (requestedPipeline.valid && requestedPipeline.requiresStageIsolation && activePipeline.runtimeFallback)
-    {
-        static std::string warnedPipeline;
-        const auto requestedDescription = PipelineDescription(requestedPipeline);
-        if (warnedPipeline != requestedDescription)
-        {
-            warnedPipeline = requestedDescription;
-            LOG_WARN("DLSS-NR: pipeline {} needs separate pre/post temporal contexts; "
-                     "using safe runtime stage {} and keeping the second boundary inactive",
-                     requestedDescription, PipelineDescription(activePipeline));
-        }
-    }
     const bool runBeforeSr = ShouldRunBeforeSR();
     const bool runAfterFg = ShouldRunAfterFG();
     const bool runAfterSrBeforeFg = ShouldRunAfterSRBeforeFG();
@@ -4593,6 +4685,8 @@ void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
                            unsigned long long historyKey)
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+    const auto pipeline = RuntimePipeline(*Config::Instance());
+    const NrContextScope contextScope(PipelineContextFor(pipeline, true));
     g_nr.wroteTarget = false;
     g_nr.preOriginalReady = false;
     const auto dispatchesBefore = g_nr.successfulDispatches;
@@ -4606,7 +4700,12 @@ void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
         g_nr.wroteTarget = StagePreUpscaleResult(cmdList, params);
 }
 
-ID3D12Resource* PreUpscaleResult() { return g_nr.wroteTarget ? g_nr.preOut : nullptr; }
+ID3D12Resource* PreUpscaleResult()
+{
+    const auto pipeline = RuntimePipeline(*Config::Instance());
+    auto& preContext = NrContextState(PipelineContextFor(pipeline, true));
+    return preContext.wroteTarget ? preContext.preOut : nullptr;
+}
 
 // The pass. Resources in, nothing read from anywhere the caller cannot see.
 
@@ -4736,39 +4835,59 @@ void ProbeD3D11(void* d3d11Device)
 
 CalibrationReading Calibration()
 {
+    const NrState& state = *g_lastNr;
     CalibrationReading r {};
-    r.suggestion = g_nr.calibSuggestion;
-    r.steadiness = g_nr.calibSteadiness;
-    r.samples = g_nr.calibCount;
-    r.usable = g_nr.calibUsable;
-    r.why = g_nr.calibWhy;
+    r.suggestion = state.calibSuggestion;
+    r.steadiness = state.calibSteadiness;
+    r.samples = state.calibCount;
+    r.usable = state.calibUsable;
+    r.why = state.calibWhy;
     return r;
 }
 
-bool IsRunning() { return g_nr.feature != nullptr && !g_nr.failed; }
+bool IsRunning()
+{
+    for (const NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+        if (state->feature != nullptr && !state->failed)
+            return true;
 
-const char* FailureReason() { return g_nr.failed ? g_nr.reason : ""; }
+    return false;
+}
+
+const char* FailureReason()
+{
+    if (g_lastNr->failed)
+        return g_lastNr->reason;
+
+    for (const NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+        if (state->failed)
+            return state->reason;
+
+    return "";
+}
 
 // What the game offers by way of exposure, and what has been read from it. For the menu, so a user
 // can see whether this game supplies one at all without having to read a log.
 ExposureStatus GameExposureStatus()
 {
+    const NrState& state = *g_lastNr;
     ExposureStatus s {};
-    s.seenFrames = g_nr.exposureFrames;
-    s.offeredNow = g_nr.exposureOfferedNow;
-    s.everOffered = g_nr.exposureEverOffered;
-    s.exposure = g_nr.gameExposure;
-    s.preExposure = g_nr.gamePreExposure;
+    s.seenFrames = state.exposureFrames;
+    s.offeredNow = state.exposureOfferedNow;
+    s.everOffered = state.exposureEverOffered;
+    s.exposure = state.gameExposure;
+    s.preExposure = state.gamePreExposure;
     return s;
 }
 
 AutoExposureStatus GetAutoExposureStatus()
 {
+    const NrState& state = *g_lastNr;
     AutoExposureStatus s {};
-    s.seenFrames = g_nr.autoExposureFrames;
-    s.active = g_nr.autoExposureReadable;
-    s.exposure = g_nr.autoExposureValue;
-    s.preExposure = g_nr.autoExposurePreExposure;
+    s.seenFrames = state.autoExposureFrames;
+    s.active = state.autoExposureReadable;
+    s.exposure = state.autoExposureValue;
+    s.preExposure = state.autoExposurePreExposure;
     return s;
 }
 
@@ -4784,21 +4903,19 @@ void RequestCapture(unsigned int frames)
 
 bool CaptureInProgress() { return g_capture.isActive(); }
 
-void Shutdown()
+void ShutdownNrContext()
 {
-    std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
-    DeferredSr::Shutdown();
-
-    for (auto& r : g_nrRetired)
+    auto& retired = ActiveNrRetired();
+    for (auto& r : retired)
     {
-        if (r.feature != nullptr && g_nr.release != nullptr)
-            g_nr.release(r.feature);
+        if (r.feature != nullptr && r.release != nullptr)
+            r.release(r.feature);
 
         if (r.resource != nullptr)
             r.resource->Release();
     }
 
-    g_nrRetired.clear();
+    retired.clear();
 
     if (g_nr.feature != nullptr && g_nr.release != nullptr)
         g_nr.release(g_nr.feature);
@@ -4996,5 +5113,20 @@ void Shutdown()
     g_lastGpuTime.reset();
 
     g_compose.reset();
+}
+
+void Shutdown()
+{
+    std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+    DeferredSr::Shutdown();
+
+    for (const auto context : { PipelineRuntimeContext::Shared,
+                                PipelineRuntimeContext::BeforeSr,
+                                PipelineRuntimeContext::BetweenSrFg,
+                                PipelineRuntimeContext::AfterFg })
+    {
+        const NrContextScope contextScope(context);
+        ShutdownNrContext();
+    }
 }
 } // namespace DlssNr

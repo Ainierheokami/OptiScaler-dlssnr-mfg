@@ -187,8 +187,8 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
             MfgUnlock::TryApply(dlssgModule);
 
             if (MfgUnlock::UnlockedMax() > 0)
-                State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(
-                    Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+                State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+                    Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
         }
         return dlssgModule;
     }

@@ -1774,10 +1774,10 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
         }
         else if (isAda)
         {
-            // The Ada unlock rewrites the native DLSS-G module in memory and must remain an
-            // explicit opt-in. An "auto"/missing INI value must leave native 2X untouched.
-            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false);
+            // The Ada unlock rewrites the native DLSS-G module in memory. It is enabled by default
+            // on Ada, while an explicit false in the INI still leaves native 2X untouched.
+            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(false);
@@ -1929,8 +1929,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             State::Instance().activeFgOutput = FGOutput::NoFG;
 
         // Initialize Ada and Ampere MFG unlock from config
-        State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(
-            Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
         State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         LOG_INFO("MFG policy: Ada unlock explicit={}, Ampere/Turing unlock explicit={}",
                  State::Instance().activeUnlockAdaMFG, State::Instance().activeUnlockAmpereMFG);

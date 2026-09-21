@@ -252,8 +252,68 @@ constexpr unsigned long long kMeterSlots = 4;
 // clear of the slot being read.
 constexpr uint32_t kTimingSlots = 4;
 
-VkState g_vk;
+VkState g_vkDefault;
+std::array<VkState, 3> g_vkIsolated;
+VkState* g_activeVk = &g_vkDefault;
+VkState* g_lastVk = &g_vkDefault;
+
+VkState& VkContextState(DlssNr::PipelineRuntimeContext context)
+{
+    switch (context)
+    {
+    case DlssNr::PipelineRuntimeContext::BeforeSr:
+        return g_vkIsolated[0];
+    case DlssNr::PipelineRuntimeContext::BetweenSrFg:
+        return g_vkIsolated[1];
+    case DlssNr::PipelineRuntimeContext::AfterFg:
+        return g_vkIsolated[2];
+    case DlssNr::PipelineRuntimeContext::Shared:
+    default:
+        return g_vkDefault;
+    }
+}
+
+VkState& ActiveVkState() { return *g_activeVk; }
+
+struct VkContextScope
+{
+    VkState* previous = nullptr;
+
+    explicit VkContextScope(DlssNr::PipelineRuntimeContext context) : previous(g_activeVk)
+    {
+        g_activeVk = &VkContextState(context);
+        g_lastVk = g_activeVk;
+    }
+
+    ~VkContextScope() { g_activeVk = previous; }
+};
+
+#define g_vk (ActiveVkState())
+
+VkDevice g_vkDeviceOwner = VK_NULL_HANDLE;
+bool g_vkNgxInitialised = false;
 std::mutex g_vkMutex;
+
+void AdoptVkApi(VkState& destination, const VkState& source)
+{
+    destination.forwarder = source.forwarder;
+    destination.probe = source.probe;
+    destination.init = source.init;
+    destination.create = source.create;
+    destination.evaluate = source.evaluate;
+    destination.release = source.release;
+    destination.setFloatSlot = source.setFloatSlot;
+    destination.probeFloat = source.probeFloat;
+}
+
+VkState* FindVkApiState()
+{
+    for (VkState* candidate : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+        if (candidate->forwarder != nullptr && candidate->create != nullptr && candidate->evaluate != nullptr)
+            return candidate;
+
+    return nullptr;
+}
 
 void Fail(const char* why)
 {
@@ -600,6 +660,15 @@ bool LoadForwarder()
     if (g_vk.forwarder != nullptr)
         return g_vk.create != nullptr;
 
+    if (g_activeVk != &g_vkDefault)
+    {
+        if (auto* shared = FindVkApiState(); shared != nullptr)
+        {
+            AdoptVkApi(g_vk, *shared);
+            return true;
+        }
+    }
+
     auto path = Util::FindFilePath(Util::DllPath().remove_filename(), "nvngx.dll_dlssnr.dll");
 
     if (!path.has_value())
@@ -724,65 +793,101 @@ std::optional<std::filesystem::path> FindSnippet()
 
 // ---------------------------------------------------------------------------------------------
 
-bool IsRunningVk() { return g_vk.feature != nullptr && !g_vk.failed; }
+void ShutdownVkContext(bool deviceAlive);
+void ShutdownAllVkContexts(bool deviceAlive);
 
-const char* FailureReasonVk() { return g_vk.failed ? g_vk.reason : ""; }
+bool IsRunningVk()
+{
+    for (const VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+        if (state->feature != nullptr && !state->failed)
+            return true;
+
+    return false;
+}
+
+const char* FailureReasonVk()
+{
+    if (g_lastVk->failed)
+        return g_lastVk->reason;
+
+    for (const VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+        if (state->failed)
+            return state->reason;
+
+    return "";
+}
 
 void RetryAfterFailureVk()
 {
     std::lock_guard<std::mutex> lock(g_vkMutex);
-    g_vk.failed = false;
-    g_vk.reason = "";
-    g_vk.waitingReason = "";
-    g_vk.reset = true;
-    g_vk.passNeedsReset.fill(true);
-    g_vk.activePasses = 0;
-    g_vk.frameGenerationPaused = false;
-    g_vk.pendingDlssReset = true;
+    for (VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+    {
+        state->failed = false;
+        state->reason = "";
+        state->waitingReason = "";
+        state->reset = true;
+        state->passNeedsReset.fill(true);
+        state->activePasses = 0;
+        state->frameGenerationPaused = false;
+        state->pendingDlssReset = true;
+    }
 }
 
 bool ConsumePendingDlssResetVk()
 {
     std::lock_guard<std::mutex> lock(g_vkMutex);
-    bool result = g_vk.pendingDlssReset;
-    g_vk.pendingDlssReset = false;
+    bool result = false;
+    for (VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+    {
+        result = result || state->pendingDlssReset;
+        state->pendingDlssReset = false;
+    }
     return result;
 }
 
-bool HasSeenUpscalerVk() { return g_vk.evaluateCalls != 0; }
+bool HasSeenUpscalerVk()
+{
+    for (const VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
+        if (state->evaluateCalls != 0)
+            return true;
 
-const char* WaitingReasonVk() { return g_vk.failed ? "" : g_vk.waitingReason; }
+    return false;
+}
 
-unsigned long long FramesVk() { return g_vk.frames; }
+const char* WaitingReasonVk() { return g_lastVk->failed ? "" : g_lastVk->waitingReason; }
 
-unsigned int ActivePassesVk() { return g_vk.activePasses; }
+unsigned long long FramesVk() { return g_lastVk->frames; }
 
-bool ExposureOfferedVk() { return g_vk.exposureOffered; }
+unsigned int ActivePassesVk() { return g_lastVk->activePasses; }
+
+bool ExposureOfferedVk() { return g_lastVk->exposureOffered; }
 
 ExposureStatus GameExposureStatusVk()
 {
+    const VkState& state = *g_lastVk;
     ExposureStatus s {};
-    s.seenFrames = g_vk.frames;
-    s.offeredNow = g_vk.exposureOffered;
-    s.everOffered = g_vk.exposureEverOffered;
-    s.exposure = g_vk.gameExposure;
-    s.preExposure = g_vk.gamePreExposure;
+    s.seenFrames = state.frames;
+    s.offeredNow = state.exposureOffered;
+    s.everOffered = state.exposureEverOffered;
+    s.exposure = state.gameExposure;
+    s.preExposure = state.gamePreExposure;
     return s;
 }
 
 AutoExposureStatus GetAutoExposureStatusVk()
 {
+    const VkState& state = *g_lastVk;
     AutoExposureStatus s {};
-    s.seenFrames = g_vk.autoExposureFrames;
+    s.seenFrames = state.autoExposureFrames;
     // Resource allocation only means the pass is capable of metering. Match the D3D12 status and
     // report active only after this frame actually dispatched the automatic-exposure stages.
-    s.active = g_vk.autoExposureActive;
-    s.exposure = g_vk.autoExposureValue;
-    s.preExposure = g_vk.autoExposurePreExposure;
+    s.active = state.autoExposureActive;
+    s.exposure = state.autoExposureValue;
+    s.preExposure = state.autoExposurePreExposure;
     return s;
 }
 
-std::optional<double> LastGpuTimeVk() { return g_vk.lastGpuTime; }
+std::optional<double> LastGpuTimeVk() { return g_lastVk->lastGpuTime; }
 
 static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
                        VkPhysicalDevice physicalDevice, VkDevice device, bool beforeUpscale,
@@ -816,6 +921,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         return;
 
     std::lock_guard<std::mutex> lock(g_vkMutex);
+    const auto pipeline = RuntimePipeline(cfg);
+    const VkContextScope contextScope(PipelineContextFor(pipeline, beforeUpscale));
 
     ++g_vk.evaluateCalls;
 
@@ -1058,9 +1165,16 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // A device change invalidates everything. The OLD device is presumed dead here -- the game
     // destroyed it, which already freed every resource made on it -- so abandon those handles rather
     // than call vkDestroy*/wait-idle on a dead device (that would be use-after-free). Rebuild fresh.
+    if (g_vkDeviceOwner != VK_NULL_HANDLE && g_vkDeviceOwner != device)
+    {
+        ShutdownAllVkContexts(false);
+        g_vkNgxInitialised = false;
+    }
+    g_vkDeviceOwner = device;
+
     if (g_vk.device != device)
     {
-        ShutdownVk(false);
+        ShutdownVkContext(false);
         g_vk.device = device;
         g_vk.instance = instance;
         g_vk.physicalDevice = physicalDevice;
@@ -1071,7 +1185,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     // Initialise NGX on this device, once. The snippet path is the model itself; the forwarder loads
     // it so the caller gate sees a module named nvngx.dll.
-    if (!g_vk.ngxInitialised)
+    if (!g_vkNgxInitialised)
     {
         auto snippet = FindSnippet();
 
@@ -1103,6 +1217,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             return;
         }
 
+        g_vkNgxInitialised = true;
         g_vk.ngxInitialised = true;
         LOG_INFO("DLSS-NR Vulkan: the model initialised on this device");
     }
@@ -1963,7 +2078,7 @@ NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_
     return result;
 }
 
-void ShutdownVk(bool deviceAlive)
+void ShutdownVkContext(bool deviceAlive)
 {
     if (!deviceAlive)
     {
@@ -2115,6 +2230,27 @@ void ShutdownVk(bool deviceAlive)
     g_vk.height = 0;
     g_vk.ngxInitialised = false;
     g_vk.reset = true;
+}
+
+void ShutdownAllVkContexts(bool deviceAlive)
+{
+    for (const auto context : { PipelineRuntimeContext::Shared,
+                                PipelineRuntimeContext::BeforeSr,
+                                PipelineRuntimeContext::BetweenSrFg,
+                                PipelineRuntimeContext::AfterFg })
+    {
+        const VkContextScope contextScope(context);
+        ShutdownVkContext(deviceAlive);
+    }
+}
+
+void ShutdownVk(bool deviceAlive)
+{
+    std::lock_guard<std::mutex> lock(g_vkMutex);
+    ShutdownAllVkContexts(deviceAlive);
+
+    g_vkDeviceOwner = VK_NULL_HANDLE;
+    g_vkNgxInitialised = false;
 }
 
 } // namespace DlssNr

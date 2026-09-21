@@ -1036,7 +1036,7 @@ bool Config::SaveIni()
     }
 
     const bool ampereUnlock = Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
-    const bool adaUnlock = ampereUnlock ? false : Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false);
+    const bool adaUnlock = ampereUnlock ? false : Instance()->FGDLSSGAdaMfgUnlock.value_or_default();
 
     // Frame Generation
     {

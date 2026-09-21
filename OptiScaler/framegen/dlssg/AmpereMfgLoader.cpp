@@ -269,8 +269,8 @@ void TrySetup()
     }
 
     // If Ada MFG unlock was set, disable it cleanly for RTX 30/20 to prevent conflict
-    if (cfg->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-        cfg->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
+    if (cfg->FGDLSSGAdaMfgUnlock.value_or_default() ||
+        cfg->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         LOG_INFO("AmpereMfgLoader: Turing/Ampere GPU detected ({}), prioritizing SM86/SM75 MFG unlock", gpu.name);
         cfg->FGDLSSGAdaMfgUnlock.set_volatile_value(false);

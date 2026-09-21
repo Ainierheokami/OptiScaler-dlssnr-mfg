@@ -23,12 +23,12 @@ int main()
           "dynamic split stage counts");
     Check(!split.usesDeferredBridge, "dynamic split never selects DeferredSr");
     Check(split.requiresStageIsolation, "dynamic split requires stage isolation");
-
-    const auto safe = CollapseToSafeStage(split);
-    Check(safe.valid && safe.runtimeFallback, "dynamic split has an explicit safe fallback");
-    Check(safe.beforeSr == 1 && safe.betweenSrFg == 0 && safe.afterFg == 0,
-          "safe fallback keeps the first pre-SR block");
-    Check(PipelineDescription(safe) == "NR1 -> SR/RR -> FG", "safe fallback preserves stage order");
+    Check(PipelineDescription(split) == "NR1 -> SR/RR -> NR2 -> FG",
+          "dynamic split preserves both real stages");
+    Check(PipelineContextFor(split, true) == PipelineRuntimeContext::BeforeSr,
+          "dynamic split uses an isolated pre-SR context");
+    Check(PipelineContextFor(split, false) == PipelineRuntimeContext::BetweenSrFg,
+          "dynamic split uses an isolated post-SR context");
 
     const auto post = ParsePipeline("SR/RR -> NR1 -> NR2 -> FG");
     Check(post.valid && post.betweenSrFg == 2 && !post.requiresStageIsolation,
@@ -43,5 +43,5 @@ int main()
           "single after-FG block remains supported");
 
     Check(!ParsePipeline("NR1 -> SR/RR -> NR1 -> FG").valid, "duplicate profiles are rejected");
-    std::puts("DLSS-NR pipeline isolation/fallback: PASS");
+    std::puts("DLSS-NR pipeline isolation: PASS");
 }

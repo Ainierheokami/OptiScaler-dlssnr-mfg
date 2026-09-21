@@ -31,8 +31,8 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
         return;
     }
 
-    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-        Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
+    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+        Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         MfgUnlock::TryApply();
         auto unlocked = MfgUnlock::UnlockedMax();
@@ -74,8 +74,8 @@ HWND DLSSG_Dx12::Hwnd() { return _hwnd; }
 
 int DLSSG_Dx12::GetMaxInterpolationCount() const
 {
-    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-        Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
+    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+        Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         auto unlocked = MfgUnlock::UnlockedMax();
         return unlocked > 0 ? static_cast<int>(unlocked) : 1;

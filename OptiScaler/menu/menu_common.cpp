@@ -3428,7 +3428,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     outputOptions = {
         { FGOutput::NoFG, "None" },
         { FGOutput::FSRFG, "AMD FSR FG", "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG" },
-        { FGOutput::DLSSG, "NVIDIA DLSS MFG", "Real NVIDIA DLSS Multi-Frame Generation for RTX 20/30/40. MFG unlock is opt-in and never falls back to FSR." },
+        { FGOutput::DLSSG, "NVIDIA DLSS MFG", "Real NVIDIA DLSS Multi-Frame Generation for RTX 20/30/40. Ada MFG is enabled by default; Ampere/Turing sidecar MFG remains opt-in and never falls back to FSR." },
         { FGOutput::XeFG, "Intel XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nEnable UI Composition if HUD ghosting" },
     };
 
@@ -3531,8 +3531,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
 
 
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_for_config_or(
-            config->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or_default() ||
+                                config->FGDLSSGUnlockAdaMFG.value_or_default();
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         const bool mfgUnlockVal = isAda ? mfgAdaVal : mfgAmpereVal;
         const bool activeMfgVal = isAda ? state.activeUnlockAdaMFG : state.activeUnlockAmpereMFG;
@@ -4672,8 +4672,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         ImGui::SameLine(0.0f, 16.0f);
 
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_for_config_or(
-            config->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or_default() ||
+                               config->FGDLSSGUnlockAdaMFG.value_or_default();
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
         if (ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg))

@@ -1013,8 +1013,8 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
     if (AmpereMfgLoader::LastStatus().ApiSuppressed)
         return 1;
 
-    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
-        Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
+    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
+        Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
         auto unlockedMax = MfgUnlock::UnlockedMax();
         // Do not advertise 6X while the version-specific in-memory patch is still pending or
