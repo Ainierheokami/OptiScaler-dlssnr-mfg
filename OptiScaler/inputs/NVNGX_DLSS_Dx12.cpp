@@ -1220,7 +1220,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // motion vectors too, and its handle can reach here because the branch above does not
             // return, so filtering on the parameter block alone would run the model twice a frame.
             if (result == NVSDK_NGX_Result_Success && nrUpscale &&
-                (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
+                (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                              rayReconstruction, 0, handleId);
 
@@ -1246,7 +1246,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
     // Same pass, for OptiScaler's own upscalers rather than native DLSS.
     if (optiResult == NVSDK_NGX_Result_Success && nrUpscale &&
-        (!preNr.substituted || DlssNr::ShouldRunAfterFG()))
+        (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
                                      rayReconstruction, 0, handleId);
 

@@ -41,6 +41,12 @@ struct PipelineLayout
     bool usesDeferredBridge = false;
 };
 
+struct PipelinePassRange
+{
+    unsigned int offset = 0;
+    unsigned int count = 0;
+};
+
 inline constexpr std::string_view DefaultPipeline = "SR,NR1,FG";
 
 inline bool IsNrNode(const PipelineNode& node) { return node.stage == PipelineStage::Nr; }
@@ -121,21 +127,20 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
 
     result.valid = true;
 
-    // BUG FIX 2: 增强SR/RR过渡验证 - 确保SR在不同配置下都能正确生效
-    // The native runtime has one temporal stack. A contiguous NR block maps directly to that
-    // stack. The one two-boundary shape is deliberately routed through the existing deferred
-    // contribution path, which owns a separate private DLSS SR boundary and is safe to compose.
+    // A contiguous NR block maps directly to one runtime stage. Multiple non-empty stages are
+    // evaluated at their own seam, with one feature history per stored NR profile.
     const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg > 0);
 
-    // 支持NR1->SR/RR->NR2的deferred bridge模式
-    result.usesDeferredBridge = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 0;
+    const unsigned int nonEmptyStages = (result.beforeSr > 0 ? 1u : 0u) +
+                                        (result.betweenSrFg > 0 ? 1u : 0u) +
+                                        (result.afterFg > 0 ? 1u : 0u);
 
-    // 额外支持NR->SR/RR->NR->FG的完整流水线模式
-    const bool fullPipeline = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 1;
-
-    result.runtimeSupported = oneBlock || result.usesDeferredBridge || fullPipeline;
+    // NR1 -> SR/RR -> NR2 is a normal two-seam pipeline. Keep the legacy flag false so it cannot
+    // silently select the private deferred-DLSS bridge and collapse the second layer.
+    result.usesDeferredBridge = false;
+    result.runtimeSupported = oneBlock || nonEmptyStages >= 2u;
     return result;
 }
 
@@ -252,17 +257,28 @@ inline PipelineLayout RuntimePipeline(const Config& config)
 inline unsigned int PipelinePassCount(const Config& config)
 {
     const auto layout = RuntimePipeline(config);
-    if (layout.usesDeferredBridge)
-        return 1;
-    // This function returns the pass count for the currently active stage:
-    // - Before SR: returns beforeSr count
-    // - Between SR/FG: returns betweenSrFg count (when beforeSr is 0)
-    // - After FG: returns afterFg count (when both beforeSr and betweenSrFg are 0)
-    if (layout.beforeSr > 0)
-        return layout.beforeSr;
+    return layout.beforeSr + layout.betweenSrFg + layout.afterFg;
+}
+
+inline unsigned int PipelineNrCount(const PipelineLayout& layout)
+{
+    return layout.beforeSr + layout.betweenSrFg + layout.afterFg;
+}
+
+inline PipelinePassRange PipelinePassesForStage(const Config& config, bool beforeUpscale,
+                                                bool finishedPicture = false)
+{
+    const auto layout = RuntimePipeline(config);
+    if (beforeUpscale)
+        return { 0u, layout.beforeSr };
+
+    if (finishedPicture && layout.afterFg > 0)
+        return { layout.beforeSr + layout.betweenSrFg, layout.afterFg };
+
     if (layout.betweenSrFg > 0)
-        return layout.betweenSrFg;
-    return layout.afterFg > 0 ? 1u : 1u;
+        return { layout.beforeSr, layout.betweenSrFg };
+
+    return { layout.beforeSr + layout.betweenSrFg, layout.afterFg };
 }
 
 inline bool PipelineUsesDeferredBridge(const Config& config)

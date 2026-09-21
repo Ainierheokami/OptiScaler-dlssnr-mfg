@@ -482,11 +482,8 @@ static bool ApplyPipelineOrder(Config* config, const PipelineLayout& layout)
         }
     }
     config->DlssNrPassOrder = SerializePassOrder(order);
-    // BUG FIX: Calculate total NR pass count by summing all stages, not taking max
-    const unsigned int totalNrPasses = layout.beforeSr + layout.betweenSrFg + layout.afterFg;
-    config->DlssNrPasses = layout.usesDeferredBridge
-                               ? 1u
-                               : std::max(totalNrPasses, 1u);
+    // Keep the legacy Passes key in sync with every NR node, including nodes on both sides of SR/RR.
+    config->DlssNrPasses = std::max(DlssNr::PipelineNrCount(layout), 1u);
     DlssNr::RetryAfterFailure();
     DlssNr::RetryAfterFailureVk();
     return true;
@@ -798,8 +795,13 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
 
 static void RenderNrLayerEditor(Config* config)
 {
-    int activePasses = static_cast<int>(std::clamp(config->DlssNrPasses.value_or_default(), 1u,
-                                                   DlssNr::MaxPassCount));
+    const auto pipeline = DlssNr::PipelineFromConfig(*config);
+    const unsigned int pipelinePasses = pipeline.valid ? DlssNr::PipelineNrCount(pipeline) : 0u;
+    const unsigned int configuredPasses = pipelinePasses > 0 ? pipelinePasses
+                                                             : config->DlssNrPasses.value_or_default();
+    if (pipelinePasses > 0 && config->DlssNrPasses.value_or_default() != pipelinePasses)
+        config->DlssNrPasses = pipelinePasses;
+    int activePasses = static_cast<int>(std::clamp(configuredPasses, 1u, DlssNr::MaxPassCount));
     auto order = DlssNr::PassOrder(*config);
 
     ImGui::SeparatorText(MENU_TEXT("NR layer stack", u8"NR \u5C42\u53E0"));
@@ -1196,14 +1198,31 @@ void RenderMenu(Config* config, float menuResScale)
         HelpMarker(MENU_TEXT("100% runs at native resolution. Lower values reduce model cost; values above 100% supersample. Only the model's contribution is resized; the game's frame remains full size.",
                              u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"));
 
-        int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
+        const auto visiblePipeline = DlssNr::PipelineFromConfig(*config);
+        const unsigned int visiblePipelinePasses = visiblePipeline.valid
+                                                       ? DlssNr::PipelineNrCount(visiblePipeline)
+                                                       : 0u;
+        const unsigned int effectivePipelinePasses = visiblePipelinePasses > 0
+                                                         ? visiblePipelinePasses
+                                                         : config->DlssNrPasses.value_or_default();
+        if (visiblePipelinePasses > 0 && config->DlssNrPasses.value_or_default() != visiblePipelinePasses)
+            config->DlssNrPasses = visiblePipelinePasses;
+        int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
         if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
                              (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
                              MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
-            config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) DlssNr::MaxPassCount);
+            ApplyPipelinePassCount(config, static_cast<unsigned int>(std::clamp(
+                passes, 1, (int) DlssNr::MaxPassCount)));
         if (ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"),
                               &config->DlssNrPasses, 1u))
+        {
+            ApplyPipelinePassCount(config, 1u);
             passes = 1;
+        }
+        const auto syncedPipeline = DlssNr::PipelineFromConfig(*config);
+        if (syncedPipeline.valid)
+            passes = (int) std::clamp(DlssNr::PipelineNrCount(syncedPipeline), 1u,
+                                      DlssNr::MaxPassCount);
         const bool showPass2 = passes >= 2;
         const bool showPass3 = passes >= 3;
         if (nativeVulkan)
@@ -2851,4 +2870,3 @@ void RenderMenu(Config* config, float menuResScale)
 }
 
 } // namespace DlssNr
-

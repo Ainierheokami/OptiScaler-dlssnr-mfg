@@ -2200,7 +2200,7 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
         }
 
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
-            (!preUpscaleSubstituted || DlssNr::ShouldRunAfterFG()))
+            (!preUpscaleSubstituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD,
                                          _frameCount);

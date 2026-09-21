@@ -1816,10 +1816,11 @@ NrPassTuning PassTuning(const Config& cfg, unsigned int pass)
     return result;
 }
 
-bool TuningMatchesFeature(const Config& cfg, unsigned int requestedPasses)
+bool TuningMatchesFeature(const Config& cfg, unsigned int passOffset, unsigned int requestedPasses)
 {
-    for (unsigned int pass = 0; pass < requestedPasses; ++pass)
+    for (unsigned int localPass = 0; localPass < requestedPasses; ++localPass)
     {
+        const unsigned int pass = passOffset + localPass;
         // A profile cannot be stale until its feature exists. This lets a user prepare pass 2 or 3
         // while running fewer layers without needlessly rebuilding pass 1.
         if (pass > 0 && g_nr.passFeature[pass] == nullptr)
@@ -2386,7 +2387,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // alternate one untouched; the next submission can switch normally if the new view is stable.
     const bool sameSubmission = frame.SubmissionEpoch != 0 && g_nr.lastSubmissionView.valid &&
                                 g_nr.lastSubmissionView.epoch == frame.SubmissionEpoch;
-    const bool alternateView = sameSubmission &&
+    const auto pipeline = DlssNr::RuntimePipeline(cfg);
+    const bool expectedStageTransition = sameSubmission &&
+        pipeline.beforeSr > 0 && pipeline.betweenSrFg > 0 && pipeline.afterFg == 0 &&
+        g_nr.lastSubmissionView.beforeUpscale != frame.BeforeUpscale;
+    const bool alternateView = sameSubmission && !expectedStageTransition &&
         !g_nr.lastSubmissionView.Matches(
             frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
             frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
@@ -2425,9 +2430,20 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const auto workWidth = (unsigned int) (width * workScale + 0.5f);
     const auto workHeight = (unsigned int) (height * workScale + 0.5f);
     const bool reduced = workWidth != width || workHeight != height;
-    const unsigned int configuredPasses = DlssNr::PipelinePassCount(cfg);
+    const auto passRange = DlssNr::PipelinePassesForStage(cfg, frame.BeforeUpscale, frame.FinishedPicture);
+    const unsigned int configuredPasses = passRange.count;
+    const unsigned int passOffset = passRange.offset;
+    const unsigned int configuredTotalPasses =
+        std::min(DlssNr::PipelinePassCount(cfg), DlssNr::MaxPassCount);
     const bool proxyBackend = cfg.DlssNrUseProxy.value_or_default();
     const unsigned int requestedPasses = proxyBackend ? 1u : configuredPasses;
+    const unsigned int requestedPassEnd = std::min(passOffset + requestedPasses, DlssNr::MaxPassCount);
+
+    if (requestedPasses == 0 || passOffset >= DlssNr::MaxPassCount || requestedPassEnd <= passOffset)
+    {
+        device->Release();
+        return;
+    }
 
     if (proxyBackend && configuredPasses > 1)
     {
@@ -2444,21 +2460,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     const bool resolutionChanged = g_nr.width != width || g_nr.height != height ||
                                    g_nr.workWidth != workWidth || g_nr.workHeight != workHeight;
-    const bool placementChanged = g_nr.feature != nullptr &&
-        (g_nr.beforeUpscale != frame.BeforeUpscale ||
-         g_nr.afterRayReconstruction != frame.AfterRayReconstruction);
-
     // The model reads its tuning once, while the feature is built, so a changed setting only takes
     // effect when the feature is rebuilt. TuningMatchesFeature was written to notice that and then
     // never called, which is why every one of these controls appeared to do nothing until something
     // else -- a resolution change -- happened to force a rebuild by accident.
-    const bool tuningChanged = !TuningMatchesFeature(cfg, requestedPasses);
+    const bool tuningChanged = !TuningMatchesFeature(cfg, passOffset, requestedPasses);
     if (tuningChanged)
     {
         g_nr.residualHistoryPrimed = false;
     }
 
-    if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged || placementChanged))
+    if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged))
     {
         // Parked rather than released: with frame generation the GPU can still be several frames
         // deep in work that references all of it.
@@ -2475,11 +2487,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         // Resolution and seam changes invalidate the scratch state. Tuning does not, and throwing
         // resources away for it would mean a reallocation every time a slider moves.
-        if (resolutionChanged || placementChanged)
+        if (resolutionChanged)
         {
-            if (placementChanged)
-                ForgetCalibration();
-
             ParkNrResource(g_nr.output);
             ParkNrResource(g_nr.passScratch);
             ParkNrResource(g_nr.colorCopy);
@@ -2722,7 +2731,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // and clear their failure latch so a later 1 -> N change is a deliberate retry.
     for (unsigned int pass = 1; pass < DlssNr::MaxPassCount; ++pass)
     {
-        if (pass >= requestedPasses)
+        if (pass >= configuredTotalPasses)
         {
             ParkNrFeature(g_nr.passFeature[pass]);
             g_nr.passNeedsReset[pass] = false;
@@ -2734,7 +2743,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // Do not create another feature, and do not evaluate any feature, while a requested layer still
     // belongs to the current submission epoch. This keeps multiple upscaler evaluations recorded on
     // one command list from recreating the historical create/evaluate GPU hang.
-    for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+    for (unsigned int pass = std::max(1u, passOffset); pass < requestedPassEnd; ++pass)
     {
         if (!g_nr.passPendingSubmission[pass])
             continue;
@@ -2754,9 +2763,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // NGX feature creation records work on the supplied command list; evaluating that feature before
     // the list has been submitted is the creation-frame GPU hang that caused the old multi-pass path
     // to be removed. A new feature therefore gets an entire build-only frame and starts next time.
-    if (g_nr.passScratch != nullptr)
+    if (passOffset > 0 || g_nr.passScratch != nullptr)
     {
-        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+        for (unsigned int pass = std::max(1u, passOffset); pass < requestedPassEnd; ++pass)
         {
             if (g_nr.passFeature[pass] != nullptr)
                 continue;
@@ -3365,15 +3374,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // Count only a contiguous set of ready, separate feature histories. A failed extra creation never
     // falls back to reusing the main feature: that tells one temporal model several frames elapsed in
     // one game frame and makes its history fight the later layers.
-    unsigned int effectivePasses = 1;
-    if (g_nr.passScratch != nullptr)
+    unsigned int effectivePasses = 0;
+    for (unsigned int localPass = 0; localPass < requestedPasses; ++localPass)
     {
-        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
-        {
-            if (g_nr.passFeature[pass] == nullptr || g_nr.passPendingSubmission[pass])
-                break;
-            ++effectivePasses;
-        }
+        const unsigned int pass = passOffset + localPass;
+        const bool missing = pass == 0 ? g_nr.feature == nullptr : g_nr.passFeature[pass] == nullptr;
+        const bool pending = pass > 0 && g_nr.passPendingSubmission[pass];
+        if (missing || pending)
+            break;
+        ++effectivePasses;
     }
 
     {
@@ -3422,9 +3431,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     int result = NVSDK_NGX_Result_Success;
 
-    for (unsigned int pass = 0; pass < effectivePasses && result == NVSDK_NGX_Result_Success;
-         ++pass)
+    for (unsigned int localPass = 0; localPass < effectivePasses && result == NVSDK_NGX_Result_Success;
+         ++localPass)
     {
+        const unsigned int pass = passOffset + localPass;
         void* const passFeature = pass == 0 ? g_nr.feature : g_nr.passFeature[pass];
         const bool passReset = g_nr.reset || (pass > 0 && g_nr.passNeedsReset[pass]);
         const auto tuning = PassTuning(cfg, pass);
@@ -3449,7 +3459,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         finalAnswer = passOutput;
         MakeModelReadable(finalAnswer);
 
-        if (pass + 1 < effectivePasses)
+        if (localPass + 1 < effectivePasses)
         {
             passInput = finalAnswer;
             passOutput = passOutput == g_nr.output ? g_nr.passScratch : g_nr.output;
@@ -4039,6 +4049,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     DlssNrNative::SetPrecision(precision);
     const bool runBeforeSr = ShouldRunBeforeSR();
     const bool runAfterFg = ShouldRunAfterFG();
+    const bool runAfterSrBeforeFg = ShouldRunAfterSRBeforeFG();
     const bool deferredPipeline = cfg.DlssNrDeferredDlss.value_or_default() ||
                                   PipelineUsesDeferredBridge(cfg);
 
@@ -4235,7 +4246,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     // malformed or unsupported allocations still stay post. Rechecking on the post call makes this
     // a real fallback rather than dropping NR.
     bool preSrCompatible = true;
-    if (runBeforeSr && !forcePost)
+    if (runBeforeSr && beforeUpscale && !forcePost)
     {
         ID3D12Resource* preColor = GetResource(params, NVSDK_NGX_Parameter_Color, "DLSSD.Color");
         unsigned int renderWidth = 0, renderHeight = 0, colorBaseX = 0, colorBaseY = 0;
@@ -4285,7 +4296,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     }
 
     const bool configuredBefore = runBeforeSr && !forcePost &&
-                                  preSrCompatible;
+                                  (beforeUpscale ? preSrCompatible : !runAfterSrBeforeFg);
     const bool residualAcrossRr = cfg.DlssNrResidualAcrossRr.value_or_default() &&
                                   configuredBefore && forcePost;
     // This needs both seams of one evaluate: the before-upscale seam captures the signed residual and

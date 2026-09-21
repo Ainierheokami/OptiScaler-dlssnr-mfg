@@ -1157,7 +1157,16 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
-    const unsigned int requestedPasses = PipelinePassCount(cfg);
+    const auto passRange = PipelinePassesForStage(cfg, beforeUpscale);
+    const unsigned int requestedPasses = passRange.count;
+    const unsigned int passOffset = passRange.offset;
+    const unsigned int requestedPassEnd = std::min(passOffset + requestedPasses, MaxPassCount);
+
+    if (requestedPasses == 0 || passOffset >= MaxPassCount || requestedPassEnd <= passOffset)
+    {
+        g_vk.waitingReason = "the selected pipeline has no NR layer for this stage";
+        return;
+    }
 
     // Do not evaluate, rebuild, or destroy features whose creation is still merely recorded.
     // The event is retained until teardown; it may still be referenced by the game's command buffer.
@@ -1193,7 +1202,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // Resize. The feature is built for a size and has to be rebuilt when the frame OR the working
     // size changes -- moving the slider is a rebuild, which is why it is compared here.
     if (g_vk.width != width || g_vk.height != height || g_vk.workWidth != workWidth ||
-        g_vk.workHeight != workHeight || tuningChanged || g_vk.builtBeforeUpscale != beforeUpscale)
+        g_vk.workHeight != workHeight || tuningChanged)
     {
         // This block releases the feature and frees the surfaces below IMMEDIATELY. A frame-size
         // change is already fenced by the game -- it recreates the swapchain around it -- but moving
@@ -1347,9 +1356,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // records work on this command buffer; evaluating it before this buffer has been submitted is a
     // known GPU-hang pattern on the D3D12 sibling path. GPU-event staging confirms completion
     // without stalling the whole device every frame.
-    if (g_vk.passScratch.Valid())
+    if (passOffset > 0 || g_vk.passScratch.Valid())
     {
-        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+        for (unsigned int pass = std::max(1u, passOffset); pass < requestedPassEnd; ++pass)
         {
             if (g_vk.passFeatures[pass] != nullptr)
                 continue;
@@ -1769,25 +1778,26 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
                  (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0 ? "yes" : "no");
     }
 
-    unsigned int effectivePasses = 1;
-    if (g_vk.passScratch.Valid())
+    unsigned int effectivePasses = 0;
+    for (unsigned int localPass = 0; localPass < requestedPasses; ++localPass)
     {
-        for (unsigned int pass = 1; pass < requestedPasses; ++pass)
-        {
-            if (g_vk.passFeatures[pass] == nullptr)
-                break;
-            ++effectivePasses;
-        }
+        const unsigned int pass = passOffset + localPass;
+        const void* feature = pass == 0 ? g_vk.feature : g_vk.passFeatures[pass];
+        if (feature == nullptr)
+            break;
+        ++effectivePasses;
     }
 
     OwnedImage* passInput = modelInput;
     OwnedImage* passOutput = &g_vk.output;
     OwnedImage* finalAnswer = nullptr;
     const bool resetAll = g_vk.reset;
-    for (unsigned int pass = effectivePasses; pass < MaxPassCount; ++pass)
-        g_vk.passNeedsReset[pass] = true;
-    for (unsigned int pass = 0; pass < effectivePasses; ++pass)
+    for (unsigned int pass = 0; pass < MaxPassCount; ++pass)
+        if (pass < passOffset || pass >= passOffset + effectivePasses)
+            g_vk.passNeedsReset[pass] = true;
+    for (unsigned int localPass = 0; localPass < effectivePasses; ++localPass)
     {
+        const unsigned int pass = passOffset + localPass;
         void* const feature = pass == 0 ? g_vk.feature : g_vk.passFeatures[pass];
         const auto tuning = PassTuning(cfg, pass);
         const bool reset = resetAll || g_vk.passNeedsReset[pass];
@@ -1814,7 +1824,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         g_vk.passNeedsReset[pass] = false;
 
         finalAnswer = passOutput;
-        if (pass + 1 < effectivePasses)
+        if (localPass + 1 < effectivePasses)
         {
             passInput = finalAnswer;
             passOutput = passOutput == &g_vk.output ? &g_vk.passScratch : &g_vk.output;
@@ -1948,11 +1958,6 @@ NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_
                                                VkInstance instance, VkPhysicalDevice physicalDevice,
                                                VkDevice device)
 {
-    // The deferred bridge is a D3D12-only implementation. On native Vulkan, skip the
-    // pre-SR substitution so the caller can run the safe post-SR fallback once.
-    if (PipelineUsesDeferredBridge(*Config::Instance()))
-        return nullptr;
-
     NVSDK_NGX_Resource_VK* result = nullptr;
     EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, true, &result);
     return result;

@@ -1033,7 +1033,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
             // A native NGX table also carries FrameGeneration handles, whose output is already
             // interpolated. NR belongs to SR/RR only; editing generated frames here makes motion
             // expose a stale-frame overlay. Preserve the original evaluate for every other feature.
-            if (result == NVSDK_NGX_Result_Success && nrUpscale && !preNr.substituted)
+            if (result == NVSDK_NGX_Result_Success && nrUpscale &&
+                (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
                 DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
 
             return result;
@@ -1107,7 +1108,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     // Asked of the live feature rather than of the config: the config is what was requested and the
     // feature is what is actually running, and they differ for a frame after any backend change and
     // permanently after a fallback.
-    if (upscaleResult && nrUpscale && !bridged && !preNr.substituted)
+    if (upscaleResult && nrUpscale && !bridged &&
+        (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
         DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
 
     return upscaleResult ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;

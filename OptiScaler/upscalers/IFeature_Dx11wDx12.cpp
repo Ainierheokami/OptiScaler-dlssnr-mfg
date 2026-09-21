@@ -468,7 +468,7 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
         }
 
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
-            (!preUpscaleSubstituted || DlssNr::ShouldRunAfterFG()))
+            (!preUpscaleSubstituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
         {
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD,
