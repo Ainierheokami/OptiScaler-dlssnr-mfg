@@ -39,6 +39,8 @@ struct PipelineLayout
     bool valid = false;
     bool runtimeSupported = false;
     bool usesDeferredBridge = false;
+    bool requiresStageIsolation = false;
+    bool runtimeFallback = false;
 };
 
 struct PipelinePassRange
@@ -127,10 +129,11 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
 
     result.valid = true;
 
-    // A contiguous NR block maps directly to one runtime stage. The one two-boundary shape is
-    // deliberately routed through the deferred SR bridge: its private generation owns separate
-    // render/output-sized resources and an explicit completion lifetime. Sending both seams through
-    // the ordinary NR state would rebuild the same feature every time the frame changes resolution.
+    // A contiguous NR block maps directly to one runtime stage. A request that places NR on both
+    // sides of SR/RR (or both before and after FG) needs two independent temporal/resource contexts.
+    // The current DX12/Vulkan implementations intentionally keep one context, so mark this shape
+    // for an explicit runtime fallback instead of pretending it is safe to rebuild that context
+    // halfway through one submitted command list.
     const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg > 0);
@@ -139,9 +142,68 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
                                         (result.betweenSrFg > 0 ? 1u : 0u) +
                                         (result.afterFg > 0 ? 1u : 0u);
 
-    result.usesDeferredBridge = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 0;
+    // DeferredSr is a separate opt-in DLSS contribution path. A normal dynamic pipeline must never
+    // select it implicitly: it does not mean "run another NR layer after SR/RR".
+    result.usesDeferredBridge = false;
+    result.requiresStageIsolation = nonEmptyStages > 1u;
     result.runtimeSupported = oneBlock || result.usesDeferredBridge || nonEmptyStages >= 2u;
     return result;
+}
+
+inline PipelineLayout CollapseToSafeStage(const PipelineLayout& requested)
+{
+    if (!requested.valid || !requested.requiresStageIsolation)
+        return requested;
+
+    std::vector<PipelineNode> nodes;
+    nodes.reserve(requested.nodes.size());
+
+    // A post-upscale stage is the stable boundary: it sees the completed SR/RR output and does not
+    // replace the game's Color resource while the native upscaler still owns it. Prefer that stage
+    // whenever the requested layout has one. If it does not, keep a pre-SR stage; an after-FG-only
+    // request remains the last resort for the native-DX12 late path.
+    const unsigned int begin = requested.betweenSrFg > 0
+                                   ? requested.srIndex + 1u
+                                   : (requested.beforeSr > 0 ? 0u : requested.fgIndex + 1u);
+    const unsigned int end = requested.betweenSrFg > 0
+                                 ? requested.fgIndex
+                                 : (requested.beforeSr > 0 ? requested.srIndex
+                                                            : static_cast<unsigned int>(requested.nodes.size()));
+
+    nodes.push_back({ PipelineStage::SrRr, 0 });
+    if (requested.betweenSrFg > 0)
+    {
+        // Collapse the selected stage to the first sequential profile. The dynamic config keeps the
+        // user's PassOrder separately, so this still uses the first configured NR tuning without
+        // asking the single runtime context to jump to a non-contiguous profile slot.
+        unsigned int profile = 0;
+        for (unsigned int i = begin; i < end; ++i)
+            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
+                nodes.push_back({ PipelineStage::Nr, profile++ });
+        nodes.push_back({ PipelineStage::Fg, 0 });
+    }
+    else if (requested.beforeSr > 0)
+    {
+        unsigned int profile = 0;
+        for (unsigned int i = begin; i < end; ++i)
+            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
+                nodes.insert(nodes.begin() + profile++, { PipelineStage::Nr, profile - 1u });
+        // The SR marker must follow the selected pre-SR block.
+        nodes.push_back({ PipelineStage::SrRr, 0 });
+        nodes.push_back({ PipelineStage::Fg, 0 });
+    }
+    else
+    {
+        nodes.push_back({ PipelineStage::Fg, 0 });
+        unsigned int profile = 0;
+        for (unsigned int i = begin; i < end; ++i)
+            if (IsNrNode(requested.nodes[i]) && profile < MaxPassCount)
+                nodes.push_back({ PipelineStage::Nr, profile++ });
+    }
+
+    auto safe = AnalysePipeline(std::move(nodes));
+    safe.runtimeFallback = true;
+    return safe;
 }
 
 inline PipelineLayout ParsePipeline(std::string_view text)
@@ -259,7 +321,7 @@ inline PipelineLayout RuntimePipeline(const Config& config)
 {
     const auto parsed = PipelineFromConfig(config);
     if (parsed.runtimeSupported)
-        return parsed;
+        return CollapseToSafeStage(parsed);
     return LegacyPipeline(config);
 }
 
@@ -294,7 +356,10 @@ inline PipelinePassRange PipelinePassesForStage(const Config& config, bool befor
 
 inline bool PipelineUsesDeferredBridge(const Config& config)
 {
-    return RuntimePipeline(config).usesDeferredBridge;
+    // The private DeferredSr bridge is controlled only by DlssNrDeferredDlss. It is not an
+    // implementation of a general `NR -> SR/RR -> NR` pipeline and must not be inferred here.
+    (void) config;
+    return false;
 }
 
 inline std::string SerializePipeline(const std::vector<PipelineNode>& nodes)

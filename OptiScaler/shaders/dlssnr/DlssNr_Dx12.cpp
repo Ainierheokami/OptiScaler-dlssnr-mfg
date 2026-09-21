@@ -2387,11 +2387,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // alternate one untouched; the next submission can switch normally if the new view is stable.
     const bool sameSubmission = frame.SubmissionEpoch != 0 && g_nr.lastSubmissionView.valid &&
                                 g_nr.lastSubmissionView.epoch == frame.SubmissionEpoch;
-    const auto pipeline = DlssNr::RuntimePipeline(cfg);
-    const bool expectedStageTransition = sameSubmission &&
-        pipeline.beforeSr > 0 && pipeline.betweenSrFg > 0 && pipeline.afterFg == 0 &&
-        g_nr.lastSubmissionView.beforeUpscale != frame.BeforeUpscale;
-    const bool alternateView = sameSubmission && !expectedStageTransition &&
+    const bool alternateView = sameSubmission &&
         !g_nr.lastSubmissionView.Matches(
             frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
             frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
@@ -2460,6 +2456,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     const bool resolutionChanged = g_nr.width != width || g_nr.height != height ||
                                    g_nr.workWidth != workWidth || g_nr.workHeight != workHeight;
+    const bool placementChanged = g_nr.feature != nullptr &&
+        (g_nr.beforeUpscale != frame.BeforeUpscale ||
+         g_nr.afterRayReconstruction != frame.AfterRayReconstruction);
     // The model reads its tuning once, while the feature is built, so a changed setting only takes
     // effect when the feature is rebuilt. TuningMatchesFeature was written to notice that and then
     // never called, which is why every one of these controls appeared to do nothing until something
@@ -2470,7 +2469,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.residualHistoryPrimed = false;
     }
 
-    if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged))
+    if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged || placementChanged))
     {
         // Parked rather than released: with frame generation the GPU can still be several frames
         // deep in work that references all of it.
@@ -2487,7 +2486,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         // Resolution and seam changes invalidate the scratch state. Tuning does not, and throwing
         // resources away for it would mean a reallocation every time a slider moves.
-        if (resolutionChanged)
+        if (resolutionChanged || placementChanged)
         {
             ParkNrResource(g_nr.output);
             ParkNrResource(g_nr.passScratch);
@@ -4047,11 +4046,25 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         lastPrecision = precision;
     }
     DlssNrNative::SetPrecision(precision);
+    const auto requestedPipeline = PipelineFromConfig(cfg);
+    const auto activePipeline = RuntimePipeline(cfg);
+    if (requestedPipeline.valid && requestedPipeline.requiresStageIsolation && activePipeline.runtimeFallback)
+    {
+        static std::string warnedPipeline;
+        const auto requestedDescription = PipelineDescription(requestedPipeline);
+        if (warnedPipeline != requestedDescription)
+        {
+            warnedPipeline = requestedDescription;
+            LOG_WARN("DLSS-NR: pipeline {} needs separate pre/post temporal contexts; "
+                     "using safe runtime stage {} and keeping the second boundary inactive",
+                     requestedDescription, PipelineDescription(activePipeline));
+        }
+    }
     const bool runBeforeSr = ShouldRunBeforeSR();
     const bool runAfterFg = ShouldRunAfterFG();
     const bool runAfterSrBeforeFg = ShouldRunAfterSRBeforeFG();
-    const bool deferredPipeline = cfg.DlssNrDeferredDlss.value_or_default() ||
-                                  PipelineUsesDeferredBridge(cfg);
+    const bool deferredPipeline = cfg.DlssNrDeferredDlss.value_or_default() &&
+                                  !requestedPipeline.requiresStageIsolation;
 
     // A paused FG provider can leave the game presenting a menu or a held backbuffer while the
     // upscaler seam continues to receive callbacks. NR is a temporal model, so repeatedly editing

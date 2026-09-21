@@ -31,8 +31,8 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
         return;
     }
 
-    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-        Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
+        Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
     {
         MfgUnlock::TryApply();
         auto unlocked = MfgUnlock::UnlockedMax();
@@ -40,7 +40,7 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
         return;
     }
 
-    if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default())
+    if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
     {
         if (ampereStatus.ApiSuppressed)
         {
@@ -74,14 +74,14 @@ HWND DLSSG_Dx12::Hwnd() { return _hwnd; }
 
 int DLSSG_Dx12::GetMaxInterpolationCount() const
 {
-    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-        Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
+        Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
     {
         auto unlocked = MfgUnlock::UnlockedMax();
         return unlocked > 0 ? static_cast<int>(unlocked) : 1;
     }
 
-    if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default())
+    if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
     {
         int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
         if (ampereMax < 1 || ampereMax > 3)

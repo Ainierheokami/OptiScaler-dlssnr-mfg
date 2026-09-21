@@ -700,12 +700,16 @@ static void RenderPipelineEditor(Config* config)
                                              u8"\u6D41\u6C34\u7EBF\u987A\u5E8F\u5DF2\u5E94\u7528\uFF1B\u4E0B\u4E00\u5E27\u4F1A\u91CD\u5EFA\u53D7\u5F71\u54CD\u7684\u9636\u6BB5\u3002"));
     if (rejected || (current.valid && !current.runtimeSupported))
         ImGui::TextWrapped("%s", MENU_TEXT(
-            "This order needs more than the currently safe runtime boundaries. Use one NR block, or NR -> SR/RR -> NR -> FG (deferred bridge).",
-            u8"\u8BE5\u987A\u5E8F\u8D85\u51FA\u5F53\u524D\u5B89\u5168\u8FD0\u884C\u8FB9\u754C\u3002\u8BF7\u4F7F\u7528\u5355\u4E2A NR \u5C42\u5757\uFF0C\u6216 NR \u2192 SR/RR \u2192 NR \u2192 FG\uFF08deferred \u6865\u63A5\uFF09\u3002"));
+            "This order is not accepted by the pipeline parser. Keep SR/RR and FG unique and place NR layers in one contiguous block.",
+            u8"\u8BE5\u987A\u5E8F\u672A\u901A\u8FC7\u6D41\u6C34\u7EBF\u89E3\u6790\u3002\u8BF7\u4FDD\u6301 SR/RR \u548C FG \u5404\u4E00\u4E2A\uFF0C\u5E76\u5C06 NR \u5C42\u653E\u5728\u540C\u4E00\u4E2A\u8FDE\u7EED\u5757\u4E2D\u3002"));
+    else if (current.valid && current.requiresStageIsolation)
+        ImGui::TextWrapped("%s", MENU_TEXT(
+            "This layout crosses two resolution boundaries. The current runtime keeps the first NR block and skips the unsafe second boundary; it will not rebuild one temporal feature twice in a submission.",
+            u8"\u8BE5\u5E03\u5C40\u8DE8\u8D8A\u4E24\u4E2A\u5206\u8FA8\u7387\u8FB9\u754C\u3002\u5F53\u524D\u8FD0\u884C\u65F6\u4FDD\u7559\u7B2C\u4E00\u4E2A NR \u5757\uFF0C\u8DF3\u8FC7\u4E0D\u5B89\u5168\u7684\u7B2C\u4E8C\u4E2A\u8FB9\u754C\uFF1B\u4E0D\u4F1A\u5728\u540C\u4E00\u6B21\u63D0\u4EA4\u4E2D\u91CD\u5EFA\u540C\u4E00\u4E2A\u65F6\u57DF\u7279\u6027\u3002"));
     else
         ImGui::TextDisabled("%s", MENU_TEXT(
-            "Supported examples: NR -> NR -> SR/RR -> FG, SR/RR -> NR -> NR -> FG, and NR -> SR/RR -> NR -> FG.",
-            u8"\u652F\u6301\u793A\u4F8B\uFF1ANR \u2192 NR \u2192 SR/RR \u2192 FG\u3001SR/RR \u2192 NR \u2192 NR \u2192 FG\uFF0C\u4EE5\u53CA NR \u2192 SR/RR \u2192 NR \u2192 FG\u3002"));
+            "Supported examples keep all NR layers on one side of SR/RR: NR -> NR -> SR/RR -> FG, or SR/RR -> NR -> NR -> FG.",
+            u8"\u652F\u6301\u793A\u4F8B\u4F1A\u5C06 NR \u5C42\u653E\u5728 SR/RR \u7684\u540C\u4E00\u4FA7\uFF1ANR \u2192 NR \u2192 SR/RR \u2192 FG\uFF0C\u6216 SR/RR \u2192 NR \u2192 NR \u2192 FG\u3002"));
 }
 
 static void RenderNrLayerBody(Config* config, unsigned int source)

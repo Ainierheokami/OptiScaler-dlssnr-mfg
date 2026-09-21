@@ -3329,7 +3329,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
     auto config = ctx.config;
-    const bool ampereActive = config->FGDLSSGAmpereMfgUnlock.value_or_default();
+    const bool ampereActive = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
     bool external = config->ExternalFrameGeneration.value_or_default() || ampereActive;
     if (ampereActive)
     {
@@ -3531,8 +3531,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
 
 
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or(config->FGDLSSGUnlockAdaMFG.value_or_default());
-        const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_or_default();
+        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_for_config_or(
+            config->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         const bool mfgUnlockVal = isAda ? mfgAdaVal : mfgAmpereVal;
         const bool activeMfgVal = isAda ? state.activeUnlockAdaMFG : state.activeUnlockAmpereMFG;
 
@@ -4671,8 +4672,9 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         ImGui::SameLine(0.0f, 16.0f);
 
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or(config->FGDLSSGUnlockAdaMFG.value_or_default());
-        const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_or_default();
+        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_for_config_or(
+            config->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
         if (ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg))
         {

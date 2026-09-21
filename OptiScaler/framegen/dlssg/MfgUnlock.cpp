@@ -1417,8 +1417,8 @@ bool MfgUnlock::IsSupportedGpu()
 
 void MfgUnlock::TryApply(HMODULE requestedModule)
 {
-    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() &&
-        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) &&
+        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
         return;
 
     // The kernel retarget is Ada-specific. Do not patch Ampere/Turing or change Blackwell's working path.
@@ -1520,8 +1520,8 @@ unsigned int MfgUnlock::UnlockedMax()
 
 bool MfgUnlock::Pending()
 {
-    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() &&
-        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) &&
+        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false))
         return false;
 
     if (g_status.ModuleFound)

@@ -230,7 +230,8 @@ bool Config::Reload(std::filesystem::path iniPath)
                 else
                     FGDLSSGAmpereMfgKernelImage.set_from_config("Auto");
             }
-            if (FGDLSSGAmpereMfgUnlock.value_or_default())
+            // "auto" is intentionally not an opt-in for the experimental MFG sidecar.
+            if (FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
             {
                 ExternalFrameGeneration = true;
                 FGDLSSGAdaMfgUnlock = false;

@@ -1765,7 +1765,7 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
             // MFG sidecars and in-memory kernel patches are experimental. Keep the user's
             // explicit setting, but do not turn them on merely because an RTX 20/30 card is
             // present. This also prevents the Ampere loader from racing the game's native path.
-            const bool ampereUnlock = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default();
+            const bool ampereUnlock = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(ampereUnlock);
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(false);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(false);
@@ -1776,8 +1776,8 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
         {
             // The Ada unlock rewrites the native DLSS-G module in memory and must remain an
             // explicit opt-in. An "auto"/missing INI value must leave native 2X untouched.
-            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
+            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false) ||
+                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false);
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(false);
@@ -1908,7 +1908,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
         // Initial state of FG
         State::Instance().externalFrameGeneration = Config::Instance()->ExternalFrameGeneration.value_or_default() ||
-                                                    Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default();
+                                                    Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         if (State::Instance().externalFrameGeneration)
         {
             // Only runtime overrides: preserve the user's OptiFG configuration for the next
@@ -1929,9 +1929,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             State::Instance().activeFgOutput = FGOutput::NoFG;
 
         // Initialize Ada and Ampere MFG unlock from config
-        State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or(
-            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default());
-        State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default();
+        State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false));
+        State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
+        LOG_INFO("MFG policy: Ada unlock explicit={}, Ampere/Turing unlock explicit={}",
+                 State::Instance().activeUnlockAdaMFG, State::Instance().activeUnlockAmpereMFG);
 
         // Init Kernel proxies
         NtdllProxy::Init();
