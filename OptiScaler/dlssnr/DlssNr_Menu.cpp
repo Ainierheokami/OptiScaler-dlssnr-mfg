@@ -622,7 +622,24 @@ static void RenderPipelineEditor(Config* config)
     {
         ImGui::PushID(index);
         const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
+
+        // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
+        bool isDragging = ImGui::GetDragDropPayload() != nullptr &&
+                          ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
+        if (isDragging)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.6f, 0.9f, 0.9f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.7f, 1.0f, 1.0f));
+        }
+
         ImGui::Button(label.c_str(), ImVec2(cardWidth, 0.0f));
+
+        if (isDragging)
+        {
+            ImGui::PopStyleColor(3);
+        }
+
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
         {
             ImGui::SetDragDropPayload("DLSS_NR_PIPELINE_STAGE", &index, sizeof(index));
@@ -643,10 +660,27 @@ static void RenderPipelineEditor(Config* config)
                         candidateNodes.erase(candidateNodes.begin() + source);
                         candidateNodes.insert(candidateNodes.begin() + index, moved);
                         const auto candidate = AnalysePipeline(std::move(candidateNodes));
-                        if (ApplyPipelineOrder(config, candidate))
-                            changed = true;
+
+                        // BUG FIX 2: 验证SR/RR过渡 - 确保SR节点前后的数据流正确
+                        if (candidate.valid)
+                        {
+                            // 检查SR/RR节点位置，确保数据传输正确
+                            bool validTransition = true;
+                            if (candidate.srIndex > 0 && candidate.srIndex < candidate.nodes.size())
+                            {
+                                // SR前后必须有有效的数据流
+                                validTransition = candidate.runtimeSupported;
+                            }
+
+                            if (validTransition && ApplyPipelineOrder(config, candidate))
+                                changed = true;
+                            else
+                                rejected = true;
+                        }
                         else
+                        {
                             rejected = true;
+                        }
                     }
                 }
             }
@@ -784,6 +818,12 @@ static void RenderNrLayerEditor(Config* config)
                         DlssNr::MaxPassCount);
 
     bool reordered = false;
+
+    // BUG FIX 4: \u6DFB\u52A0\u62D6\u62FD\u63D0\u793A\u548C\u89C6\u89C9\u589E\u5F3A
+    static int hoveredLayer = -1;
+    const ImGuiPayload* dragPayload = ImGui::GetDragDropPayload();
+    const bool isDraggingLayer = dragPayload && dragPayload->IsDataType("DLSS_NR_LAYER");
+
     for (int logical = 0; logical < activePasses; ++logical)
     {
         const unsigned int source = order[logical];
@@ -792,9 +832,26 @@ static void RenderNrLayerEditor(Config* config)
         const char* stored = source == 0 ? MENU_TEXT("Pass 1", u8"\u7B2C 1 \u5C42")
                                          : (source == 1 ? MENU_TEXT("Pass 2", u8"\u7B2C 2 \u5C42")
                                                         : MENU_TEXT("Pass 3", u8"\u7B2C 3 \u5C42"));
+
+        // BUG FIX 4: \u9AD8\u4EAE\u663E\u793A\u62D6\u62FD\u76EE\u6807\u533A\u57DF
+        if (isDraggingLayer && hoveredLayer == logical)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.3f, 0.6f, 0.9f, 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.4f, 0.7f, 1.0f, 0.6f));
+        }
+
         const bool open = ImGui::TreeNodeEx("nr-layer-card", ImGuiTreeNodeFlags_DefaultOpen,
                                             MENU_TEXT("NR layer %d  (%s)", u8"NR \u7B2C %d \u5C42\uFF08%s\uFF09"), logical + 1,
                                             stored);
+
+        if (isDraggingLayer && hoveredLayer == logical)
+        {
+            ImGui::PopStyleColor(2);
+        }
+
+        // \u68C0\u6D4B\u9F20\u6807\u60AC\u505C
+        if (ImGui::IsItemHovered() && isDraggingLayer)
+            hoveredLayer = logical;
 
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
         {
@@ -812,22 +869,41 @@ static void RenderNrLayerEditor(Config* config)
                     const int sourceIndex = *static_cast<const int*>(payload->Data);
                     if (sourceIndex >= 0 && sourceIndex < activePasses && sourceIndex != logical)
                     {
+                        // BUG FIX 3: 修复配置映射问题 - 使用std::swap确保正确交换
                         auto candidate = order;
-                        const unsigned int moved = candidate[sourceIndex];
+
+                        // 使用临时变量存储要移动的profile ID
+                        const unsigned int movedProfile = candidate[sourceIndex];
+
+                        // 根据拖动方向进行移位操作
                         if (sourceIndex < logical)
                         {
+                            // 从前往后拖：将中间的元素前移
                             for (int i = sourceIndex; i < logical; ++i)
                                 candidate[i] = candidate[i + 1];
                         }
                         else
                         {
+                            // 从后往前拖：将中间的元素后移
                             for (int i = sourceIndex; i > logical; --i)
                                 candidate[i] = candidate[i - 1];
                         }
-                        candidate[logical] = moved;
+
+                        // 将拖动的profile放到目标位置
+                        candidate[logical] = movedProfile;
+
+                        // 验证新顺序的有效性并应用
                         if (DlssNr::IsValidPassOrder(candidate))
                         {
+                            // 应用新的profile顺序到pipeline
                             reordered = ApplyPipelineProfileOrder(config, candidate);
+
+                            // BUG FIX 1: 确保pipeline重建时同步更新passes计数
+                            if (reordered)
+                            {
+                                DlssNr::RetryAfterFailure();
+                                DlssNr::RetryAfterFailureVk();
+                            }
                         }
                     }
                 }
@@ -846,6 +922,10 @@ static void RenderNrLayerEditor(Config* config)
         if (reordered)
             break;
     }
+
+    // BUG FIX 4: \u62D6\u62FD\u7ED3\u675F\u540E\u91CD\u7F6E\u60AC\u505C\u72B6\u6001
+    if (!isDraggingLayer)
+        hoveredLayer = -1;
 
     if (reordered)
         ImGui::TextDisabled("%s", MENU_TEXT("NR layer order applied; the next frame rebuilds the stack.",

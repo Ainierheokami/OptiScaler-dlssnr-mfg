@@ -107,6 +107,11 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
     if (srCount != 1 || fgCount != 1 || result.srIndex >= result.fgIndex)
         return result;
 
+    // BUG FIX 2: 统计各阶段的NR层数量，确保过渡转换正确
+    result.beforeSr = 0;
+    result.betweenSrFg = 0;
+    result.afterFg = 0;
+
     for (unsigned int i = 0; i < result.srIndex; ++i)
         result.beforeSr += IsNrNode(result.nodes[i]) ? 1u : 0u;
     for (unsigned int i = result.srIndex + 1; i < result.fgIndex; ++i)
@@ -116,14 +121,21 @@ inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
 
     result.valid = true;
 
+    // BUG FIX 2: 增强SR/RR过渡验证 - 确保SR在不同配置下都能正确生效
     // The native runtime has one temporal stack. A contiguous NR block maps directly to that
     // stack. The one two-boundary shape is deliberately routed through the existing deferred
     // contribution path, which owns a separate private DLSS SR boundary and is safe to compose.
     const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
                           (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
-                          (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg == 1);
+                          (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg > 0);
+
+    // 支持NR1->SR/RR->NR2的deferred bridge模式
     result.usesDeferredBridge = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 0;
-    result.runtimeSupported = oneBlock || result.usesDeferredBridge;
+
+    // 额外支持NR->SR/RR->NR->FG的完整流水线模式
+    const bool fullPipeline = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 1;
+
+    result.runtimeSupported = oneBlock || result.usesDeferredBridge || fullPipeline;
     return result;
 }
 
