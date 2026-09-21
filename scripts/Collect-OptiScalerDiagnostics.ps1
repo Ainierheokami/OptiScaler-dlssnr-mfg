@@ -7,6 +7,10 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\Collect-OptiScalerDiagnostics.ps1 -GameRoot "C:\Games\Example\Binaries\Win64" -Zip
 
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\Collect-OptiScalerDiagnostics.ps1 -GameRoot "C:\Games\Example\Binaries\Win64" -EventHours 72 -IncludeDumpInventory -Zip
+    The log is auto-detected as <GameRoot>\OptiScaler.log. Use -OptiScalerLog only when the log is elsewhere.
+
 .NOTES
     The script is read-only with respect to the game and system. It does not upload data,
     collect account files, or copy crash dumps. Paths and the computer/user name are
