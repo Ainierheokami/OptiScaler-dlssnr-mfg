@@ -6,6 +6,7 @@
 
 #include <dlssnr/DlssNr.h>
 #include <dlssnr/DlssNrPassOrder.h>
+#include <dlssnr/DlssNrPipeline.h>
 #include <dlssnr/DlssNrNative.h>
 #include <dlssnr/ResidualFg.h>
 #include <DirectXMath.h>
@@ -2423,8 +2424,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const auto workWidth = (unsigned int) (width * workScale + 0.5f);
     const auto workHeight = (unsigned int) (height * workScale + 0.5f);
     const bool reduced = workWidth != width || workHeight != height;
-    const unsigned int configuredPasses =
-        std::clamp(cfg.DlssNrPasses.value_or_default(), 1u, DlssNr::MaxPassCount);
+    const unsigned int configuredPasses = DlssNr::PipelinePassCount(cfg);
     const bool proxyBackend = cfg.DlssNrUseProxy.value_or_default();
     const unsigned int requestedPasses = proxyBackend ? 1u : configuredPasses;
 
@@ -3844,28 +3844,20 @@ namespace Late { bool CaptureResidual(ID3D12GraphicsCommandList*, ID3D12Resource
 
 namespace
 {
-DlssNrStagePlacement SrPlacement()
+PipelineLayout ConfiguredPipeline()
 {
-    const auto& cfg = *Config::Instance();
-
-    // This fallback is useful while an older live configuration is being edited by a caller that
-    // still writes the compatibility field directly. Normal file loading migrates the value into
-    // DlssNrSrPlacement before the first frame.
-    if (!cfg.DlssNrSrPlacement.has_value() && cfg.DlssNrRunBeforeSr.has_value())
-        return cfg.DlssNrRunBeforeSr.value() ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
-
-    return cfg.DlssNrSrPlacement.value_or_default();
+    return PipelineFromConfig(*Config::Instance());
 }
 
-DlssNrStagePlacement FgPlacement()
+PipelineLayout ActivePipeline()
 {
-    return Config::Instance()->DlssNrFgPlacement.value_or_default();
+    return RuntimePipeline(*Config::Instance());
 }
 } // namespace
 
-bool ShouldRunBeforeSR() { return SrPlacement() == DlssNrStagePlacement::Before; }
+bool ShouldRunBeforeSR() { return ActivePipeline().beforeSr > 0; }
 
-bool IsAfterFGConfigured() { return FgPlacement() == DlssNrStagePlacement::After; }
+bool IsAfterFGConfigured() { return ConfiguredPipeline().afterFg > 0; }
 
 bool HasFrameGenerationPipeline()
 {
@@ -3878,7 +3870,8 @@ bool HasFrameGenerationPipeline()
 
 bool ShouldRunAfterFG()
 {
-    if (!IsAfterFGConfigured() || HasFrameGenerationPipeline())
+    const auto pipeline = ActivePipeline();
+    if (pipeline.afterFg == 0 || HasFrameGenerationPipeline())
         return false;
 
     // Running one NR pass before SR/RR and another after FG is unsafe. Some games
@@ -3913,19 +3906,23 @@ bool IsFrameGenerationPaused()
     return fg->IsPauseRequested();
 }
 
-bool ShouldRunAfterSRBeforeFG() { return !ShouldRunBeforeSR() && !ShouldRunAfterFG(); }
+bool ShouldRunAfterSRBeforeFG()
+{
+    const auto pipeline = ActivePipeline();
+    return pipeline.betweenSrFg > 0 && !ShouldRunAfterFG();
+}
 
-// Kept as an API compatibility query for older callers. The unstable two-pass placement is
-// disabled; NR is selected at exactly one stage for the current frame-generation path.
-bool UsesTwoNrPasses() { return false; }
+bool UsesTwoNrPasses()
+{
+    const auto pipeline = ActivePipeline();
+    return pipeline.beforeSr + pipeline.betweenSrFg + pipeline.afterFg > 1;
+}
 
 const char* PipelineOrderDescription()
 {
-    if (ShouldRunBeforeSR())
-        return "Original -> NR -> SR/RR -> FG";
-    if (ShouldRunAfterFG())
-        return "Original -> SR/RR -> FG -> NR";
-    return "Original -> SR/RR -> NR -> FG";
+    static std::string description;
+    description = "Original -> " + PipelineDescription(ActivePipeline());
+    return description.c_str();
 }
 
 std::string DeferredDlssStatus() { return SynchronousDeferredDlssStatus(); }
@@ -4033,6 +4030,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     DlssNrNative::SetPrecision(precision);
     const bool runBeforeSr = ShouldRunBeforeSR();
     const bool runAfterFg = ShouldRunAfterFG();
+    const bool deferredPipeline = cfg.DlssNrDeferredDlss.value_or_default() ||
+                                  PipelineUsesDeferredBridge(cfg);
 
     // A paused FG provider can leave the game presenting a menu or a held backbuffer while the
     // upscaler seam continues to receive callbacks. NR is a temporal model, so repeatedly editing
@@ -4077,7 +4076,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     const bool legacyFinishedPicture = cfg.DlssNrFinishedPicture.value_or_default() &&
                                        !IsAfterFGConfigured() && !HasFrameGenerationPipeline();
     const unsigned finishedMode = !legacyFinishedPicture ? 0u :
-        (runBeforeSr || cfg.DlssNrDeferredDlss.value_or_default()) ? 2u : 1u;
+        (runBeforeSr || deferredPipeline) ? 2u : 1u;
     const unsigned effectiveLateMode = runAfterFg ? 4u : finishedMode;
     static unsigned lastFinishedMode = 0;
     if (lastFinishedMode != effectiveLateMode)
@@ -4183,11 +4182,10 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.residualStoreValid = false;
         g_nr.residualModeActive = residualMode;
     }
-    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrDeferredDlss.value_or_default() ||
-        rayReconstruction || runAfterFg)
+    if (!cfg.DlssNrEnabled.value_or_default() || !deferredPipeline || rayReconstruction || runAfterFg)
     {
         DeferredSr::Cancel();
-        if (rayReconstruction && cfg.DlssNrEnabled.value_or_default() && cfg.DlssNrDeferredDlss.value_or_default())
+        if (rayReconstruction && cfg.DlssNrEnabled.value_or_default() && deferredPipeline)
             DeferredSr::Say("inactive: Ray Reconstruction; using ordinary before/after NR placement");
     }
     else

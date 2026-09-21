@@ -1010,6 +1010,9 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
     // render call. Load it only when the game actually queries DLSSG limits.
     AmpereMfgLoader::TrySetup();
 
+    if (AmpereMfgLoader::LastStatus().ApiSuppressed)
+        return 1;
+
     if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
         Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {

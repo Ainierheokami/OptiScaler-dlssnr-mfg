@@ -329,6 +329,7 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
             DlssNrEnabled.set_from_config(readBool("DlssNr", "Enabled"));
+            DlssNrPipeline.set_from_config(readString("DlssNr", "Pipeline"));
             // y4my4my4m's branch called this option PreUpscale. Keep accepting that spelling so
             // an existing merged-config file does not silently turn the feature off. An explicit
             // RunBeforeSR value always wins; "auto" is deliberately treated as unset here.
@@ -1317,6 +1318,8 @@ bool Config::SaveIni()
                      GetIntValue(std::optional<uint32_t> { (uint32_t) savedSrPlacement }).c_str());
         ini.SetValue("DlssNr", "FGPlacement",
                      GetIntValue(Instance()->DlssNrFgPlacement.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "Pipeline",
+                     Instance()->DlssNrPipeline.value_for_config_or("SR,NR1,FG").c_str());
         // Keep the old keys in sync for profiles and tools that still understand only the legacy names.
         ini.SetValue("DlssNr", "RunBeforeSR",
                      GetBoolValue(std::optional<bool> { savedSrPlacement == DlssNrStagePlacement::Before }).c_str());

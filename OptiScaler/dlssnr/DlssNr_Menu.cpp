@@ -24,6 +24,7 @@
 #include <cstdio>
 
 #include "DlssNrPassOrder.h"
+#include "DlssNrPipeline.h"
 
 namespace DlssNr
 {
@@ -358,6 +359,7 @@ static bool ResetInheritedOptionButton(const char* id, CustomOptional<T, NoDefau
 static void ResetDlssNrSettings(Config* config)
 {
     config->DlssNrEnabled = false;
+    config->DlssNrPipeline = "SR,NR1,FG";
     config->DlssNrSrPlacement = DlssNrStagePlacement::After;
     config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
     config->DlssNrRunBeforeSr = false;
@@ -444,96 +446,189 @@ static void ResetDlssNrSettings(Config* config)
     DlssNr::RetryAfterFailureVk();
 }
 
-static const char* PipelineOrderChinese(bool beforeSr, bool afterFg)
+static PipelineLayout PipelineOrderFromConfig(const Config* config)
 {
-    if (beforeSr)
-        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047");
-    if (afterFg)
-        return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u004E\u0052");
-    return reinterpret_cast<const char*>(u8"\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u004E\u0052\u0020\u2192\u0046\u0047");
+    return PipelineFromConfig(*config);
 }
 
-enum class PipelineStageUi : unsigned int
+static bool ApplyPipelineOrder(Config* config, const PipelineLayout& layout)
 {
-    SrRr,
-    Nr,
-    Fg,
-};
-
-static const char* PipelineStageLabel(PipelineStageUi stage)
-{
-    switch (stage)
-    {
-    case PipelineStageUi::SrRr:
-        return MENU_TEXT("SR/RR", u8"SR/RR");
-    case PipelineStageUi::Nr:
-        return MENU_TEXT("NR", u8"NR");
-    case PipelineStageUi::Fg:
-        return MENU_TEXT("FG", u8"FG");
-    }
-
-    return "";
-}
-
-static std::array<PipelineStageUi, 3> PipelineOrderFromConfig(const Config* config)
-{
-    if (ShouldRunBeforeSR())
-        return { PipelineStageUi::Nr, PipelineStageUi::SrRr, PipelineStageUi::Fg };
-    if (config->DlssNrFgPlacement.value_or_default() == DlssNrStagePlacement::After)
-        return { PipelineStageUi::SrRr, PipelineStageUi::Fg, PipelineStageUi::Nr };
-    return { PipelineStageUi::SrRr, PipelineStageUi::Nr, PipelineStageUi::Fg };
-}
-
-static bool IsSupportedPipelineOrder(const std::array<PipelineStageUi, 3>& order)
-{
-    return order == std::array<PipelineStageUi, 3> { PipelineStageUi::Nr, PipelineStageUi::SrRr,
-                                                     PipelineStageUi::Fg } ||
-           order == std::array<PipelineStageUi, 3> { PipelineStageUi::SrRr, PipelineStageUi::Nr,
-                                                     PipelineStageUi::Fg } ||
-           order == std::array<PipelineStageUi, 3> { PipelineStageUi::SrRr, PipelineStageUi::Fg,
-                                                     PipelineStageUi::Nr };
-}
-
-static bool ApplyPipelineOrder(Config* config, const std::array<PipelineStageUi, 3>& order)
-{
-    if (!IsSupportedPipelineOrder(order))
+    if (!layout.valid || !layout.runtimeSupported)
         return false;
 
-    const bool beforeSr = order[0] == PipelineStageUi::Nr;
-    const bool afterFg = order[2] == PipelineStageUi::Nr;
+    config->DlssNrPipeline = SerializePipeline(layout.nodes);
+    const bool beforeSr = layout.beforeSr > 0;
+    const bool afterFg = layout.afterFg > 0;
     config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
     config->DlssNrRunBeforeSr = beforeSr;
     config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
+
+    std::array<unsigned int, MaxPassCount> order { 0u, 1u, 2u };
+    unsigned int next = 0;
+    for (const auto& node : layout.nodes)
+    {
+        if (node.stage == PipelineStage::Nr && next < MaxPassCount)
+            order[next++] = node.profile;
+    }
+    while (next < MaxPassCount)
+    {
+        for (unsigned int candidate = 0; candidate < MaxPassCount; ++candidate)
+        {
+            if (std::find(order.begin(), order.begin() + next, candidate) == order.begin() + next)
+            {
+                order[next++] = candidate;
+                break;
+            }
+        }
+    }
+    config->DlssNrPassOrder = SerializePassOrder(order);
+    config->DlssNrPasses = layout.usesDeferredBridge
+                               ? 1u
+                               : std::max({ layout.beforeSr, layout.betweenSrFg, layout.afterFg, 1u });
     DlssNr::RetryAfterFailure();
     DlssNr::RetryAfterFailureVk();
     return true;
+}
+
+static bool ApplyLegacyPlacements(Config* config, DlssNrStagePlacement srPlacement,
+                                  DlssNrStagePlacement fgPlacement)
+{
+    config->DlssNrSrPlacement = srPlacement;
+    config->DlssNrRunBeforeSr = srPlacement == DlssNrStagePlacement::Before;
+    config->DlssNrFgPlacement = fgPlacement;
+
+    const auto legacy = LegacyPipeline(*config);
+    if (!legacy.valid || !legacy.runtimeSupported)
+        return false;
+    return ApplyPipelineOrder(config, legacy);
+}
+
+static bool ApplyPipelinePassCount(Config* config, unsigned int requested)
+{
+    auto layout = PipelineFromConfig(*config);
+    if (!layout.valid)
+        return false;
+
+    requested = std::clamp(requested, 1u, MaxPassCount);
+    auto count = layout.beforeSr + layout.betweenSrFg + layout.afterFg;
+    while (count < requested)
+    {
+        unsigned int profile = 0;
+        while (profile < MaxPassCount && std::find_if(layout.nodes.begin(), layout.nodes.end(),
+                   [profile](const PipelineNode& node) { return IsNrNode(node) && node.profile == profile; }) !=
+                   layout.nodes.end())
+            ++profile;
+        if (profile >= MaxPassCount)
+            return false;
+        layout.nodes.insert(layout.nodes.begin() + layout.fgIndex, { PipelineStage::Nr, profile });
+        layout = AnalysePipeline(std::move(layout.nodes));
+        if (!layout.valid)
+            return false;
+        count = layout.beforeSr + layout.betweenSrFg + layout.afterFg;
+    }
+    while (count > requested)
+    {
+        const auto last = std::find_if(layout.nodes.rbegin(), layout.nodes.rend(),
+            [](const PipelineNode& node) { return IsNrNode(node); });
+        if (last == layout.nodes.rend())
+            return false;
+        layout.nodes.erase(std::next(last).base());
+        layout = AnalysePipeline(std::move(layout.nodes));
+        if (!layout.valid)
+            return false;
+        count = layout.beforeSr + layout.betweenSrFg + layout.afterFg;
+    }
+    return ApplyPipelineOrder(config, layout);
+}
+
+static bool ApplyPipelineProfileOrder(Config* config, const std::array<unsigned int, MaxPassCount>& order)
+{
+    auto layout = PipelineFromConfig(*config);
+    if (!layout.valid || !DlssNr::IsValidPassOrder(order))
+        return false;
+
+    unsigned int next = 0;
+    for (auto& node : layout.nodes)
+    {
+        if (node.stage == PipelineStage::Nr && next < MaxPassCount)
+            node.profile = order[next++];
+    }
+    if (next == 0)
+        return false;
+    layout = AnalysePipeline(std::move(layout.nodes));
+    return ApplyPipelineOrder(config, layout);
+}
+
+static std::string PipelineOrderChinese(const PipelineLayout& layout)
+{
+    std::string result = "\xE5\x8E\x9F\xE5\xA7\x8B";
+    for (const auto& node : layout.nodes)
+    {
+        result += " \xE2\x86\x92 ";
+        result += PipelineNodeLabel(node);
+    }
+    return result;
 }
 
 static void RenderPipelineEditor(Config* config)
 {
     ImGui::SeparatorText(MENU_TEXT("Pipeline editor", u8"\u6D41\u6C34\u7EBF\u7F16\u8F91\u5668"));
     ImGui::TextWrapped("%s", MENU_TEXT(
-        "Drag a stage to reorder the live path. Unsupported combinations stay disabled so the UI and renderer cannot drift apart.",
-        u8"\u62D6\u52A8\u9636\u6BB5\u5373\u53EF\u91CD\u6392\u5B9E\u9645\u5904\u7406\u8DEF\u5F84\u3002\u4E0D\u652F\u6301\u7684\u7EC4\u5408\u4F1A\u4FDD\u6301\u7981\u7528\uFF0C\u786E\u4FDD\u754C\u9762\u987A\u5E8F\u4E0E\u6E32\u67D3\u987A\u5E8F\u4E00\u81F4\u3002"));
+        "Drag SR/RR, FG, or any NR layer to build the live path. NR layers keep their identity, so repeated NR nodes can have different profiles.",
+        u8"\u62D6\u52A8 SR/RR\u3001FG \u6216\u4EFB\u610F NR \u5C42\u5373\u53EF\u7EC4\u5408\u5B9E\u65F6\u8DEF\u5F84\u3002NR \u5C42\u4FDD\u7559\u81EA\u8EAB\u6807\u8BC6\uFF0C\u56E0\u6B64\u53EF\u4EE5\u521B\u5EFA\u5E26\u4E0D\u540C\u914D\u7F6E\u7684\u91CD\u590D NR \u8282\u70B9\u3002"));
 
-    auto order = PipelineOrderFromConfig(config);
-    const float cardWidth = std::max(108.0f, (ImGui::GetContentRegionAvail().x - 48.0f) / 3.0f);
-    bool reordered = false;
+    const auto current = PipelineOrderFromConfig(config);
+    auto order = current.nodes;
+    const unsigned int nrCount = current.beforeSr + current.betweenSrFg + current.afterFg;
+    bool changed = false;
+    bool rejected = false;
 
+    if (nrCount < MaxPassCount && ImGui::SmallButton(MENU_TEXT("+ NR layer##pipeline-add", u8"+ \u6DFB\u52A0 NR \u5C42##pipeline-add")))
+    {
+        unsigned int profile = 0;
+        while (profile < MaxPassCount && std::find_if(order.begin(), order.end(),
+                   [profile](const PipelineNode& node) { return IsNrNode(node) && node.profile == profile; }) != order.end())
+            ++profile;
+        if (profile < MaxPassCount)
+        {
+            const auto fg = std::find_if(order.begin(), order.end(),
+                [](const PipelineNode& node) { return node.stage == PipelineStage::Fg; });
+            order.insert(fg, { PipelineStage::Nr, profile });
+            const auto candidate = AnalysePipeline(order);
+            changed = ApplyPipelineOrder(config, candidate);
+        }
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(nrCount <= 1);
+    if (ImGui::SmallButton(MENU_TEXT("- NR layer##pipeline-remove", u8"- \u5220\u9664 NR \u5C42##pipeline-remove")))
+    {
+        const auto last = std::find_if(order.rbegin(), order.rend(),
+            [](const PipelineNode& node) { return IsNrNode(node); });
+        if (last != order.rend())
+        {
+            order.erase(std::next(last).base());
+            const auto candidate = AnalysePipeline(order);
+            changed = ApplyPipelineOrder(config, candidate);
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled(MENU_TEXT("%u / %u NR layers", u8"%u / %u \u4E2A NR \u5C42"), nrCount, MaxPassCount);
+
+    const float cardWidth = std::max(108.0f,
+        (ImGui::GetContentRegionAvail().x - 24.0f * std::max(1u, static_cast<unsigned int>(order.size()) - 1u)) /
+        std::max(1u, static_cast<unsigned int>(order.size())));
     for (int index = 0; index < static_cast<int>(order.size()); ++index)
     {
         ImGui::PushID(index);
-        const std::string label = std::string(PipelineStageLabel(order[index])) + "##pipeline-stage";
+        const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
         ImGui::Button(label.c_str(), ImVec2(cardWidth, 0.0f));
-
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
         {
-            const int source = index;
-            ImGui::SetDragDropPayload("DLSS_NR_PIPELINE_STAGE", &source, sizeof(source));
-            ImGui::Text("%s", PipelineStageLabel(order[index]));
+            ImGui::SetDragDropPayload("DLSS_NR_PIPELINE_STAGE", &index, sizeof(index));
+            ImGui::TextUnformatted(PipelineNodeLabel(order[index]).c_str());
             ImGui::EndDragDropSource();
         }
-
         if (ImGui::BeginDragDropTarget())
         {
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("DLSS_NR_PIPELINE_STAGE"))
@@ -543,26 +638,20 @@ static void RenderPipelineEditor(Config* config)
                     const int source = *static_cast<const int*>(payload->Data);
                     if (source >= 0 && source < static_cast<int>(order.size()) && source != index)
                     {
-                        auto candidate = order;
-                        const PipelineStageUi moved = candidate[source];
-                        if (source < index)
-                        {
-                            for (int i = source; i < index; ++i)
-                                candidate[i] = candidate[i + 1];
-                        }
+                        auto candidateNodes = order;
+                        const auto moved = candidateNodes[source];
+                        candidateNodes.erase(candidateNodes.begin() + source);
+                        candidateNodes.insert(candidateNodes.begin() + index, moved);
+                        const auto candidate = AnalysePipeline(std::move(candidateNodes));
+                        if (ApplyPipelineOrder(config, candidate))
+                            changed = true;
                         else
-                        {
-                            for (int i = source; i > index; --i)
-                                candidate[i] = candidate[i - 1];
-                        }
-                        candidate[index] = moved;
-                        reordered = ApplyPipelineOrder(config, candidate);
+                            rejected = true;
                     }
                 }
             }
             ImGui::EndDragDropTarget();
         }
-
         ImGui::PopID();
         if (index + 1 < static_cast<int>(order.size()))
         {
@@ -572,13 +661,17 @@ static void RenderPipelineEditor(Config* config)
         }
     }
 
-    if (reordered)
+    if (changed)
         ImGui::TextDisabled("%s", MENU_TEXT("Pipeline order applied; the next frame rebuilds the affected stage.",
                                              u8"\u6D41\u6C34\u7EBF\u987A\u5E8F\u5DF2\u5E94\u7528\uFF1B\u4E0B\u4E00\u5E27\u4F1A\u91CD\u5EFA\u53D7\u5F71\u54CD\u7684\u9636\u6BB5\u3002"));
+    if (rejected || (current.valid && !current.runtimeSupported))
+        ImGui::TextWrapped("%s", MENU_TEXT(
+            "This order needs more than the currently safe runtime boundaries. Use one NR block, or NR -> SR/RR -> NR -> FG (deferred bridge).",
+            u8"\u8BE5\u987A\u5E8F\u8D85\u51FA\u5F53\u524D\u5B89\u5168\u8FD0\u884C\u8FB9\u754C\u3002\u8BF7\u4F7F\u7528\u5355\u4E2A NR \u5C42\u5757\uFF0C\u6216 NR \u2192 SR/RR \u2192 NR \u2192 FG\uFF08deferred \u6865\u63A5\uFF09\u3002"));
     else
         ImGui::TextDisabled("%s", MENU_TEXT(
-            "Available paths: NR -> SR/RR -> FG, SR/RR -> NR -> FG, or SR/RR -> FG -> NR on native DX12.",
-            u8"\u53EF\u7528\u8DEF\u5F84\uFF1ANR \u2192 SR/RR \u2192 FG\u3001SR/RR \u2192 NR \u2192 FG\uFF0C\u6216\u539F\u751F DX12 \u4E0A\u7684 SR/RR \u2192 FG \u2192 NR\u3002"));
+            "Supported examples: NR -> NR -> SR/RR -> FG, SR/RR -> NR -> NR -> FG, and NR -> SR/RR -> NR -> FG.",
+            u8"\u652F\u6301\u793A\u4F8B\uFF1ANR \u2192 NR \u2192 SR/RR \u2192 FG\u3001SR/RR \u2192 NR \u2192 NR \u2192 FG\uFF0C\u4EE5\u53CA NR \u2192 SR/RR \u2192 NR \u2192 FG\u3002"));
 }
 
 static void RenderNrLayerBody(Config* config, unsigned int source)
@@ -679,16 +772,12 @@ static void RenderNrLayerEditor(Config* config)
 
     if (ImGui::SmallButton(MENU_TEXT("+ NR layer##nr-stack-add", u8"+ \u6DFB\u52A0 NR \u5C42##nr-stack-add")))
     {
-        config->DlssNrPasses = static_cast<uint32_t>(std::min(activePasses + 1, static_cast<int>(DlssNr::MaxPassCount)));
-        DlssNr::RetryAfterFailure();
-        DlssNr::RetryAfterFailureVk();
+        ApplyPipelinePassCount(config, static_cast<unsigned int>(activePasses + 1));
     }
     ImGui::SameLine();
     if (ImGui::SmallButton(MENU_TEXT("- Remove last layer##nr-stack-remove", u8"- \u79FB\u9664\u672B\u5C42##nr-stack-remove")))
     {
-        config->DlssNrPasses = static_cast<uint32_t>(std::max(activePasses - 1, 1));
-        DlssNr::RetryAfterFailure();
-        DlssNr::RetryAfterFailureVk();
+        ApplyPipelinePassCount(config, static_cast<unsigned int>(std::max(activePasses - 1, 1)));
     }
     ImGui::SameLine();
     ImGui::TextDisabled(MENU_TEXT("%d / %u active", u8"%d / %u \u5C42\u5DF2\u542F\u7528"), activePasses,
@@ -738,10 +827,7 @@ static void RenderNrLayerEditor(Config* config)
                         candidate[logical] = moved;
                         if (DlssNr::IsValidPassOrder(candidate))
                         {
-                            config->DlssNrPassOrder = DlssNr::SerializePassOrder(candidate);
-                            DlssNr::RetryAfterFailure();
-                            DlssNr::RetryAfterFailureVk();
-                            reordered = true;
+                            reordered = ApplyPipelineProfileOrder(config, candidate);
                         }
                     }
                 }
@@ -814,9 +900,7 @@ void RenderMenu(Config* config, float menuResScale)
         const bool beforeSrConfigured = ShouldRunBeforeSR();
         // The pre-SR + after-FG combination is intentionally not exposed: it can deadlock
         // the present path or overwrite the generated image in affected games.
-        const bool afterFgConfigured = !beforeSrConfigured &&
-                                       config->DlssNrFgPlacement.value_or_default() ==
-                                           DlssNrStagePlacement::After;
+        const bool afterFgConfigured = IsAfterFGConfigured();
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
@@ -866,19 +950,14 @@ void RenderMenu(Config* config, float menuResScale)
         {
             const bool beforeSr = pipelineChoice == 0;
             const bool afterFg = pipelineChoice == 2;
-            config->DlssNrSrPlacement = beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
-            config->DlssNrRunBeforeSr = beforeSr;
-            config->DlssNrFgPlacement = afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
-            DlssNr::RetryAfterFailure();
-            DlssNr::RetryAfterFailureVk();
+            ApplyLegacyPlacements(config,
+                                  beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After,
+                                  afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before);
         }
         if (ResetOptionButton(MENU_TEXT("Reset##nr-pipeline", u8"\u91CD\u7F6E##nr-pipeline"),
                               &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
         {
-            config->DlssNrRunBeforeSr = false;
-            config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
-            DlssNr::RetryAfterFailure();
-            DlssNr::RetryAfterFailureVk();
+            ApplyLegacyPlacements(config, DlssNrStagePlacement::After, DlssNrStagePlacement::Before);
         }
         HelpMarker(MENU_TEXT("Choose the complete order in one place. Native Vulkan pre-SR/RR requires FP16 input; other formats fall back to post-SR/RR NR. After-FG NR is supported only on native DX12 and cannot be combined with pre-SR NR for stability.",
                              u8"\u5728\u6B64\u4E00\u6B21\u8BBE\u7F6E\u5B8C\u6574\u987A\u5E8F\u3002Vulkan SR/RR \u524D NR \u9700\u8981 FP16 \u8F93\u5165\uFF0C\u5176\u4ED6\u683C\u5F0F\u4F1A\u56DE\u9000\u5230 SR/RR \u540E NR\u3002FG \u540E NR \u4EC5\u652F\u6301\u539F\u751F DX12\uFF0C\u4E14\u4E3A\u4E86\u7A33\u5B9A\u6027\u4E0D\u80FD\u4E0E SR \u524D NR \u540C\u65F6\u542F\u7528\u3002"));
@@ -896,18 +975,16 @@ void RenderMenu(Config* config, float menuResScale)
                          &srPlacement, srPlacements, IM_ARRAYSIZE(srPlacements)))
         {
             const auto placement = srPlacement == 0 ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
-            config->DlssNrSrPlacement = placement;
-            config->DlssNrRunBeforeSr = placement == DlssNrStagePlacement::Before;
-            if (placement == DlssNrStagePlacement::Before)
-                config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
-            DlssNr::RetryAfterFailure();
-            DlssNr::RetryAfterFailureVk();
+            ApplyLegacyPlacements(config, placement,
+                                  placement == DlssNrStagePlacement::Before
+                                      ? DlssNrStagePlacement::Before
+                                      : config->DlssNrFgPlacement.value_or_default());
         }
         if (ResetOptionButton(MENU_TEXT("Reset##nr-sr-placement", u8"\u91CD\u7F6E##nr-sr-placement"),
                               &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
         {
-            config->DlssNrRunBeforeSr = false;
-            config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
+            ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
+                                  DlssNrStagePlacement::Before);
         }
         HelpMarker(MENU_TEXT("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and fallback for unsupported Vulkan input formats.",
                              u8"SR/RR \u524d\u5904\u7406\u53ef\u8ba9\u65f6\u57df\u653e\u5927\u5668\u7d2f\u79ef NR \u7ed3\u679c\u3002SR/RR \u540e\u662f\u7a33\u5b9a\u9ed8\u8ba4\u503c\uff0c\u4e5f\u662f Vulkan \u4e0d\u652f\u6301\u7684\u8f93\u5165\u683c\u5f0f\u7684\u56de\u9000\u4f4d\u7f6e\u3002"));
@@ -929,12 +1006,14 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Combo(MENU_TEXT("NR placement relative to Frame Generation", u8"\u76F8\u5BF9\u4E8E\u5E27\u751F\u6210\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
                              &fgPlacement, fgPlacements, IM_ARRAYSIZE(fgPlacements)))
             {
-                config->DlssNrFgPlacement = fgPlacement == 1 ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before;
-                DlssNr::RetryAfterFailure();
-                DlssNr::RetryAfterFailureVk();
+                ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
+                                      fgPlacement == 1 ? DlssNrStagePlacement::After
+                                                       : DlssNrStagePlacement::Before);
             }
-            ResetOptionButton(MENU_TEXT("Reset##nr-fg-placement", u8"\u91CD\u7F6E##nr-fg-placement"),
-                              &config->DlssNrFgPlacement, DlssNrStagePlacement::Before);
+            if (ResetOptionButton(MENU_TEXT("Reset##nr-fg-placement", u8"\u91CD\u7F6E##nr-fg-placement"),
+                                  &config->DlssNrFgPlacement, DlssNrStagePlacement::Before))
+                ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
+                                      DlssNrStagePlacement::Before);
             HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
                                  u8"FG \u540E\u5904\u7406\u662F\u771F\u6B63 Present \u524D\u7684\u6700\u540E\u4E00\u6B65\uFF0C\u4EC5\u652F\u6301\u539F\u751F DX12\u3002\u5176\u4ED6 API \u4F1A\u56DE\u9000\u5230 FG \u524D\u5904\u7406\u3002"));
         }
@@ -945,8 +1024,9 @@ void RenderMenu(Config* config, float menuResScale)
 
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
+        const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
         ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
-                           MENU_TEXT(order, PipelineOrderChinese(ShouldRunBeforeSR(), afterFgActive)));
+                           MenuText::Get(order, orderChinese.c_str()));
         if (afterFgConfigured && !afterFgActive)
             ImGui::TextWrapped("%s", MENU_TEXT(
                 "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",

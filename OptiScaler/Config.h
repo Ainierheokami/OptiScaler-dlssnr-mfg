@@ -289,6 +289,9 @@ class Config
     CustomOptional<bool> DlssNrEnabled { false };
     // Explicit placement controls. Defaults preserve the established path:
     // original -> SR -> NR -> FG.
+    // The dynamic editor stores the complete sequence here. The older placement fields remain a
+    // compatibility mirror for existing profiles and external callers.
+    CustomOptional<std::string> DlssNrPipeline { "SR,NR1,FG" };
     CustomOptional<DlssNrStagePlacement> DlssNrSrPlacement { DlssNrStagePlacement::After };
     CustomOptional<DlssNrStagePlacement> DlssNrFgPlacement { DlssNrStagePlacement::Before };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.

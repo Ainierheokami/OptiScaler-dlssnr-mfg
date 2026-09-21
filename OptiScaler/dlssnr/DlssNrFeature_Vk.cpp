@@ -3,6 +3,7 @@
 #include "DlssNrFeature_Vk.h"
 #include "DlssNrFeature_Dx12.h"
 #include <dlssnr/DlssNrPassOrder.h>
+#include <dlssnr/DlssNrPipeline.h>
 
 #include <Config.h>
 #include <State.h>
@@ -1146,8 +1147,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
-    const unsigned int requestedPasses =
-        std::clamp(cfg.DlssNrPasses.value_or_default(), 1u, MaxPassCount);
+    const unsigned int requestedPasses = PipelinePassCount(cfg);
 
     // Do not evaluate, rebuild, or destroy features whose creation is still merely recorded.
     // The event is retained until teardown; it may still be referenced by the game's command buffer.
@@ -1938,6 +1938,11 @@ NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_
                                                VkInstance instance, VkPhysicalDevice physicalDevice,
                                                VkDevice device)
 {
+    // The deferred bridge is a D3D12-only implementation. On native Vulkan, skip the
+    // pre-SR substitution so the caller can run the safe post-SR fallback once.
+    if (PipelineUsesDeferredBridge(*Config::Instance()))
+        return nullptr;
+
     NVSDK_NGX_Resource_VK* result = nullptr;
     EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, true, &result);
     return result;

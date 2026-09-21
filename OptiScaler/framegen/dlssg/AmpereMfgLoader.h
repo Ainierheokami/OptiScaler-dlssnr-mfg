@@ -9,6 +9,7 @@ namespace AmpereMfgLoader
 struct Status
 {
     bool Enabled = false;     // Config says to use it
+    bool ApiSuppressed = false; // Vulkan cannot safely load the SM75/SM86 sidecar
     bool DllFound = false;    // dlssg_sm86.dll found in OptiScaler/dlssg_sm86/
     bool IniWritten = false;  // dlssg_sm86.ini generated and written
     bool DllLoaded = false;   // LoadLibrary succeeded

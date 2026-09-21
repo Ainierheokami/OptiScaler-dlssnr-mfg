@@ -337,6 +337,20 @@ void TrySetup()
         LOG_ERROR("AmpereMfgLoader: {}", s_status.ErrorMessage);
         return;
     }
+
+    // The SM75/SM86 sidecar is a native Windows/DX12 provider. Loading it on a Vulkan
+    // process can terminate the game before the provider reports a capability (Endfield
+    // on an RTX 3080 Ti stopped in GenerateIniContent and crashed in u8_channel.dll).
+    // Keep the user's setting intact, but suppress the provider for this session and let
+    // the native Vulkan path expose its safe 1X limit.
+    const auto& state = State::Instance();
+    if (state.api == API::Vulkan || state.swapchainApi == API::Vulkan)
+    {
+        s_status.ApiSuppressed = true;
+        s_status.ErrorMessage = "SM75/SM86 MFG sidecar is disabled on Vulkan; using native 1X frame generation.";
+        LOG_WARN("AmpereMfgLoader: {}", s_status.ErrorMessage);
+        return;
+    }
     s_status.DllFound = true;
 
     // Generate and write companion dlssg_sm86.ini in all locations where dlssg_sm86.dll looks

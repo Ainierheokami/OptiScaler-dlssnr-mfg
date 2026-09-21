@@ -1,0 +1,282 @@
+#pragma once
+
+#include "DlssNrFeature_Dx12.h"
+#include "DlssNrPassOrder.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace DlssNr
+{
+
+enum class PipelineStage : unsigned int
+{
+    SrRr,
+    Nr,
+    Fg,
+};
+
+struct PipelineNode
+{
+    PipelineStage stage = PipelineStage::SrRr;
+    unsigned int profile = 0;
+
+    bool operator==(const PipelineNode&) const = default;
+};
+
+struct PipelineLayout
+{
+    std::vector<PipelineNode> nodes;
+    unsigned int srIndex = 0;
+    unsigned int fgIndex = 0;
+    unsigned int beforeSr = 0;
+    unsigned int betweenSrFg = 0;
+    unsigned int afterFg = 0;
+    bool valid = false;
+    bool runtimeSupported = false;
+    bool usesDeferredBridge = false;
+};
+
+inline constexpr std::string_view DefaultPipeline = "SR,NR1,FG";
+
+inline bool IsNrNode(const PipelineNode& node) { return node.stage == PipelineStage::Nr; }
+
+inline std::string PipelineNodeLabel(const PipelineNode& node)
+{
+    switch (node.stage)
+    {
+    case PipelineStage::SrRr:
+        return "SR/RR";
+    case PipelineStage::Fg:
+        return "FG";
+    case PipelineStage::Nr:
+        return "NR" + std::to_string(node.profile + 1u);
+    }
+    return {};
+}
+
+inline PipelineLayout AnalysePipeline(std::vector<PipelineNode> nodes)
+{
+    PipelineLayout result;
+    result.nodes = std::move(nodes);
+    result.srIndex = static_cast<unsigned int>(result.nodes.size());
+    result.fgIndex = static_cast<unsigned int>(result.nodes.size());
+
+    unsigned int nrCount = 0;
+    bool seenProfiles[MaxPassCount] = {};
+    for (unsigned int i = 0; i < result.nodes.size(); ++i)
+    {
+        const auto& node = result.nodes[i];
+        if (node.stage == PipelineStage::SrRr)
+        {
+            if (result.srIndex != result.nodes.size())
+                return result;
+            result.srIndex = i;
+        }
+        else if (node.stage == PipelineStage::Fg)
+        {
+            if (result.fgIndex != result.nodes.size())
+                return result;
+            result.fgIndex = i;
+        }
+        else
+        {
+            if (node.profile >= MaxPassCount || seenProfiles[node.profile])
+                return result;
+            seenProfiles[node.profile] = true;
+            ++nrCount;
+        }
+    }
+
+    if (result.nodes.size() < 3 || result.nodes.size() > MaxPassCount + 2u || nrCount == 0)
+        return result;
+
+    unsigned int srCount = 0;
+    unsigned int fgCount = 0;
+    for (unsigned int i = 0; i < result.nodes.size(); ++i)
+    {
+        if (result.nodes[i].stage == PipelineStage::SrRr)
+            ++srCount;
+        else if (result.nodes[i].stage == PipelineStage::Fg)
+            ++fgCount;
+    }
+    if (srCount != 1 || fgCount != 1 || result.srIndex >= result.fgIndex)
+        return result;
+
+    for (unsigned int i = 0; i < result.srIndex; ++i)
+        result.beforeSr += IsNrNode(result.nodes[i]) ? 1u : 0u;
+    for (unsigned int i = result.srIndex + 1; i < result.fgIndex; ++i)
+        result.betweenSrFg += IsNrNode(result.nodes[i]) ? 1u : 0u;
+    for (unsigned int i = result.fgIndex + 1; i < result.nodes.size(); ++i)
+        result.afterFg += IsNrNode(result.nodes[i]) ? 1u : 0u;
+
+    result.valid = true;
+
+    // The native runtime has one temporal stack. A contiguous NR block maps directly to that
+    // stack. The one two-boundary shape is deliberately routed through the existing deferred
+    // contribution path, which owns a separate private DLSS SR boundary and is safe to compose.
+    const bool oneBlock = (result.beforeSr > 0 && result.betweenSrFg == 0 && result.afterFg == 0) ||
+                          (result.beforeSr == 0 && result.betweenSrFg > 0 && result.afterFg == 0) ||
+                          (result.beforeSr == 0 && result.betweenSrFg == 0 && result.afterFg == 1);
+    result.usesDeferredBridge = result.beforeSr == 1 && result.betweenSrFg == 1 && result.afterFg == 0;
+    result.runtimeSupported = oneBlock || result.usesDeferredBridge;
+    return result;
+}
+
+inline PipelineLayout ParsePipeline(std::string_view text)
+{
+    std::string normalized;
+    normalized.reserve(text.size());
+    for (char ch : text)
+    {
+        if (ch == '-' || ch == '>' || ch == ';' || ch == '|')
+            normalized.push_back(',');
+        else if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n')
+            normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+    }
+
+    std::vector<PipelineNode> nodes;
+    std::size_t begin = 0;
+    while (begin <= normalized.size())
+    {
+        const auto end = normalized.find(',', begin);
+        const auto token = normalized.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+        if (token == "SR" || token == "SR/RR" || token == "SRRR" || token == "UPSCALE")
+        {
+            nodes.push_back({ PipelineStage::SrRr, 0 });
+        }
+        else if (token == "FG" || token == "FRAMEGEN" || token == "FRAMEGENERATION")
+        {
+            nodes.push_back({ PipelineStage::Fg, 0 });
+        }
+        else if (token == "NR" || token.rfind("NR", 0) == 0)
+        {
+            unsigned int profile = MaxPassCount;
+            if (token == "NR")
+            {
+                for (unsigned int candidate = 0; candidate < MaxPassCount; ++candidate)
+                {
+                    const auto duplicate = std::find_if(nodes.begin(), nodes.end(),
+                        [candidate](const PipelineNode& node) { return IsNrNode(node) && node.profile == candidate; });
+                    if (duplicate == nodes.end())
+                    {
+                        profile = candidate;
+                        break;
+                    }
+                }
+            }
+            else if (token.size() == 3 && token[2] >= '1' && token[2] <= '3')
+            {
+                profile = static_cast<unsigned int>(token[2] - '1');
+            }
+            if (profile >= MaxPassCount)
+                return {};
+            const auto duplicate = std::find_if(nodes.begin(), nodes.end(),
+                [profile](const PipelineNode& node) { return IsNrNode(node) && node.profile == profile; });
+            if (duplicate != nodes.end())
+                return {};
+            nodes.push_back({ PipelineStage::Nr, profile });
+        }
+        else
+        {
+            return {};
+        }
+
+        if (end == std::string::npos)
+            break;
+        begin = end + 1;
+    }
+
+    return AnalysePipeline(std::move(nodes));
+}
+
+inline PipelineLayout LegacyPipeline(const Config& config)
+{
+    const auto order = PassOrder(config);
+    const unsigned int passes = std::clamp(config.DlssNrPasses.value_or_default(), 1u, MaxPassCount);
+    const bool before = config.DlssNrSrPlacement.value_or_default() == DlssNrStagePlacement::Before ||
+                        (!config.DlssNrSrPlacement.has_value() && config.DlssNrRunBeforeSr.value_or_default());
+    const bool after = config.DlssNrFgPlacement.value_or_default() == DlssNrStagePlacement::After;
+
+    std::vector<PipelineNode> nodes;
+    const auto appendNr = [&]() {
+        for (unsigned int pass = 0; pass < passes; ++pass)
+            nodes.push_back({ PipelineStage::Nr, order[pass] });
+    };
+    if (before)
+        appendNr();
+    nodes.push_back({ PipelineStage::SrRr, 0 });
+    if (!before && !after)
+        appendNr();
+    nodes.push_back({ PipelineStage::Fg, 0 });
+    if (after)
+        nodes.push_back({ PipelineStage::Nr, order[0] });
+    return AnalysePipeline(std::move(nodes));
+}
+
+inline PipelineLayout PipelineFromConfig(const Config& config)
+{
+    if (config.DlssNrPipeline.has_value())
+    {
+        const auto parsed = ParsePipeline(config.DlssNrPipeline.value());
+        if (parsed.valid)
+            return parsed;
+    }
+    return LegacyPipeline(config);
+}
+
+inline PipelineLayout RuntimePipeline(const Config& config)
+{
+    const auto parsed = PipelineFromConfig(config);
+    if (parsed.runtimeSupported)
+        return parsed;
+    return LegacyPipeline(config);
+}
+
+inline unsigned int PipelinePassCount(const Config& config)
+{
+    const auto layout = RuntimePipeline(config);
+    if (layout.usesDeferredBridge)
+        return 1;
+    if (layout.beforeSr > 0)
+        return layout.beforeSr;
+    if (layout.betweenSrFg > 0)
+        return layout.betweenSrFg;
+    return layout.afterFg > 0 ? 1u : 1u;
+}
+
+inline bool PipelineUsesDeferredBridge(const Config& config)
+{
+    return RuntimePipeline(config).usesDeferredBridge;
+}
+
+inline std::string SerializePipeline(const std::vector<PipelineNode>& nodes)
+{
+    std::string result;
+    for (const auto& node : nodes)
+    {
+        if (!result.empty())
+            result += ',';
+        result += node.stage == PipelineStage::Nr ? "NR" + std::to_string(node.profile + 1u) :
+            (node.stage == PipelineStage::SrRr ? "SR" : "FG");
+    }
+    return result;
+}
+
+inline std::string PipelineDescription(const PipelineLayout& layout)
+{
+    std::string result;
+    for (const auto& node : layout.nodes)
+    {
+        if (!result.empty())
+            result += " -> ";
+        result += PipelineNodeLabel(node);
+    }
+    return result;
+}
+
+} // namespace DlssNr

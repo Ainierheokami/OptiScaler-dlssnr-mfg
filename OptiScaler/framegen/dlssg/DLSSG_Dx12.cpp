@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "DLSSG_Dx12.h"
+#include "AmpereMfgLoader.h"
 #include "MfgUnlock.h"
 
 #include <hudfix/Hudfix_Dx12.h>
@@ -14,6 +15,7 @@
 #include <magic_enum.hpp>
 
 #include <DirectXMath.h>
+#include <algorithm>
 #include <atomic>
 
 using namespace DirectX;
@@ -22,6 +24,13 @@ namespace {
 
 void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
 {
+    const auto ampereStatus = AmpereMfgLoader::LastStatus();
+    if (ampereStatus.ApiSuppressed)
+    {
+        maxInterpolationCount = std::min(maxInterpolationCount, 1);
+        return;
+    }
+
     if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
         Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
     {
@@ -33,6 +42,11 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
 
     if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_or_default())
     {
+        if (ampereStatus.ApiSuppressed)
+        {
+            maxInterpolationCount = std::min(maxInterpolationCount, 1);
+            return;
+        }
         int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
         if (ampereMax < 1 || ampereMax > 3)
             ampereMax = 3;
