@@ -2,10 +2,13 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 rem ======================= User settings =======================
-rem Change only this path when switching games.
-rem The collector automatically checks <GAME_ROOT>\OptiScaler.log.
+rem Change only these values when switching games.
+rem The collector automatically checks <GAME_ROOT>\OptiScaler.log,
+rem so no separate log path is needed when both live in the same folder.
 set "GAME_ROOT=H:\game\Wuthering Waves\Wuthering Waves Game\Client\Binaries\Win64"
 set "EVENT_HOURS=72"
+set "INCLUDE_DUMP_INVENTORY=1"
+set "CREATE_ZIP=1"
 rem ==============================================================
 
 set "SCRIPT_PATH=%~dp0Collect-OptiScalerDiagnostics.ps1"
@@ -35,7 +38,21 @@ echo Game root: "%GAME_ROOT%"
 echo Log path:  "%GAME_ROOT%\OptiScaler.log" (auto-detected)
 echo.
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_PATH%" -GameRoot "%GAME_ROOT%" -EventHours %EVENT_HOURS% -IncludeDumpInventory -Zip
+set "DUMP_SWITCH="
+if "%INCLUDE_DUMP_INVENTORY%"=="1" set "DUMP_SWITCH=-IncludeDumpInventory"
+set "ZIP_SWITCH="
+if "%CREATE_ZIP%"=="1" set "ZIP_SWITCH=-Zip"
+
+rem Use ^ for cmd.exe line continuation. PowerShell backticks do not work here.
+powershell.exe ^
+    -NoLogo ^
+    -NoProfile ^
+    -ExecutionPolicy Bypass ^
+    -File "%SCRIPT_PATH%" ^
+    -GameRoot "%GAME_ROOT%" ^
+    -EventHours %EVENT_HOURS% ^
+    %DUMP_SWITCH% ^
+    %ZIP_SWITCH%
 set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.

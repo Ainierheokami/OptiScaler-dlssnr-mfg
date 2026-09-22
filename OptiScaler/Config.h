@@ -266,7 +266,8 @@ class Config
     CustomOptional<float> DlssReactiveMaskBias { 0.45f };
 
     // Logging
-    CustomOptional<bool> LogToFile { false };
+    // Default to true so crashy sessions still leave a log behind; auto now resolves to on.
+    CustomOptional<bool> LogToFile { true };
     CustomOptional<bool> LogToConsole { false };
     CustomOptional<bool> LogToDebug { false };
     CustomOptional<bool> LogToNGX { false };

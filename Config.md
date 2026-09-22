@@ -411,7 +411,7 @@ LogLevel=auto
 LogToConsole=auto
 
 ; Log to file 
-; true or false - Default (auto) is false
+; true or false - Default (auto) is true
 LogToFile=auto
 
 ; Log to NVNGX API
