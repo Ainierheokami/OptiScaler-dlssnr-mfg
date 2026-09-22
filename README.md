@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-004`**. Future delivered integration
-milestones increment this namespace (`heokami-004`, `heokami-005`, ...); upstream
+The current integration package is **`heokami-005`**. Future delivered integration
+milestones increment this namespace (`heokami-005`, `heokami-006`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-005` (`1e21eb28`, 2026-09-23T03:26:21+08:00): fixed DLSS-NR's D3D12 early-exit resource-state leaks and added submission-fence retirement for rebuilt features and scratch surfaces, preventing invalid command-list closure and premature GPU resource destruction during startup and dynamic pipeline changes. This milestone is local integration work; no additional upstream source is claimed.
 - `heokami-004` (`2d3def86`, 2026-09-21T13:44:44+08:00): fixed the RTX 20/30 Vulkan crash path by suppressing the Windows SM75/SM86 MFG sidecar for Vulkan sessions and clamping the exposed capability to 1X. The dynamic DLSS-NR pipeline now drives the DX12 and native Vulkan runtime boundaries, accepts the supported NR/SR-RR/FG arrangements (including `NR -> SR/RR -> NR -> FG`), and falls back safely for unsupported crossings. This milestone is local integration work; no additional upstream source is claimed.
 - `heokami-003` (`8f438c82`, 2026-09-21T01:47:38+08:00): made the drag-and-drop Pipeline editor the primary UI, moved duplicate fixed placement/pass controls into collapsed compatibility inspectors, and kept legacy INI preset hints available without crowding the live layer editor.
 - `heokami-002` (`d443d6e0`, 2026-09-21): added a drag-and-drop pipeline editor for the supported NR/SR-RR/FG chains and a synchronized three-layer NR stack editor. The persisted `DlssNr.PassOrder` mapping is consumed by both DX12 and native Vulkan, so layer reordering changes execution rather than only the display order.
