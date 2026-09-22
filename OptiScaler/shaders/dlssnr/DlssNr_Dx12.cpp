@@ -952,10 +952,51 @@ struct NrRetired
     void* feature = nullptr;
     PFN_NrRelease release = nullptr;
     ID3D12Resource* resource = nullptr;
+    ID3D12CommandList* producer = nullptr;
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+    bool submitted = false;
     int framesLeft = 32;
 };
 
 std::array<std::vector<NrRetired>, 4> g_nrRetired;
+Microsoft::WRL::ComPtr<ID3D12Device> g_nrRetirementDevice;
+ID3D12CommandList* g_nrRetirementProducer = nullptr;
+
+void PrepareNrRetirement(ID3D12CommandList* producer)
+{
+    g_nrRetirementProducer = producer;
+    if (producer == nullptr)
+        return;
+
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    if (FAILED(producer->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr)
+        return;
+
+    g_nrRetirementDevice = device;
+}
+
+Microsoft::WRL::ComPtr<ID3D12Fence> CreateNrRetirementFence(ID3D12Resource* resource = nullptr)
+{
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    if (resource != nullptr)
+    {
+        resource->GetDevice(IID_PPV_ARGS(&device));
+    }
+    if (device == nullptr)
+        device = g_nrRetirementDevice;
+
+    if (device == nullptr)
+        return {};
+
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+    {
+        LOG_WARN("DLSS-NR could not create a retirement fence; using the frame-delay fallback");
+        return {};
+    }
+
+    return fence;
+}
 
 std::vector<NrRetired>& ActiveNrRetired()
 {
@@ -976,6 +1017,8 @@ void ParkNrFeature(void*& feature)
     NrRetired r;
     r.feature = feature;
     r.release = g_nr.release;
+    r.producer = g_nrRetirementProducer;
+    r.fence = CreateNrRetirementFence();
     feature = nullptr;
     ActiveNrRetired().push_back(r);
 }
@@ -987,28 +1030,75 @@ void ParkNrResource(ID3D12Resource*& res)
 
     NrRetired r;
     r.resource = res;
+    r.producer = g_nrRetirementProducer;
+    r.fence = CreateNrRetirementFence(res);
     res = nullptr;
     ActiveNrRetired().push_back(r);
 }
 
 void TickNrRetired()
 {
-    auto& retired = ActiveNrRetired();
-    for (size_t i = 0; i < retired.size();)
+    for (auto& retired : g_nrRetired)
     {
-        if (--retired[i].framesLeft > 0)
+        for (size_t i = 0; i < retired.size();)
         {
-            ++i;
-            continue;
+            auto& item = retired[i];
+            const bool fenceComplete = item.submitted && item.fence != nullptr &&
+                                        item.fence->GetCompletedValue() >= 1;
+            if (!fenceComplete && (item.submitted || --item.framesLeft > 0))
+            {
+                ++i;
+                continue;
+            }
+
+            if (item.feature != nullptr && item.release != nullptr)
+                item.release(item.feature);
+
+            if (item.resource != nullptr)
+                item.resource->Release();
+
+            retired.erase(retired.begin() + i);
         }
+    }
+}
 
-        if (retired[i].feature != nullptr && retired[i].release != nullptr)
-            retired[i].release(retired[i].feature);
+void RetiredNrSubmitted(ID3D12CommandQueue* queue, UINT count,
+                        ID3D12CommandList* const* lists)
+{
+    if (queue == nullptr || count == 0 || lists == nullptr)
+        return;
 
-        if (retired[i].resource != nullptr)
-            retired[i].resource->Release();
+    for (auto& retired : g_nrRetired)
+    {
+        for (auto& item : retired)
+        {
+            if (item.submitted || item.producer == nullptr || item.fence == nullptr)
+                continue;
 
-        retired.erase(retired.begin() + i);
+            bool found = false;
+            for (UINT i = 0; i < count; ++i)
+            {
+                if (lists[i] == item.producer)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+                continue;
+
+            // ExecuteCommandLists has already returned at this hook. Signal a private fence for each
+            // retired object so queues cannot make a shared fence look complete out of order.
+            item.submitted = true;
+            if (FAILED(queue->Signal(item.fence.Get(), 1)))
+            {
+                // The command list did execute, but without a fence it is never safe to release the
+                // object. Keep it quarantined rather than falling back to a time-based release.
+                item.fence.Reset();
+                LOG_ERROR("DLSS-NR retirement fence signal failed; quarantining the retired object");
+            }
+        }
     }
 }
 
@@ -1550,6 +1640,12 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
 ID3D12Resource* CreateScratch(ID3D12Device* device, DXGI_FORMAT format, unsigned int width,
                               unsigned int height)
 {
+    if (device == nullptr || width == 0 || height == 0)
+    {
+        LOG_ERROR("DLSS-NR could not create a scratch texture: invalid device or dimensions");
+        return nullptr;
+    }
+
     D3D12_HEAP_PROPERTIES heap {};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -1566,8 +1662,16 @@ ID3D12Resource* CreateScratch(ID3D12Device* device, DXGI_FORMAT format, unsigned
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
     ID3D12Resource* res = nullptr;
-    device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&res));
+    const HRESULT result = device->CreateCommittedResource(
+        &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
+        IID_PPV_ARGS(&res));
+    if (FAILED(result) || res == nullptr)
+    {
+        LOG_ERROR("DLSS-NR scratch texture allocation failed: format {}, {}x{}, result {:X}",
+                  (int) format, width, height, (unsigned int) result);
+        return nullptr;
+    }
+
     return res;
 }
 
@@ -1576,6 +1680,12 @@ void Barrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res, D3D12_RESO
 {
     if (from == to)
         return;
+
+    if (cmdList == nullptr || res == nullptr)
+    {
+        LOG_ERROR("DLSS-NR ignored an invalid resource barrier: command list or resource is null");
+        return;
+    }
 
     D3D12_RESOURCE_BARRIER b {};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1683,6 +1793,9 @@ bool IsTypeless(DXGI_FORMAT f) { return TypedGuideFormat(f) != f; }
 // Creates a typed twin of a guide buffer, matching everything but the format.
 ID3D12Resource* CreateGuideClone(ID3D12Device* device, ID3D12Resource* source)
 {
+    if (device == nullptr || source == nullptr)
+        return nullptr;
+
     D3D12_RESOURCE_DESC desc = source->GetDesc();
     desc.Format = TypedGuideFormat(desc.Format);
     desc.Flags = D3D12_RESOURCE_FLAG_NONE;
@@ -1691,8 +1804,17 @@ ID3D12Resource* CreateGuideClone(ID3D12Device* device, ID3D12Resource* source)
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
     ID3D12Resource* res = nullptr;
-    device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
-                                    nullptr, IID_PPV_ARGS(&res));
+    const HRESULT result = device->CreateCommittedResource(
+        &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+        IID_PPV_ARGS(&res));
+    if (FAILED(result) || res == nullptr)
+    {
+        LOG_ERROR("DLSS-NR guide clone allocation failed: format {}, {}x{}, result {:X}",
+                  (int) desc.Format, (unsigned long long) desc.Width, desc.Height,
+                  (unsigned int) result);
+        return nullptr;
+    }
+
     return res;
 }
 
@@ -2316,6 +2438,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
+    PrepareNrRetirement(cmdList);
+
     ID3D12Resource* target = output;
 
     // Feature creation records GPU work too, and may return before the first evaluate.
@@ -2613,11 +2737,27 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     if (g_nr.output == nullptr)
     {
+        // A partial allocation must never be allowed to reach the encode barriers below. Park any
+        // stale half of the set first, then build all three surfaces as one transaction.
+        ParkNrResource(g_nr.colorCopy);
+        ParkNrResource(g_nr.hdrCopy);
         g_nr.output = CreateScratch(device, desc.Format, workWidth, workHeight);
         g_nr.colorCopy = CreateScratch(device, desc.Format, width, height);
         g_nr.hdrCopy = CreateScratch(device, desc.Format, width, height);
         g_nr.workWidth = workWidth;
         g_nr.workHeight = workHeight;
+    }
+
+    if (g_nr.output == nullptr || g_nr.colorCopy == nullptr || g_nr.hdrCopy == nullptr)
+    {
+        g_nr.failed = true;
+        g_nr.reason = "the DLSS-NR scratch textures could not be allocated";
+        LOG_ERROR("DLSS-NR unavailable: {}", g_nr.reason);
+        ParkNrResource(g_nr.output);
+        ParkNrResource(g_nr.colorCopy);
+        ParkNrResource(g_nr.hdrCopy);
+        device->Release();
+        return;
     }
 
     if (cropColor && g_nr.activeColor == nullptr)
@@ -3371,6 +3511,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         modelInput = g_nr.colorSmall;
     }
 
+    // Encode leaves these carriers readable. Every early exit after this point must put them back in
+    // the UAV state expected by the next frame, even when the model never gets to evaluate.
+    const auto restoreEncodedSurfaces = [&]()
+    {
+        if (modelInput == g_nr.colorSmall && g_nr.colorSmall != nullptr)
+            Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    };
+
     // Read the exposure scan's candidates on the pass's own command list, once a frame.
     DlssNr::ExposureScan::Tick(device, cmdList);
 
@@ -3386,6 +3539,31 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     ID3D12Resource* depthIn = ReadableGuide(device, cmdList, depth, &g_nr.depthClone, depthArrival);
     ID3D12Resource* motionIn = ReadableGuide(device, cmdList, motion, &g_nr.motionClone, motionArrival);
 
+    const bool depthCloneReadable = depthIn != nullptr && depthIn != depth;
+    const bool motionCloneReadable = motionIn != nullptr && motionIn != motion;
+
+    // Typed guides are read directly, so the clone helper did not transition them. Restore the
+    // actual resources touched by this frame, including a clone created before the other guide failed.
+    const bool depthPassedThrough = depthIn == depth;
+    const bool motionPassedThrough = motionIn == motion;
+    const auto restoreGuideClones = [&]()
+    {
+        if (depthCloneReadable)
+            Barrier(cmdList, depthIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_DEST);
+        if (motionCloneReadable)
+            Barrier(cmdList, motionIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COPY_DEST);
+    };
+    const auto restoreGuides = [&]()
+    {
+        restoreGuideClones();
+        if (depthPassedThrough)
+            Barrier(cmdList, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthArrival);
+        if (motionPassedThrough)
+            Barrier(cmdList, motion, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, motionArrival);
+    };
+
     if (depthIn == nullptr || motionIn == nullptr)
     {
         g_nr.failed = true;
@@ -3398,27 +3576,16 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             g_nr.preOriginalReady = false;
         }
+        restoreEncodedSurfaces();
+        restoreGuideClones();
         device->Release();
         return;
     }
-
-    // Typed guides are read directly, so the clone helper did not transition them. Bring them into
-    // the model's read state for this dispatch and restore the game's state on every later exit.
-    const bool depthPassedThrough = depthIn == depth;
-    const bool motionPassedThrough = motionIn == motion;
 
     if (depthPassedThrough)
         Barrier(cmdList, depth, depthArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     if (motionPassedThrough)
         Barrier(cmdList, motion, motionArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    const auto restoreGuides = [&]()
-    {
-        if (depthPassedThrough)
-            Barrier(cmdList, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthArrival);
-        if (motionPassedThrough)
-            Barrier(cmdList, motion, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, motionArrival);
-    };
 
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the working size.
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the
@@ -3459,6 +3626,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             g_nr.preOriginalReady = false;
         }
+        restoreEncodedSurfaces();
         device->Release();
         return;
     }
@@ -3918,19 +4086,6 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
     }
 
-    // Put any guide clones back where the next frame's copy expects to find them.
-    // A clone left in NON_PIXEL_SHADER_RESOURCE by a frozen frame was never transitioned back to
-    // COPY_DEST, because a frozen frame does not copy. Putting it back unconditionally would be a
-    // barrier from a state it is not in, so the frozen case is skipped here and picked up by the
-    // first live frame after the toggle goes off -- which is a copy, and copies transition it.
-    if (g_nr.depthClone != nullptr)
-        Barrier(cmdList, g_nr.depthClone, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_COPY_DEST);
-
-    if (g_nr.motionClone != nullptr)
-        Barrier(cmdList, g_nr.motionClone, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_COPY_DEST);
-
     if (reduced && g_nr.colorSmall != nullptr)
         Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -4135,6 +4290,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
                       unsigned long long submissionEpoch, unsigned long long historyKey)
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+    PrepareNrRetirement(cmdList);
     const Config& cfg = *Config::Instance();
     const auto requestedPipeline = PipelineFromConfig(cfg);
     const auto activePipeline = RuntimePipeline(cfg);
