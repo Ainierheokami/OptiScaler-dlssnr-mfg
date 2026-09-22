@@ -173,10 +173,9 @@ foreach ($license in $runtimeLicenses) {
 
 # Logging on, in the release only.
 #
-# Upstream ships LogToFile=auto, which resolves to false, and the source ini is theirs -- changing it
-# in the repo would put a log-behaviour change into a PR that is about neural rendering. But this is
-# an experimental build whose notes ask people to attach OptiScaler.log, and the first release shipped
-# asking for a file that was never written.
+# The source configuration now resolves LogToFile=auto to true so development and test sessions
+# leave a diagnostic log as well. Pin the release archive to explicit values so its diagnostic
+# contract does not depend on how a caller interprets the auto setting.
 #
 # Info rather than Trace: every line explaining why the pass did not start is Info or worse, so it
 # answers the common report at almost no cost. Crash reports need Trace and synchronous writes, and

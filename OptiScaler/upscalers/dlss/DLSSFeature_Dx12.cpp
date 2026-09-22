@@ -2,6 +2,7 @@
 #include "DLSSFeature_Dx12.h"
 #include <dxgi1_4.h>
 #include <Config.h>
+#include <upscalers/NgxResetGuard.h>
 #include <dlssnr/DlssNrFeature_Dx12.h>
 
 bool DLSSFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
@@ -88,12 +89,10 @@ bool DLSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
 
     if (NVNGXProxy::D3D12_EvaluateFeature() != nullptr)
     {
-        // Check if NR pipeline was changed and DLSS needs temporal reset
-        if (DlssNr::ConsumePendingDlssReset())
-        {
+        const bool resetPending = DlssNr::ConsumePendingDlssReset();
+        if (resetPending)
             LOG_INFO("Pipeline changed, resetting DLSS temporal buffers");
-            InParameters->Set(NVSDK_NGX_Parameter_Reset, 1);
-        }
+        ScopedNgxReset resetGuard(InParameters, resetPending);
 
         ProcessEvaluateParams(InParameters);
 

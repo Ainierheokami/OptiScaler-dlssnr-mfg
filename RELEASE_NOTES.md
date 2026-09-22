@@ -1,6 +1,15 @@
-# OptiScaler-dlssnr-mfg heokami-003 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-004 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-003)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-004)**! 🚀 🎮
+
+### 🧩 What's New in heokami-004:
+- **Vulkan MFG safety**: RTX 20/30 Vulkan sessions suppress the Windows SM75/SM86
+  sidecar and expose a safe 1X capability instead of entering the incompatible path.
+- **Dynamic DLSS-NR runtime alignment**: the supported `NR`, `SR/RR`, and `FG`
+  arrangements are now driven consistently by DX12 and native Vulkan runtime boundaries,
+  including split NR chains, with safe fallback for unsupported crossings.
+- **Scoped temporal reset**: pipeline changes reset DLSS/DLSSD history for the requested
+  evaluate only, so reused game parameter tables do not retain `Reset=1` on later frames.
 
 ### 🧩 What's New in heokami-003:
 - **Primary dynamic UI**: the draggable `SR/RR`, `NR`, and `FG` pipeline editor is now the default control surface.
@@ -85,12 +94,12 @@ with the experimental Multi Frame Generation work from evairx/OptiScaler-MFG.
   - When playing games with **Native DLSS-G** (Cyberpunk, Wukong, Silent Hill 2), only the Native Game DLSS-G section is shown.
   - When playing games with **OptiFG** (`FG Output = DLSSG`), all controls (`Active`, `Unlock MFG`, and `Multi-Frame Ratio`) are consolidated into a single unified control block that applies dynamically in real time.
 - **Custom Branding**:
-  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg heokami-002 - <GameExe>`.
+  - OptiScaler in-game UI displays: `OptiScaler-dlssnr-mfg heokami-004 - <GameExe>`.
 
 ---
 
 ### 📦 What Comes Bundled:
-- **OptiScaler-dlssnr-mfg heokami-002** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
+- **OptiScaler-dlssnr-mfg heokami-004** (`dxgi.dll` with AdaMFGUnlock & DLSS-G Tensor Core unlockers)
 - **dlssg_sm86 runtime** (`OptiScaler/dlssg_sm86/` with `dlssg_sm86.dll` & optimized PTX JIT profile)
 - **NVIDIA Streamline 2.7.x binaries** (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll` v310.7.129.0)
 - **AMD FidelityFX SDK** (FSR 3.1 & FSR 2.2 upscalers and FG)
