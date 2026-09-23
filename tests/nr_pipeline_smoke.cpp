@@ -30,6 +30,17 @@ int main()
     Check(PipelineContextFor(split, false) == PipelineRuntimeContext::BetweenSrFg,
           "dynamic split uses an isolated post-SR context");
 
+    const auto multiPost = ParsePipeline("NR1 -> SR/RR -> NR2 -> NR3 -> FG");
+    Check(multiPost.valid && multiPost.beforeSr == 1 && multiPost.betweenSrFg == 2 && multiPost.afterFg == 0,
+          "multi-layer split pipeline parses");
+    Check(multiPost.requiresStageIsolation && multiPost.runtimeSupported,
+          "multi-layer split pipeline keeps independent stage contexts");
+    Check(PipelineDescription(multiPost) == "NR1 -> SR/RR -> NR2 -> NR3 -> FG",
+          "multi-layer split pipeline preserves all stage labels");
+    Check(PipelineContextFor(multiPost, true) == PipelineRuntimeContext::BeforeSr &&
+              PipelineContextFor(multiPost, false) == PipelineRuntimeContext::BetweenSrFg,
+          "multi-layer split pipeline selects the correct runtime contexts");
+
     const auto post = ParsePipeline("SR/RR -> NR1 -> NR2 -> FG");
     Check(post.valid && post.betweenSrFg == 2 && !post.requiresStageIsolation,
           "single post-SR block remains supported");
