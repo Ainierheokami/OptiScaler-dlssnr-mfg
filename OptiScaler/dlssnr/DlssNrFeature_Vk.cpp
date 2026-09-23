@@ -986,6 +986,10 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     params->Get(NVSDK_NGX_Parameter_ExposureTexture, (void**) &exposure);
 
+    const bool gameExposureImageValid =
+        exposure != nullptr && exposure->Type == NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW &&
+        exposure->Resource.ImageViewInfo.ImageView != VK_NULL_HANDLE;
+
     static bool saidExposure = false;
 
     if (!saidExposure)
@@ -1603,7 +1607,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
     // The 1x1 image is passed through the existing motion descriptor slot, preserving the Vulkan
     // descriptor layout and avoiding a new binding in the shared shader.
-    if ((requestedWhitePointSource == 2 || (automaticSelection && exposure == nullptr)) && linearHdr &&
+    const bool gameExposureReady = gameExposureImageValid && g_vk.gameExposure > 1e-6f;
+
+    if ((requestedWhitePointSource == 2 || (automaticSelection && !gameExposureReady)) && linearHdr &&
         g_vk.meter.Valid() &&
         g_vk.autoExposure.Valid())
     {
@@ -1671,7 +1677,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     uint32_t effectiveWhitePointSource = requestedWhitePointSource;
     if (automaticSelection)
-        effectiveWhitePointSource = exposure != nullptr
+        effectiveWhitePointSource = gameExposureReady
                                         ? 1u
                                         : (usingAutoExposure || g_vk.autoExposureValue > 1e-6f ? 2u : 0u);
 
@@ -1815,9 +1821,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // but it is still a guess. A user who has not asked for the exposure source never has the game's
     // image touched at all, so if some engine does leave it somewhere unexpected, the blast radius is
     // people who turned the thing on rather than everyone on Vulkan.
-    if ((cfg.DlssNrWhitePointSource.value_or_default() == 1 || automaticSelection) && exposure != nullptr &&
-        exposure->Type == NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW &&
-        exposure->Resource.ImageViewInfo.ImageView != VK_NULL_HANDLE && g_vk.meter.Valid())
+    if ((cfg.DlssNrWhitePointSource.value_or_default() == 1 || automaticSelection) &&
+        gameExposureImageValid && g_vk.meter.Valid())
     {
         const unsigned long long slot = g_vk.meterFrames % kMeterSlots;
 
