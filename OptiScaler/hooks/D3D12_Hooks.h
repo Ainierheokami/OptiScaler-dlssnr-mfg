@@ -10,8 +10,8 @@ class D3D12Hooks
 
     static bool RestoreDescriptorHeaps(ID3D12GraphicsCommandList* cmdList);
     static bool RestorePipelineState(ID3D12GraphicsCommandList* cmdList);
-    static bool RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList);
-    static bool RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList);
+    static bool RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList, bool restoreDescriptorTables);
+    static bool RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList, bool restoreDescriptorTables);
 
   public:
     static void Hook();

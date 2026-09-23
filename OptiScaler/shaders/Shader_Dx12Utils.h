@@ -166,8 +166,7 @@ bool CreateConstantsBuffer(ID3D12Device* device, ID3D12Resource* constantBuffer,
     cbvDesc.BufferLocation = constantBuffer->GetGPUVirtualAddress();
     cbvDesc.SizeInBytes = (static_cast<UINT>(sizeof(constants)) + 255u) & ~255u;
 
-    if (FAILED(device->CreateConstantBufferView(&cbvDesc, destDescriptor)))
-        return false;
+    device->CreateConstantBufferView(&cbvDesc, destDescriptor);
 
     return true;
 }

@@ -257,13 +257,7 @@ bool Shader_Dx12::CreateShaderResourceView(ID3D12Device* device, ID3D12Resource*
         return false;
     }
 
-    const HRESULT result = device->CreateShaderResourceView(tex, &srvDesc, srvDescriptor);
-    if (FAILED(result))
-    {
-        LOG_ERROR("CreateShaderResourceView failed for format {} with result {:X}",
-                  (int) srvDesc.Format, (unsigned int) result);
-        return false;
-    }
+    device->CreateShaderResourceView(tex, &srvDesc, srvDescriptor);
 
     return true;
 }
@@ -344,13 +338,7 @@ bool Shader_Dx12::CreateUnorderedAccessView(ID3D12Device* device, ID3D12Resource
         return false;
     }
 
-    const HRESULT result = device->CreateUnorderedAccessView(tex, nullptr, &uavDesc, uavDescriptor);
-    if (FAILED(result))
-    {
-        LOG_ERROR("CreateUnorderedAccessView failed for format {} with result {:X}",
-                  (int) uavDesc.Format, (unsigned int) result);
-        return false;
-    }
+    device->CreateUnorderedAccessView(tex, nullptr, &uavDesc, uavDescriptor);
 
     return true;
 }

@@ -393,17 +393,23 @@ VALIDATE_HOOK(hkSetDescriptorHeaps, PFN_SetDescriptorHeaps)
 static void hkSetDescriptorHeaps(ID3D12GraphicsCommandList* commandList, UINT NumDescriptorHeaps,
                                  ID3D12DescriptorHeap* const* ppDescriptorHeaps)
 {
-    if (!lateInProgressSetDescriptorHeaps && !isUpscalerActive && commandList != nullptr &&
-        ppDescriptorHeaps != nullptr)
+    if (!lateInProgressSetDescriptorHeaps && !isUpscalerActive && commandList != nullptr && NumDescriptorHeaps <= 2 &&
+        (NumDescriptorHeaps == 0 || ppDescriptorHeaps != nullptr))
     {
         std::unique_lock<std::shared_mutex> lock(descriptorHeapsMutex);
         DescriptorHeap temp {};
         temp.NumDescriptorHeaps = NumDescriptorHeaps;
         for (UINT i = 0; i < NumDescriptorHeaps; ++i)
         {
+            if (ppDescriptorHeaps[i] == nullptr)
+            {
+                temp.NumDescriptorHeaps = 0;
+                break;
+            }
             temp.Heaps[i] = ppDescriptorHeaps[i];
         }
-        descriptorHeaps.insert_or_assign(commandList, std::move(temp));
+        if (temp.NumDescriptorHeaps == NumDescriptorHeaps)
+            descriptorHeaps.insert_or_assign(commandList, std::move(temp));
     }
 
     s_SetDescriptorHeaps.o_earlyHook(commandList, NumDescriptorHeaps, ppDescriptorHeaps);
@@ -2387,28 +2393,43 @@ void D3D12Hooks::SetRootSignatureTracking(bool enable) { isUpscalerActive = !ena
 
 bool D3D12Hooks::CanRestoreRootSignature(ID3D12GraphicsCommandList* cmdList)
 {
+    if (cmdList == nullptr)
+        return false;
+
     std::unique_lock<std::shared_mutex> lock(rootSignatureMutex);
-    return signatures.contains(cmdList);
+    const auto it = signatures.find(cmdList);
+    return it != signatures.end() && it->second.ptr != nullptr &&
+           (it->second.type == SignatureEntryType::Compute || it->second.type == SignatureEntryType::Graphics);
 }
 
 bool D3D12Hooks::RestoreDescriptorHeaps(ID3D12GraphicsCommandList* cmdList)
 {
-    std::unique_lock<std::shared_mutex> lock(descriptorHeapsMutex);
-    if (descriptorHeaps.contains(cmdList))
-    {
-        auto& heaps = descriptorHeaps[cmdList];
+    if (cmdList == nullptr)
+        return false;
 
-        if (heaps.NumDescriptorHeaps > 0 && heaps.Heaps[0] != nullptr)
+    std::unique_lock<std::shared_mutex> lock(descriptorHeapsMutex);
+    const auto it = descriptorHeaps.find(cmdList);
+    if (it != descriptorHeaps.end())
+    {
+        const auto& heaps = it->second;
+
+        if (heaps.NumDescriptorHeaps > 2)
+            return false;
+
+        for (UINT i = 0; i < heaps.NumDescriptorHeaps; ++i)
         {
-            if (auto hook = s_SetDescriptorHeaps.GetHook())
-            {
-                hook(cmdList, heaps.NumDescriptorHeaps, heaps.Heaps);
-            }
-            else
-            {
-                LOG_ERROR("Couldn't restore DescriptorHeaps, no original SetDescriptorHeaps");
+            if (heaps.Heaps[i] == nullptr)
                 return false;
-            }
+        }
+
+        if (auto hook = s_SetDescriptorHeaps.GetHook())
+        {
+            hook(cmdList, heaps.NumDescriptorHeaps, heaps.NumDescriptorHeaps > 0 ? heaps.Heaps : nullptr);
+        }
+        else
+        {
+            LOG_ERROR("Couldn't restore DescriptorHeaps, no original SetDescriptorHeaps");
+            return false;
         }
 
         return true;
@@ -2440,17 +2461,23 @@ bool D3D12Hooks::RestorePipelineState(ID3D12GraphicsCommandList* cmdList)
     return false;
 }
 
-bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
+bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList, bool restoreDescriptorTables)
 {
+    if (cmdList == nullptr)
+        return false;
+
     std::unique_lock<std::shared_mutex> lock(rootStatesMutex);
-    if (rootStates.contains(cmdList))
+    const auto it = rootStates.find(cmdList);
+    if (it != rootStates.end())
     {
-        auto& table = rootStates[cmdList];
+        const auto& table = it->second;
 
         for (uint32_t i = 0; i < table.size(); i++)
         {
             if (table[i].type == RootEntryType::Table)
             {
+                if (!restoreDescriptorTables || table[i].rootDescriptorTable.ptr == 0)
+                    continue;
                 if (auto hook = s_SetComputeRootDescriptorTable.GetHook())
                     hook(cmdList, i, table[i].rootDescriptorTable);
                 else
@@ -2458,6 +2485,8 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::Constant)
             {
+                if (table[i].Data.empty())
+                    continue;
                 if (auto hook = s_SetComputeRoot32BitConstant.GetHook())
                     hook(cmdList, i, table[i].Data[0], table[i].DestOffset);
                 else
@@ -2465,6 +2494,8 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::Constants)
             {
+                if (table[i].Num32BitValues == 0 || table[i].Data.size() < table[i].Num32BitValues)
+                    continue;
                 if (auto hook = s_SetComputeRoot32BitConstants.GetHook())
                 {
                     hook(cmdList, i, table[i].Num32BitValues, table[i].Data.data(), table[i].DestOffset);
@@ -2476,6 +2507,8 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::CBV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetComputeRootConstantBufferView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2483,6 +2516,8 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::SRV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetComputeRootShaderResourceView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2490,6 +2525,8 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::UAV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetComputeRootUnorderedAccessView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2507,17 +2544,23 @@ bool D3D12Hooks::RestoreComputeRootState(ID3D12GraphicsCommandList* cmdList)
     return false;
 }
 
-bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
+bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList, bool restoreDescriptorTables)
 {
+    if (cmdList == nullptr)
+        return false;
+
     std::unique_lock<std::shared_mutex> lock(rootStatesMutex);
-    if (rootStates.contains(cmdList))
+    const auto it = rootStates.find(cmdList);
+    if (it != rootStates.end())
     {
-        auto& table = rootStates[cmdList];
+        const auto& table = it->second;
 
         for (uint32_t i = 0; i < table.size(); i++)
         {
             if (table[i].type == RootEntryType::Table)
             {
+                if (!restoreDescriptorTables || table[i].rootDescriptorTable.ptr == 0)
+                    continue;
                 if (auto hook = s_SetGraphicsRootDescriptorTable.GetHook())
                 {
                     hook(cmdList, i, table[i].rootDescriptorTable);
@@ -2530,6 +2573,8 @@ bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::Constant)
             {
+                if (table[i].Data.empty())
+                    continue;
                 if (auto hook = s_SetGraphicsRoot32BitConstant.GetHook())
                     hook(cmdList, i, table[i].Data[0], table[i].DestOffset);
                 else
@@ -2537,6 +2582,8 @@ bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::Constants)
             {
+                if (table[i].Num32BitValues == 0 || table[i].Data.size() < table[i].Num32BitValues)
+                    continue;
                 if (auto hook = s_SetGraphicsRoot32BitConstants.GetHook())
                     hook(cmdList, i, table[i].Num32BitValues, table[i].Data.data(), table[i].DestOffset);
                 else
@@ -2544,6 +2591,8 @@ bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::CBV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetGraphicsRootConstantBufferView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2551,6 +2600,8 @@ bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::SRV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetGraphicsRootShaderResourceView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2558,6 +2609,8 @@ bool D3D12Hooks::RestoreGraphicsRootState(ID3D12GraphicsCommandList* cmdList)
             }
             else if (table[i].type == RootEntryType::UAV)
             {
+                if (table[i].bufferLocation == 0)
+                    continue;
                 if (auto hook = s_SetGraphicsRootUnorderedAccessView.GetHook())
                     hook(cmdList, i, table[i].bufferLocation);
                 else
@@ -2588,10 +2641,12 @@ void D3D12Hooks::RestoreRoot(ID3D12GraphicsCommandList* cmdList)
         {
             auto& signature = signatures[cmdList];
             const bool extendedRestoreSignature = Config::Instance()->ExtendedStateRestore.value_or_default();
+            bool descriptorHeapsRestored = false;
 
             if (extendedRestoreSignature)
             {
-                if (RestoreDescriptorHeaps(cmdList))
+                descriptorHeapsRestored = RestoreDescriptorHeaps(cmdList);
+                if (descriptorHeapsRestored)
                     LOG_TRACE("Restored DescriptorHeaps for CmdList: {:X}", (UINT64) cmdList);
                 else
                     LOG_WARN("Can't restore DescriptorHeaps for CmdList: {:X}", (UINT64) cmdList);
@@ -2620,14 +2675,14 @@ void D3D12Hooks::RestoreRoot(ID3D12GraphicsCommandList* cmdList)
             {
                 if (signature.type == SignatureEntryType::Compute)
                 {
-                    if (RestoreComputeRootState(cmdList))
+                    if (RestoreComputeRootState(cmdList, descriptorHeapsRestored))
                         LOG_TRACE("Restored ComputeRootState for CmdList: {:X}", (UINT64) cmdList);
                     else
                         LOG_WARN("Can't restore ComputeRootState for CmdList: {:X}", (UINT64) cmdList);
                 }
                 else if (signature.type == SignatureEntryType::Graphics)
                 {
-                    if (RestoreGraphicsRootState(cmdList))
+                    if (RestoreGraphicsRootState(cmdList, descriptorHeapsRestored))
                         LOG_TRACE("Restored GraphicsRootState for CmdList: {:X}", (UINT64) cmdList);
                     else
                         LOG_WARN("Can't restore GraphicsRootState for CmdList: {:X}", (UINT64) cmdList);
