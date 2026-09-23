@@ -1,6 +1,11 @@
-# OptiScaler-dlssnr-mfg heokami-004 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-007 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-004)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-007)**! 🚀 🎮
+
+### 🧩 What's New in heokami-007:
+- **DX12 startup crash hardening**: invalid descriptor/resource-state inputs are rejected before command recording, barrier failures no longer continue into unsafe copies, and extended root-state restoration skips unvalidated descriptor tables.
+- **Descriptor heap safety**: descriptor-heap tracking is bounded to the D3D12 limit and ignores malformed heap lists instead of writing past the tracking buffer.
+- **Diagnostics preserved**: the release package keeps the DLSS-NR smoke-test and logging improvements from the previous integration milestones.
 
 ### 🧩 What's New in heokami-004:
 - **Vulkan MFG safety**: RTX 20/30 Vulkan sessions suppress the Windows SM75/SM86

@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-006`**. Future delivered integration
-milestones increment this namespace (`heokami-006`, `heokami-007`, ...); upstream
+The current integration package is **`heokami-007`**. Future delivered integration
+milestones increment this namespace (`heokami-007`, `heokami-008`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-007` (`bf177148`, 2026-09-23): hardened the DLSS-NR DX12 startup path against invalid descriptor creation, malformed resource states, unsafe barrier/copy continuation, and unsafe extended root-state restoration. This milestone is local integration work; no additional upstream source is claimed.
 - `heokami-005` (`1e21eb28`, 2026-09-23T03:26:21+08:00): fixed DLSS-NR's D3D12 early-exit resource-state leaks and added submission-fence retirement for rebuilt features and scratch surfaces, preventing invalid command-list closure and premature GPU resource destruction during startup and dynamic pipeline changes. This milestone is local integration work; no additional upstream source is claimed.
 - `heokami-006` (local integration work, 2026-09-23): made the DLSS-NR pipeline editor responsive for split NR stages, removed the obsolete placement inspector from the menu while retaining config migration/runtime compatibility, clarified user-facing control names, and added automatic white-point source selection with game-exposure, GPU-metering, calibrated-scan and manual fallback paths. No new third-party algorithm or code was added, so the existing notices remain unchanged.
 - `heokami-004` (`2d3def86`, 2026-09-21T13:44:44+08:00): fixed the RTX 20/30 Vulkan crash path by suppressing the Windows SM75/SM86 MFG sidecar for Vulkan sessions and clamping the exposed capability to 1X. The dynamic DLSS-NR pipeline now drives the DX12 and native Vulkan runtime boundaries, accepts the supported NR/SR-RR/FG arrangements (including `NR -> SR/RR -> NR -> FG`), and falls back safely for unsupported crossings. This milestone is local integration work; no additional upstream source is claimed.
