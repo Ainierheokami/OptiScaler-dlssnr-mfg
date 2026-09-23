@@ -623,15 +623,15 @@ static void RenderPipelineEditor(Config* config)
             ImGui::PushID(index);
             const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
 
-        // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
-        isDragging = ImGui::GetDragDropPayload() != nullptr &&
-                     ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
-        if (isDragging)
-        {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.6f, 0.9f, 0.9f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.7f, 1.0f, 1.0f));
-        }
+            // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
+            isDragging = ImGui::GetDragDropPayload() != nullptr &&
+                         ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
+            if (isDragging)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.6f, 0.9f, 0.9f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.7f, 1.0f, 1.0f));
+            }
 
             ImGui::Button(label.c_str(), ImVec2(-1.0f, 0.0f));
 
