@@ -1003,6 +1003,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         g_vk.gamePreExposure = preExposure;
 
     const uint32_t requestedWhitePointSource = cfg.DlssNrWhitePointSource.value_or_default();
+    const bool automaticSelection = requestedWhitePointSource == 4;
     if (requestedWhitePointSource != g_vk.exposureReadbackSource)
     {
         g_vk.exposureReadbackSource = requestedWhitePointSource;
@@ -1555,16 +1556,6 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // Their value stays in the config untouched, so switching back to manual restores it.
     float whitePoint = cfg.DlssNrWhitePointScale.value_or_default();
 
-    if (requestedWhitePointSource == 1 && g_vk.gameExposure > 1e-6f)
-    {
-        const float baseWhitePoint = g_vk.gamePreExposure / g_vk.gameExposure;
-        const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrGameExposureTrimAnchors.value_or_default());
-        const float trim = ExposureTrimForRuntimeVk(
-            baseWhitePoint, cfg.DlssNrWhitePointTrim.value_or_default(), anchors,
-            cfg.DlssNrGameExposureTrimPreview.value_or_default());
-        whitePoint = std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
-    }
-
     static bool saidEncoding = false;
 
     if (!saidEncoding)
@@ -1612,7 +1603,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
     // The 1x1 image is passed through the existing motion descriptor slot, preserving the Vulkan
     // descriptor layout and avoiding a new binding in the shared shader.
-    if (requestedWhitePointSource == 2 && linearHdr && g_vk.meter.Valid() &&
+    if ((requestedWhitePointSource == 2 || (automaticSelection && exposure == nullptr)) && linearHdr &&
+        g_vk.meter.Valid() &&
         g_vk.autoExposure.Valid())
     {
         DlssNrConstants meterParams = encode;
@@ -1677,7 +1669,22 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
-    if (requestedWhitePointSource == 2 && g_vk.autoExposureValue > 1e-6f)
+    uint32_t effectiveWhitePointSource = requestedWhitePointSource;
+    if (automaticSelection)
+        effectiveWhitePointSource = exposure != nullptr
+                                        ? 1u
+                                        : (usingAutoExposure || g_vk.autoExposureValue > 1e-6f ? 2u : 0u);
+
+    if (effectiveWhitePointSource == 1 && g_vk.gameExposure > 1e-6f)
+    {
+        const float baseWhitePoint = g_vk.gamePreExposure / g_vk.gameExposure;
+        const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrGameExposureTrimAnchors.value_or_default());
+        const float trim = ExposureTrimForRuntimeVk(
+            baseWhitePoint, cfg.DlssNrWhitePointTrim.value_or_default(), anchors,
+            cfg.DlssNrGameExposureTrimPreview.value_or_default());
+        whitePoint = std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
+    }
+    else if (effectiveWhitePointSource == 2 && g_vk.autoExposureValue > 1e-6f)
     {
         const float baseWhitePoint = g_vk.autoExposurePreExposure / g_vk.autoExposureValue;
         const auto anchors = ParseExposureTrimAnchorsVk(cfg.DlssNrAutoExposureTrimAnchors.value_or_default());
@@ -1808,7 +1815,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // but it is still a guess. A user who has not asked for the exposure source never has the game's
     // image touched at all, so if some engine does leave it somewhere unexpected, the blast radius is
     // people who turned the thing on rather than everyone on Vulkan.
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 1 && exposure != nullptr &&
+    if ((cfg.DlssNrWhitePointSource.value_or_default() == 1 || automaticSelection) && exposure != nullptr &&
         exposure->Type == NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW &&
         exposure->Resource.ImageViewInfo.ImageView != VK_NULL_HANDLE && g_vk.meter.Valid())
     {

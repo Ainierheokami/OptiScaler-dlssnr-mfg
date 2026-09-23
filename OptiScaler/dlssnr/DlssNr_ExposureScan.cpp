@@ -206,7 +206,8 @@ bool EnsureReadback(ID3D12Device* device)
 // panel.
 bool Wanted()
 {
-    return Config::Instance()->DlssNrWhitePointSource.value_or_default() == 3 ||
+    return (Config::Instance()->DlssNrWhitePointSource.value_or_default() == 3 ||
+            Config::Instance()->DlssNrWhitePointSource.value_or_default() == 4) ||
            Config::Instance()->DlssNrScanExposure.value_or_default();
 }
 

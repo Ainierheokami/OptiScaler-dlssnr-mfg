@@ -505,13 +505,14 @@ class Config
     //   1  the exposure the game hands the upscaler
     //   2  OptiScaler automatic exposure, calculated from the original linear-HDR frame
     //   3  a buffer the scan found, anchored to a white point the user chose once
+    //   4  automatic: game exposure, then GPU metering, then an anchored scan, then manual
     //
     // This replaces two independent checkboxes that could both be on. They were made exclusive by
     // greying, which deadlocked -- each disabled the other, so once both were set the only way out
     // was a button the notice never mentioned -- and then by clearing, which silently undid a
     // setting the user had made. Both were attempts to stop an illegal state being REACHED. A single
     // choice cannot reach it: there is nothing to keep consistent, because there is only one value.
-    CustomOptional<uint32_t> DlssNrWhitePointSource { 1 };
+    CustomOptional<uint32_t> DlssNrWhitePointSource { 4 };
 
     // Trim applied to OptiScaler's own GPU-calculated exposure (source 2). Five is the upstream
     // default, while 1.0 remains the identity for users who want the raw meter result.

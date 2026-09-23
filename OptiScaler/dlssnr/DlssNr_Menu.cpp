@@ -408,7 +408,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrProxyProbe = false;
     config->DlssNrUseProxy = false;
     config->DlssNrScanExposure = false;
-    config->DlssNrWhitePointSource = 1u;
+    config->DlssNrWhitePointSource = 4u;
     config->DlssNrAutoExposureTrim = 5.0f;
     config->DlssNrAutoExposureShadowProtection = 100.0f;
     config->DlssNrGameExposureTrimAnchors = std::string {};
@@ -487,19 +487,6 @@ static bool ApplyPipelineOrder(Config* config, const PipelineLayout& layout)
     DlssNr::RetryAfterFailure();
     DlssNr::RetryAfterFailureVk();
     return true;
-}
-
-static bool ApplyLegacyPlacements(Config* config, DlssNrStagePlacement srPlacement,
-                                  DlssNrStagePlacement fgPlacement)
-{
-    config->DlssNrSrPlacement = srPlacement;
-    config->DlssNrRunBeforeSr = srPlacement == DlssNrStagePlacement::Before;
-    config->DlssNrFgPlacement = fgPlacement;
-
-    const auto legacy = LegacyPipeline(*config);
-    if (!legacy.valid || !legacy.runtimeSupported)
-        return false;
-    return ApplyPipelineOrder(config, legacy);
 }
 
 static bool ApplyPipelinePassCount(Config* config, unsigned int requested)
@@ -614,14 +601,27 @@ static void RenderPipelineEditor(Config* config)
     ImGui::SameLine();
     ImGui::TextDisabled(MENU_TEXT("%u / %u NR layers", u8"%u / %u \u4E2A NR \u5C42"), nrCount, MaxPassCount);
 
-    const float cardWidth = std::max(108.0f,
-        (ImGui::GetContentRegionAvail().x - 24.0f * std::max(1u, static_cast<unsigned int>(order.size()) - 1u)) /
-        std::max(1u, static_cast<unsigned int>(order.size())));
     bool isDragging = false;
-    for (int index = 0; index < static_cast<int>(order.size()); ++index)
+    const int stageCount = static_cast<int>(order.size());
+    const int columnCount = std::max(1, stageCount * 2 - 1);
+    if (ImGui::BeginTable("##pipeline-flow", columnCount,
+                          ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings))
     {
-        ImGui::PushID(index);
-        const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
+        for (int column = 0; column < columnCount; ++column)
+        {
+            if ((column & 1) == 0)
+                ImGui::TableSetupColumn("##pipeline-stage", ImGuiTableColumnFlags_WidthStretch);
+            else
+                ImGui::TableSetupColumn("##pipeline-arrow", ImGuiTableColumnFlags_WidthFixed,
+                                        ImGui::GetTextLineHeight());
+        }
+        ImGui::TableNextRow();
+
+        for (int index = 0; index < stageCount; ++index)
+        {
+            ImGui::TableNextColumn();
+            ImGui::PushID(index);
+            const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
 
         // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
         isDragging = ImGui::GetDragDropPayload() != nullptr &&
@@ -633,7 +633,7 @@ static void RenderPipelineEditor(Config* config)
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.7f, 1.0f, 1.0f));
         }
 
-        ImGui::Button(label.c_str(), ImVec2(cardWidth, 0.0f));
+            ImGui::Button(label.c_str(), ImVec2(-1.0f, 0.0f));
 
         if (isDragging)
         {
@@ -687,12 +687,13 @@ static void RenderPipelineEditor(Config* config)
             ImGui::EndDragDropTarget();
         }
         ImGui::PopID();
-        if (index + 1 < static_cast<int>(order.size()))
-        {
-            ImGui::SameLine();
-            ImGui::TextDisabled("\xE2\x86\x92");
-            ImGui::SameLine();
+            if (index + 1 < stageCount)
+            {
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("\xE2\x86\x92");
+            }
         }
+        ImGui::EndTable();
     }
 
     if (changed)
@@ -736,11 +737,11 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
                           &config->DlssNrStyle, 0u);
         DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrIntensity,
                        0.0f, 2.0f, 1.0f);
-        DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+        DeferredSlider(MENU_TEXT("Local detail##nr-dynamic", u8"\u5C40\u90E8\u7EC6\u8282##nr-dynamic"),
                        &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
-        DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrLocalTone,
+        DeferredSlider(MENU_TEXT("Local brightness##nr-dynamic", u8"\u5C40\u90E8\u660E\u6697##nr-dynamic"), &config->DlssNrLocalTone,
                        0.0f, 2.0f, 1.0f);
-        DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+        DeferredSlider(MENU_TEXT("Skin detail##nr-dynamic", u8"\u76AE\u80A4\u7EC6\u8282##nr-dynamic"),
                        &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
         bool mask = config->DlssNrAutoMask.value_or_default();
         if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
@@ -758,12 +759,12 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
                                    &config->DlssNrPass2Style);
         DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrPass2Intensity,
                        0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-        DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+        DeferredSlider(MENU_TEXT("Local detail##nr-dynamic", u8"\u5C40\u90E8\u7EC6\u8282##nr-dynamic"),
                        &config->DlssNrPass2LocalStructure, 0.0f, 2.0f,
                        config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-        DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrPass2LocalTone,
+        DeferredSlider(MENU_TEXT("Local brightness##nr-dynamic", u8"\u5C40\u90E8\u660E\u6697##nr-dynamic"), &config->DlssNrPass2LocalTone,
                        0.0f, 2.0f, 0.0f, "%.2f", true);
-        DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+        DeferredSlider(MENU_TEXT("Skin detail##nr-dynamic", u8"\u76AE\u80A4\u7EC6\u8282##nr-dynamic"),
                        &config->DlssNrPass2SkinStructure, -1.0f, 2.0f,
                        config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
         bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value()
@@ -781,12 +782,12 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
                                &config->DlssNrPass3Style);
     DeferredSlider(MENU_TEXT("Intensity##nr-dynamic", u8"\u5F3A\u5EA6##nr-dynamic"), &config->DlssNrPass3Intensity,
                    0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-    DeferredSlider(MENU_TEXT("Local structure##nr-dynamic", u8"\u5C40\u90E8\u7ED3\u6784##nr-dynamic"),
+    DeferredSlider(MENU_TEXT("Local detail##nr-dynamic", u8"\u5C40\u90E8\u7EC6\u8282##nr-dynamic"),
                    &config->DlssNrPass3LocalStructure, 0.0f, 2.0f,
                    config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-    DeferredSlider(MENU_TEXT("Local tone##nr-dynamic", u8"\u5C40\u90E8\u8272\u8C03##nr-dynamic"), &config->DlssNrPass3LocalTone,
+    DeferredSlider(MENU_TEXT("Local brightness##nr-dynamic", u8"\u5C40\u90E8\u660E\u6697##nr-dynamic"), &config->DlssNrPass3LocalTone,
                    0.0f, 2.0f, 0.0f, "%.2f", true);
-    DeferredSlider(MENU_TEXT("Skin structure##nr-dynamic", u8"\u76AE\u80A4\u7ED3\u6784##nr-dynamic"),
+    DeferredSlider(MENU_TEXT("Skin detail##nr-dynamic", u8"\u76AE\u80A4\u7EC6\u8282##nr-dynamic"),
                    &config->DlssNrPass3SkinStructure, -1.0f, 2.0f,
                    config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
     bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value()
@@ -987,14 +988,13 @@ void RenderMenu(Config* config, float menuResScale)
                                 (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
         const bool nativeVulkan = State::Instance().api == API::Vulkan &&
                                   (activeFeature == nullptr || !activeFeature->IsWithDx12());
-        const bool beforeSrConfigured = ShouldRunBeforeSR();
         // The pre-SR + after-FG combination is intentionally not exposed: it can deadlock
         // the present path or overwrite the generated image in affected games.
         const bool afterFgConfigured = IsAfterFGConfigured();
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
-        if (ImGui::Checkbox(MENU_TEXT("Apply NR to the finished picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
+        if (ImGui::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
                             &finishedPicture))
         {
             config->DlssNrFinishedPicture = finishedPicture;
@@ -1023,94 +1023,6 @@ void RenderMenu(Config* config, float menuResScale)
             }
         }
 
-        if (ImGui::TreeNode(MENU_TEXT("Compatibility inspector (legacy placement)",
-                                      u8"\u517c\u5bb9\u6027\u68c0\u67e5\u5668\uff08\u65e7\u7248\u4f4d\u7f6e\u63a7\u5236\uff09")))
-        {
-        ImGui::TextWrapped("%s", MENU_TEXT(
-            "The drag editor above is the primary control. This inspector keeps the older INI-style controls for keyboard users and compatibility checks.",
-            u8"\u4e0a\u65b9\u7684\u62d6\u653e\u7f16\u8f91\u5668\u662f\u4e3b\u8981\u5165\u53e3\u3002\u6b64\u68c0\u67e5\u5668\u4fdd\u7559\u65e7\u7248 INI \u98ce\u683c\u63a7\u5236\uff0c\u65b9\u4fbf\u952e\u76d8\u7528\u6237\u548c\u517c\u5bb9\u6027\u68c0\u67e5\u3002"));
-        int pipelineChoice = beforeSrConfigured ? 0 : (afterFgConfigured ? 2 : 1);
-        const char* pipelineChoices[] = {
-            MENU_TEXT("NR -> SR/RR -> FG", u8"NR \u2192 SR/RR \u2192 FG"),
-            MENU_TEXT("SR/RR -> NR -> FG", u8"SR/RR \u2192 NR \u2192 FG"),
-            MENU_TEXT("SR/RR -> FG -> NR (DX12)", u8"SR/RR \u2192 FG \u2192 NR\uff08DX12\uff09")
-        };
-        if (ImGui::Combo(MENU_TEXT("NR processing order", u8"NR \u5904\u7406\u987A\u5E8F"), &pipelineChoice,
-                         pipelineChoices, IM_ARRAYSIZE(pipelineChoices)))
-        {
-            const bool beforeSr = pipelineChoice == 0;
-            const bool afterFg = pipelineChoice == 2;
-            ApplyLegacyPlacements(config,
-                                  beforeSr ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After,
-                                  afterFg ? DlssNrStagePlacement::After : DlssNrStagePlacement::Before);
-        }
-        if (ResetOptionButton(MENU_TEXT("Reset##nr-pipeline", u8"\u91CD\u7F6E##nr-pipeline"),
-                              &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
-        {
-            ApplyLegacyPlacements(config, DlssNrStagePlacement::After, DlssNrStagePlacement::Before);
-        }
-        HelpMarker(MENU_TEXT("Choose the complete order in one place. Native Vulkan pre-SR/RR requires FP16 input; other formats fall back to post-SR/RR NR. After-FG NR is supported only on native DX12 and cannot be combined with pre-SR NR for stability.",
-                             u8"\u5728\u6B64\u4E00\u6B21\u8BBE\u7F6E\u5B8C\u6574\u987A\u5E8F\u3002Vulkan SR/RR \u524D NR \u9700\u8981 FP16 \u8F93\u5165\uFF0C\u5176\u4ED6\u683C\u5F0F\u4F1A\u56DE\u9000\u5230 SR/RR \u540E NR\u3002FG \u540E NR \u4EC5\u652F\u6301\u539F\u751F DX12\uFF0C\u4E14\u4E3A\u4E86\u7A33\u5B9A\u6027\u4E0D\u80FD\u4E0E SR \u524D NR \u540C\u65F6\u542F\u7528\u3002"));
-
-        if (ImGui::TreeNode(MENU_TEXT("Advanced per-stage overrides", u8"\u9ad8\u7ea7\u5206\u9636\u6bb5\u8986\u76d6")))
-        {
-        int srPlacement = ShouldRunBeforeSR() ? 0 : 1;
-        const char* srPlacements[] = {
-            MENU_TEXT("Before SR/RR (Original -> NR -> SR/RR)",
-                      u8"\u0053\u0052\u002F\u0052\u0052\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\uFF09"),
-            MENU_TEXT("After SR/RR (Original -> SR/RR -> NR)",
-                      u8"\u0053\u0052\u002F\u0052\u0052\u540E\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\uFF09")
-        };
-        if (ImGui::Combo(MENU_TEXT("NR placement relative to SR/RR", u8"\u76F8\u5BF9\u4E8E\u0020\u0053\u0052\u002F\u0052\u0052\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
-                         &srPlacement, srPlacements, IM_ARRAYSIZE(srPlacements)))
-        {
-            const auto placement = srPlacement == 0 ? DlssNrStagePlacement::Before : DlssNrStagePlacement::After;
-            ApplyLegacyPlacements(config, placement,
-                                  placement == DlssNrStagePlacement::Before
-                                      ? DlssNrStagePlacement::Before
-                                      : config->DlssNrFgPlacement.value_or_default());
-        }
-        if (ResetOptionButton(MENU_TEXT("Reset##nr-sr-placement", u8"\u91CD\u7F6E##nr-sr-placement"),
-                              &config->DlssNrSrPlacement, DlssNrStagePlacement::After))
-        {
-            ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
-                                  DlssNrStagePlacement::Before);
-        }
-        HelpMarker(MENU_TEXT("Before SR/RR lets the temporal upscaler accumulate the NR result. After SR/RR is the stable default and fallback for unsupported Vulkan input formats.",
-                             u8"SR/RR \u524d\u5904\u7406\u53ef\u8ba9\u65f6\u57df\u653e\u5927\u5668\u7d2f\u79ef NR \u7ed3\u679c\u3002SR/RR \u540e\u662f\u7a33\u5b9a\u9ed8\u8ba4\u503c\uff0c\u4e5f\u662f Vulkan \u4e0d\u652f\u6301\u7684\u8f93\u5165\u683c\u5f0f\u7684\u56de\u9000\u4f4d\u7f6e\u3002"));
-
-        if (beforeSrConfigured)
-        {
-            ImGui::TextDisabled("%s", MENU_TEXT("After-FG NR is hidden while pre-SR NR is enabled.",
-                                                  u8"\u542F\u7528 SR \u524D NR \u65F6\u5DF2\u9690\u85CF FG \u540E NR\u3002"));
-        }
-        else
-        {
-            int fgPlacement = afterFgConfigured ? 1 : 0;
-            const char* fgPlacements[] = {
-                MENU_TEXT("Before FG (Original -> SR/RR -> NR -> FG)",
-                          u8"\u0046\u0047\u524D\uFF08\u539F\u59CB\u0020\u2192\u0020\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0020\u004E\u0052\u0020\u2192\u0046\u0047\uFF09"),
-                MENU_TEXT("After FG (Original -> SR/RR -> FG -> NR)",
-                          u8"\u0046\u0047\u540E\uFF08\u539F\u59CB\u0020\u2192\u0053\u0052\u002F\u0052\u0052\u0020\u2192\u0046\u0047\u0020\u2192\u004E\u0052\uFF09")
-            };
-            if (ImGui::Combo(MENU_TEXT("NR placement relative to Frame Generation", u8"\u76F8\u5BF9\u4E8E\u5E27\u751F\u6210\u7684\u0020\u004E\u0052\u0020\u4F4D\u7F6E"),
-                             &fgPlacement, fgPlacements, IM_ARRAYSIZE(fgPlacements)))
-            {
-                ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
-                                      fgPlacement == 1 ? DlssNrStagePlacement::After
-                                                       : DlssNrStagePlacement::Before);
-            }
-            if (ResetOptionButton(MENU_TEXT("Reset##nr-fg-placement", u8"\u91CD\u7F6E##nr-fg-placement"),
-                                  &config->DlssNrFgPlacement, DlssNrStagePlacement::Before))
-                ApplyLegacyPlacements(config, DlssNrStagePlacement::After,
-                                      DlssNrStagePlacement::Before);
-            HelpMarker(MENU_TEXT("After FG is a late pass immediately before the real Present and is supported only on native DirectX 12. Other APIs use the before-FG fallback.",
-                                 u8"FG \u540E\u5904\u7406\u662F\u771F\u6B63 Present \u524D\u7684\u6700\u540E\u4E00\u6B65\uFF0C\u4EC5\u652F\u6301\u539F\u751F DX12\u3002\u5176\u4ED6 API \u4F1A\u56DE\u9000\u5230 FG \u524D\u5904\u7406\u3002"));
-        }
-        ImGui::TreePop();
-        }
-        ImGui::TreePop();
-        }
 
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
@@ -1188,7 +1100,7 @@ void RenderMenu(Config* config, float menuResScale)
         int scalePercent = pendingScale >= 0
                                ? pendingScale
                                : (int) lroundf(config->DlssNrWorkingScale.value_or_default() * 100.0f);
-        if (ImGui::SliderInt(MENU_TEXT("NR render scale", u8"NR \u6e32\u67d3\u6bd4\u4f8b"), &scalePercent,
+        if (ImGui::SliderInt(MENU_TEXT("Effect resolution", u8"NR \u6e32\u67d3\u6bd4\u4f8b"), &scalePercent,
                              25, 200, "%d%%"))
             pendingScale = scalePercent;
         if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
@@ -1212,7 +1124,7 @@ void RenderMenu(Config* config, float menuResScale)
         if (visiblePipelinePasses > 0 && config->DlssNrPasses.value_or_default() != visiblePipelinePasses)
             config->DlssNrPasses = visiblePipelinePasses;
         int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
-        if (ImGui::SliderInt(MENU_TEXT("NR model passes", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
+        if (ImGui::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
                              (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
                              MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
             ApplyPipelinePassCount(config, static_cast<unsigned int>(std::clamp(
@@ -1758,7 +1670,7 @@ void RenderMenu(Config* config, float menuResScale)
         int reversible = (int) config->DlssNrReversibleMode.value_or_default();
         if (reversible < 0 || reversible > 4)
             reversible = 0;
-        if (ImGui::Combo(MENU_TEXT("Reversible proxy (experimental)", u8"\u53EF\u9006\u4EE3\u7406\uFF08\u5B9E\u9A8C\u6027\uFF09"),
+        if (ImGui::Combo(MENU_TEXT("Restore original picture (experimental)", u8"\u539F\u56FE\u6062\u590D\u65B9\u5F0F\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                          &reversible, reversibleNames, IM_ARRAYSIZE(reversibleNames)))
             config->DlssNrReversibleMode = (uint32_t) reversible;
         ResetOptionButton(MENU_TEXT("Reset##nr-reversible", u8"\u91CD\u7F6E##nr-reversible"),
@@ -1819,9 +1731,9 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-pass1-style", u8"\u91CD\u7F6E##nr-pass1-style"),
                               &config->DlssNrStyle, 0u);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrIntensity, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Skin structure", u8"\u76AE\u80A4\u7ED3\u6784"), &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
+            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
+            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
+            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
             HelpMarker(MENU_TEXT(
                 "-1 follows local structure; 0 reduces skin structure independently."
                 "\nThis is not a skin-colour/tone off switch. Use the final skin/scene controls below for that.",
@@ -1850,9 +1762,9 @@ void RenderMenu(Config* config, float menuResScale)
             ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-style", u8"\u91CD\u7F6E##nr-pass2-style"),
                                        &config->DlssNrPass2Style);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass2Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrPass2LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrPass2LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
-            DeferredSlider(MENU_TEXT("Skin structure", u8"\u76AE\u80A4\u7ED3\u6784"), &config->DlssNrPass2SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
+            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrPass2LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
+            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrPass2LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
+            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrPass2SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
             bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value() : config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrPass2AutoMask = mask;
@@ -1869,9 +1781,9 @@ void RenderMenu(Config* config, float menuResScale)
             ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-style", u8"\u91CD\u7F6E##nr-pass3-style"),
                                        &config->DlssNrPass3Style);
             DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass3Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local structure", u8"\u5C40\u90E8\u7ED3\u6784"), &config->DlssNrPass3LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local tone", u8"\u5C40\u90E8\u8272\u8C03"), &config->DlssNrPass3LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
-            DeferredSlider(MENU_TEXT("Skin structure", u8"\u76AE\u80A4\u7ED3\u6784"), &config->DlssNrPass3SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
+            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrPass3LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
+            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrPass3LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
+            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrPass3SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
             bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value() : config->DlssNrAutoMask.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
                 config->DlssNrPass3AutoMask = mask;
@@ -2006,23 +1918,26 @@ void RenderMenu(Config* config, float menuResScale)
             const auto ex = vk ? DlssNr::GameExposureStatusVk() : DlssNr::GameExposureStatus();
             const auto autoEx = vk ? DlssNr::GetAutoExposureStatusVk() : DlssNr::GetAutoExposureStatus();
             const bool haveExposure = ex.everOffered;
+            const bool haveLiveGameExposure = ex.exposure > 1e-6f;
+            const bool haveLiveAutoExposure = autoEx.exposure > 1e-6f;
 
             const float anchorNow = DlssNr::ExposureScan::BestValue();
             const bool haveAnchor = !DlssNr::ExposureScan::Anchors().empty();
 
             static const char* sourceNames[] = {
-                MENU_TEXT("Paper white only", u8"\u4EC5\u4F7F\u7528\u7EB8\u767D"),
-                MENU_TEXT("The game's own exposure", u8"\u6E38\u620F\u81EA\u8EAB\u7684\u66DD\u5149"),
-                MENU_TEXT("OptiScaler automatic exposure", u8"OptiScaler \u81EA\u52A8\u66DD\u5149"),
-                MENU_TEXT("A buffer the scan found", u8"\u626B\u63CF\u627E\u5230\u7684\u7F13\u51B2\u533A")
+                MENU_TEXT("Manual paper white", u8"\u624B\u52A8\u7EB8\u767D"),
+                MENU_TEXT("Game exposure", u8"\u6E38\u620F\u66DD\u5149"),
+                MENU_TEXT("GPU automatic", u8"GPU \u81EA\u52A8\u6D4B\u5149"),
+                MENU_TEXT("Calibrated scan", u8"\u5DF2\u6821\u51C6\u626B\u63CF"),
+                MENU_TEXT("Automatic (recommended)", u8"\u81EA\u52A8\u9009\u62E9\uFF08\u63A8\u8350\uFF09")
             };
 
             int source = (int) config->DlssNrWhitePointSource.value_or_default();
 
-            if (source < 0 || source > 3)
+            if (source < 0 || source > 4)
                 source = 0;
 
-            if (ImGui::Combo(MENU_TEXT("White point from", u8"\u767D\u70B9\u6765\u6E90"), &source, sourceNames,
+            if (ImGui::Combo(MENU_TEXT("White point method", u8"\u767D\u70B9\u65B9\u5F0F"), &source, sourceNames,
                              IM_ARRAYSIZE(sourceNames)))
             {
                 config->DlssNrWhitePointSource = (uint32_t) source;
@@ -2032,7 +1947,7 @@ void RenderMenu(Config* config, float menuResScale)
                 // step, and so no way for the two to disagree.
             }
             ResetOptionButton(MENU_TEXT("Reset##nr-white-point-source", u8"\u91CD\u7F6E##nr-white-point-source"),
-                              &config->DlssNrWhitePointSource, 1u);
+                              &config->DlssNrWhitePointSource, 4u);
 
             HelpMarker(MENU_TEXT(
                 "Where the number that divides the frame comes from."
@@ -2111,7 +2026,32 @@ void RenderMenu(Config* config, float menuResScale)
                     ImGui::TextDisabled("%s", MENU_TEXT("Metering the frame...",
                                                          u8"\u6B63\u5728\u6D4B\u91CF\u5E27\u6570\u636E\u2026"));
             }
-            else if (source == 3)
+             else if (source == 4)
+             {
+                 if (haveLiveGameExposure)
+                 {
+                     const float baseWhitePoint = ex.preExposure / ex.exposure;
+                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), MENU_TEXT(
+                         "Automatic: using the game's exposure (white point %.2f)",
+                         u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528\u6E38\u620F\u66DD\u5149\uFF08\u767D\u70B9 %.2f\uFF09"), baseWhitePoint);
+                 }
+                 else if (haveLiveAutoExposure)
+                 {
+                     const float baseWhitePoint = autoEx.preExposure / autoEx.exposure;
+                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), MENU_TEXT(
+                         "Automatic: using GPU metering (white point %.2f)",
+                         u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528 GPU \u6D4B\u5149\uFF08\u767D\u70B9 %.2f\uFF09"), baseWhitePoint);
+                 }
+                 else if (!vk && haveAnchor && anchorNow > 0.0f)
+                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                         "Automatic: using the calibrated scan.",
+                         u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528\u5DF2\u6821\u51C6\u626B\u63CF\u3002"));
+                 else
+                     ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                         "Automatic: waiting for a usable source; manual paper white is active.",
+                         u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u7B49\u5F85\u53EF\u7528\u6765\u6E90\uFF0C\u5F53\u524D\u4F7F\u7528\u624B\u52A8\u7EB8\u767D\u3002"));
+             }
+             else if (source == 3)
             {
                 // "Nothing found" and "found several, none of them moving" are different states,
                 // and this said the first for both. In GTA V the log carried eight candidates while
@@ -2189,7 +2129,24 @@ void RenderMenu(Config* config, float menuResScale)
         // The scan before it is anchored is the exception, and it has to be: anchoring captures an
         // absolute white point, so there must be an absolute slider to set. Showing a trim there
         // asked people to "set paper white below" next to a control that was not paper white.
-        const int wpSource = (int) config->DlssNrWhitePointSource.value_or_default();
+        const int requestedWpSource = (int) config->DlssNrWhitePointSource.value_or_default();
+        const bool uiVk = DlssNr::IsRunningVk();
+        const auto uiExposure = uiVk ? DlssNr::GameExposureStatusVk() : DlssNr::GameExposureStatus();
+        const auto uiAutoExposure = uiVk ? DlssNr::GetAutoExposureStatusVk() : DlssNr::GetAutoExposureStatus();
+        const bool uiHaveScan = !uiVk && !DlssNr::ExposureScan::Anchors().empty() &&
+                                DlssNr::ExposureScan::BestValue() > 0.0f;
+        int wpSource = requestedWpSource;
+        if (requestedWpSource == 4)
+        {
+            if (uiExposure.exposure > 1e-6f)
+                wpSource = 1;
+            else if (uiAutoExposure.exposure > 1e-6f)
+                wpSource = 2;
+            else if (uiHaveScan)
+                wpSource = 3;
+            else
+                wpSource = 0;
+        }
 
         // Which anchor row the paper-white slider edits, or -1 for the live unanchored point. Menu-
         // local and not persisted; the anchor block below sets it when a row is clicked. Declared
@@ -2496,7 +2453,7 @@ void RenderMenu(Config* config, float menuResScale)
                 // cannot light up.
                 bool meter = config->DlssNrScanMeter.value_or_default();
 
-                if (config->DlssNrWhitePointSource.value_or_default() == 3)
+                if (wpSource == 3)
                 {
                     if (ImGui::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
                                         &meter))
@@ -2531,7 +2488,7 @@ void RenderMenu(Config* config, float menuResScale)
                 float low = 0.0f, high = 0.0f;
                 const float live = DlssNr::ExposureScan::BestValue(&which, &low, &high);
 
-                const bool isSource = config->DlssNrWhitePointSource.value_or_default() == 3;
+                const bool isSource = wpSource == 3;
 
                 // Anchor captures (currentScan, currentPaperWhite) and ADDS a row -- it does not
                 // replace. One row is the old single-anchor ratio law; add a second in different

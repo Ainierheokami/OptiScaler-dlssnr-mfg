@@ -1546,7 +1546,7 @@ void FillAutoExposureTrimConstants(DlssNrConstants& params, const Config& cfg)
 //
 // So a cut snaps and a drift eases. Walking out of a cave is a drift; a camera cut is not, and
 // pretending otherwise to avoid pumping just moves the failure somewhere more visible.
-float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
+float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer, uint32_t source)
 {
     const float slider = cfg.DlssNrWhitePointScale.value_or_default();
 
@@ -1578,7 +1578,7 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
     // menu. A game that hands over a real exposure has no business being driven by a buffer found by
     // its shape, and two sources fighting over one number is the class of bug worth making
     // unreachable rather than merely unlikely.
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 3)
+    if (source == 3)
     {
         // Multi-point: one or more calibration points the user placed, interpolated in log space by
         // the current scan value. One point is the original ratio law; more fit the buffer's actual
@@ -1591,7 +1591,7 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
             return w;
     }
 
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 1 && g_nr.gameExposure > 1e-6f)
+    if (source == 1 && g_nr.gameExposure > 1e-6f)
     {
         // Its own setting, not the manual divisor. See Config: they are different quantities with
         // different units and different sensible ranges, and sharing one value meant adjusting the
@@ -1615,7 +1615,7 @@ float ResolveWhitePoint(const Config& cfg, bool isHdrBuffer)
         return std::clamp(baseWhitePoint * trim, 0.01f, 4096.0f);
     }
 
-    if (cfg.DlssNrWhitePointSource.value_or_default() == 2 && g_nr.autoExposureValue > 1e-6f)
+    if (source == 2 && g_nr.autoExposureValue > 1e-6f)
     {
         const float baseWhitePoint = g_nr.autoExposurePreExposure / g_nr.autoExposureValue;
         const auto anchors =
@@ -3208,7 +3208,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // flag while consumption keyed on WhitePointSource == 1, so choosing "the game's own exposure"
     // never dispatched the meter and the white point silently fell back to the slider.
     const uint32_t whitePointSource = cfg.DlssNrWhitePointSource.value_or_default();
-    const bool exposureSettingOn = whitePointSource == 1 || whitePointSource == 2;
+    const bool automaticSelection = whitePointSource == 4;
+    const bool exposureSettingOn = whitePointSource == 1 || whitePointSource == 2 || automaticSelection;
 
     // The readback ring carries values from either automatic source. A source switch must discard
     // entries queued for the previous source, otherwise the first frames of the new mode can consume
@@ -3263,7 +3264,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     g_nr.gamePreExposure = frame.PreExposure;
 
-    const bool automaticExposureSelected = whitePointSource == 2;
+    const bool automaticExposureSelected = whitePointSource == 2 ||
+                                           (automaticSelection && frame.ExposureTexture == nullptr);
     bool usingAutoExposure = false;
 
     // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
@@ -3320,7 +3322,24 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         TransitionTarget(priorTargetState);
     }
 
-    float whitePoint = frame.WhitePointOverride > 0.0f ? frame.WhitePointOverride : ResolveWhitePoint(cfg, isHdrBuffer);
+    uint32_t effectiveWhitePointSource = whitePointSource;
+    if (automaticSelection)
+    {
+        if (frame.ExposureTexture != nullptr)
+            effectiveWhitePointSource = 1;
+        else if (usingAutoExposure || g_nr.autoExposureValue > 1e-6f)
+            effectiveWhitePointSource = 2;
+        else if (DlssNr::ExposureScan::AnchoredWhitePoint(
+                     DlssNr::ExposureScan::BestValue(), cfg.DlssNrScanInverted.value_or_default(),
+                     cfg.DlssNrScanTrim.value_or_default()) > 0.0f)
+            effectiveWhitePointSource = 3;
+        else
+            effectiveWhitePointSource = 0;
+    }
+
+    float whitePoint = frame.WhitePointOverride > 0.0f
+                           ? frame.WhitePointOverride
+                           : ResolveWhitePoint(cfg, isHdrBuffer, effectiveWhitePointSource);
 
     // Zero-latency exposure (D3D12, source 1): when the game hands us a live exposure texture, the
     // white point is recomputed in-shader every frame from it (ExposurePreMul / exposure) instead of
@@ -3331,7 +3350,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     uint32_t useExposureWhitePoint = usingAutoExposure ? 1u : 0u;
     float exposurePreMul = 0.0f;
 
-    if (whitePointSource == 1 && frame.ExposureTexture != nullptr)
+    if (effectiveWhitePointSource == 1 && frame.ExposureTexture != nullptr)
     {
         exposureTex = (ID3D12Resource*) frame.ExposureTexture;
         useGameExposure = 1;
