@@ -28,6 +28,9 @@ class FrameDescriptorHeap
     // Initialize the heap based on counts
     bool Initialize(ID3D12Device* device, UINT numSrv, UINT numUav, UINT numCbv, UINT numRtv = 0)
     {
+        if (device == nullptr)
+            return false;
+
         totalDescriptorsCSU = numSrv + numUav + numCbv;
         totalDescriptorsRtv = numRtv;
 
@@ -58,7 +61,10 @@ class FrameDescriptorHeap
             desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 
             if (FAILED(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heapRtv))))
+            {
+                SAFE_RELEASE(heapCSU);
                 return false;
+            }
         }
 
         return true;
@@ -67,7 +73,7 @@ class FrameDescriptorHeap
     // Get CPU Handle by specific index (e.g., SRV[0], SRV[1])
     CD3DX12_CPU_DESCRIPTOR_HANDLE GetSrvCPU(UINT index)
     {
-        if (srvOffset + index >= uavOffset)
+        if (heapCSU == nullptr || srvOffset + index >= uavOffset)
             return getEmpty();
 
         CD3DX12_CPU_DESCRIPTOR_HANDLE handle(heapCSU->GetCPUDescriptorHandleForHeapStart());
@@ -77,7 +83,7 @@ class FrameDescriptorHeap
 
     CD3DX12_CPU_DESCRIPTOR_HANDLE GetUavCPU(UINT index)
     {
-        if (uavOffset + index >= cbvOffset)
+        if (heapCSU == nullptr || uavOffset + index >= cbvOffset)
             return getEmpty();
 
         CD3DX12_CPU_DESCRIPTOR_HANDLE handle(heapCSU->GetCPUDescriptorHandleForHeapStart());
@@ -87,7 +93,7 @@ class FrameDescriptorHeap
 
     CD3DX12_CPU_DESCRIPTOR_HANDLE GetCbvCPU(UINT index)
     {
-        if (cbvOffset + index >= totalDescriptorsCSU)
+        if (heapCSU == nullptr || cbvOffset + index >= totalDescriptorsCSU)
             return getEmpty();
 
         CD3DX12_CPU_DESCRIPTOR_HANDLE handle(heapCSU->GetCPUDescriptorHandleForHeapStart());
@@ -108,11 +114,14 @@ class FrameDescriptorHeap
     // Get the GPU handle for the ENTIRE table (starts at SRV 0), only CSU
     CD3DX12_GPU_DESCRIPTOR_HANDLE GetTableGPUStart()
     {
+        if (heapCSU == nullptr)
+            return {};
         return CD3DX12_GPU_DESCRIPTOR_HANDLE(heapCSU->GetGPUDescriptorHandleForHeapStart());
     }
 
     ID3D12DescriptorHeap* GetHeapCSU() { return heapCSU; }
     ID3D12DescriptorHeap* GetHeapRtv() { return heapRtv; }
+    bool IsValid() const { return heapCSU != nullptr; }
 
     void ReleaseHeaps()
     {
@@ -133,6 +142,9 @@ template <typename T>
 bool CreateConstantsBuffer(ID3D12Device* device, ID3D12Resource* constantBuffer, const T& constants,
                            D3D12_CPU_DESCRIPTOR_HANDLE destDescriptor)
 {
+    if (device == nullptr || constantBuffer == nullptr || destDescriptor.ptr == 0)
+        return false;
+
     // Copy the updated constant buffer data to the constant buffer resource
     UINT8* pCBDataBegin;
     CD3DX12_RANGE readRange(0, 0); // We do not intend to read from this resource on the CPU
@@ -152,9 +164,10 @@ bool CreateConstantsBuffer(ID3D12Device* device, ID3D12Resource* constantBuffer,
     // Create CBV for Constants
     D3D12_CONSTANT_BUFFER_VIEW_DESC cbvDesc = {};
     cbvDesc.BufferLocation = constantBuffer->GetGPUVirtualAddress();
-    cbvDesc.SizeInBytes = sizeof(constants);
+    cbvDesc.SizeInBytes = (static_cast<UINT>(sizeof(constants)) + 255u) & ~255u;
 
-    device->CreateConstantBufferView(&cbvDesc, destDescriptor);
+    if (FAILED(device->CreateConstantBufferView(&cbvDesc, destDescriptor)))
+        return false;
 
     return true;
 }

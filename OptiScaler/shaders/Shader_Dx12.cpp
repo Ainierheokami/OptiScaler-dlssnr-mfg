@@ -183,18 +183,21 @@ void Shader_Dx12::SetBufferState(ID3D12GraphicsCommandList* InCommandList, D3D12
 }
 
 // From DirectXHelpers.cpp licensed under MIT
-void Shader_Dx12::CreateShaderResourceView(ID3D12Device* device, ID3D12Resource* tex,
-                                           D3D12_CPU_DESCRIPTOR_HANDLE srvDescriptor, DXGI_FORMAT format)
+bool Shader_Dx12::CreateShaderResourceView(ID3D12Device* device, ID3D12Resource* tex,
+                                            D3D12_CPU_DESCRIPTOR_HANDLE srvDescriptor, DXGI_FORMAT format)
 {
-    if (!device || !tex)
-        throw std::invalid_argument("Direct3D device and resource must be valid");
+    if (!device || !tex || srvDescriptor.ptr == 0)
+    {
+        LOG_ERROR("CreateShaderResourceView received an invalid device, resource, or descriptor");
+        return false;
+    }
 
     const auto desc = tex->GetDesc();
 
     if ((desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0)
     {
         LOG_ERROR("ERROR: CreateShaderResourceView called on a resource created without support for SRV");
-        throw std::runtime_error("Can't have D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE");
+        return false;
     }
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
@@ -245,34 +248,52 @@ void Shader_Dx12::CreateShaderResourceView(ID3D12Device* device, ID3D12Resource*
     case D3D12_RESOURCE_DIMENSION_BUFFER:
         LOG_ERROR("ERROR: CreateShaderResourceView cannot be used with DIMENSION_BUFFER. Use "
                   "CreateBufferShaderResourceView.");
-        throw std::invalid_argument("buffer resources not supported");
+        return false;
 
     case D3D12_RESOURCE_DIMENSION_UNKNOWN:
     default:
         LOG_ERROR("ERROR: CreateShaderResourceView cannot be used with DIMENSION_UNKNOWN ({}).",
                   (uint32_t) desc.Dimension);
-        throw std::invalid_argument("unknown resource dimension");
+        return false;
     }
 
-    device->CreateShaderResourceView(tex, &srvDesc, srvDescriptor);
+    const HRESULT result = device->CreateShaderResourceView(tex, &srvDesc, srvDescriptor);
+    if (FAILED(result))
+    {
+        LOG_ERROR("CreateShaderResourceView failed for format {} with result {:X}",
+                  (int) srvDesc.Format, (unsigned int) result);
+        return false;
+    }
+
+    return true;
 }
 
-void Shader_Dx12::CreateUnorderedAccessView(ID3D12Device* device, ID3D12Resource* tex,
+bool Shader_Dx12::CreateUnorderedAccessView(ID3D12Device* device, ID3D12Resource* tex,
                                             D3D12_CPU_DESCRIPTOR_HANDLE uavDescriptor, uint32_t mipLevel)
 {
-    if (!device || !tex)
-        throw std::invalid_argument("Direct3D device and resource must be valid");
+    if (!device || !tex || uavDescriptor.ptr == 0)
+    {
+        LOG_ERROR("CreateUnorderedAccessView received an invalid device, resource, or descriptor");
+        return false;
+    }
 
     const auto desc = tex->GetDesc();
 
     if ((desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0)
     {
         LOG_ERROR("ERROR: CreateUnorderedResourceView called on a resource created without support for UAV.");
-        throw std::runtime_error("Requires D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS");
+        return false;
     }
 
     D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
     uavDesc.Format = TranslateTypelessFormats(desc.Format);
+
+    if (mipLevel >= desc.MipLevels)
+    {
+        LOG_ERROR("CreateUnorderedAccessView mip {} is outside the resource's {} mip levels",
+                  mipLevel, desc.MipLevels);
+        return false;
+    }
 
     switch (desc.Dimension)
     {
@@ -314,15 +335,24 @@ void Shader_Dx12::CreateUnorderedAccessView(ID3D12Device* device, ID3D12Resource
     case D3D12_RESOURCE_DIMENSION_BUFFER:
         LOG_ERROR("ERROR: CreateUnorderedResourceView cannot be used with DIMENSION_BUFFER. Use "
                   "CreateBufferUnorderedAccessView.");
-        throw std::invalid_argument("buffer resources not supported");
+        return false;
 
     case D3D12_RESOURCE_DIMENSION_UNKNOWN:
     default:
         LOG_ERROR("ERROR: CreateUnorderedResourceView cannot be used with DIMENSION_UNKNOWN ({}).",
                   (uint32_t) desc.Dimension);
-        throw std::invalid_argument("unknown resource dimension");
+        return false;
     }
-    device->CreateUnorderedAccessView(tex, nullptr, &uavDesc, uavDescriptor);
+
+    const HRESULT result = device->CreateUnorderedAccessView(tex, nullptr, &uavDesc, uavDescriptor);
+    if (FAILED(result))
+    {
+        LOG_ERROR("CreateUnorderedAccessView failed for format {} with result {:X}",
+                  (int) uavDesc.Format, (unsigned int) result);
+        return false;
+    }
+
+    return true;
 }
 
 void Shader_Dx12::CreateRenderTargetView(ID3D12Device* device, ID3D12Resource* tex,
