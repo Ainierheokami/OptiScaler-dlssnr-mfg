@@ -443,8 +443,9 @@ class Config
     // The fraction of the frame's resolution the model works at. The frame itself is never reduced --
     // only the model's contribution is computed small and enlarged, so the picture underneath is
     // untouched whatever this is set to. 1.0 is full resolution and behaves exactly as before.
-    // When unset, DX12 keeps the established 1.0x pre-SR behaviour but uses about 0.67x after SR/RR,
-    // because that input is already display-sized. An explicit value always overrides that policy.
+    // When unset, the model uses the active frame extent on every pipeline seam. In an NR1 -> SR/RR ->
+    // NR2 pipeline this means NR1 follows the render-sized input and NR2 follows the upscaled output.
+    // An explicit value applies the selected model scale to whichever seam is being evaluated.
     CustomOptional<float> DlssNrWorkingScale { 1.0f };
 
     // Filter used for NR supersampling (working scale > 1): the model runs above native, and this is

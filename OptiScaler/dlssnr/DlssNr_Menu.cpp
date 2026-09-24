@@ -1098,8 +1098,7 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::SeparatorText(MENU_TEXT("Model resolution and passes", u8"\u6a21\u578b\u5206\u8fa8\u7387\u4e0e\u6b21\u6570"));
         static int pendingScale = -1;
         const bool autoScale = !config->DlssNrWorkingScale.has_value();
-        const float displayedScale = autoScale ? (beforeSr ? 1.0f : 0.67f)
-                                               : config->DlssNrWorkingScale.value_or_default();
+        const float displayedScale = config->DlssNrWorkingScale.value_or_default();
         int scalePercent = pendingScale >= 0
                                ? pendingScale
                                : (int) lroundf(displayedScale * 100.0f);
@@ -1114,8 +1113,7 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::SameLine();
         if (ImGui::SmallButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale")))
         {
-            // For this control the default is the placement-aware automatic policy, not a fixed 1.0x.
-            // Clearing the optional also keeps the setting out of the saved INI.
+            // Clearing the optional returns to automatic mode and keeps the setting out of the saved INI.
             config->DlssNrWorkingScale.reset();
             DlssNr::RetryAfterFailure();
             DlssNr::RetryAfterFailureVk();
@@ -1123,11 +1121,11 @@ void RenderMenu(Config* config, float menuResScale)
         }
         HelpMarker(MENU_TEXT(
             "100% runs at native resolution. Lower values reduce model cost; values above 100% supersample. Only the model's contribution is resized; the game's frame remains full size."
-            "\n\nWith WorkingScale=auto, NR uses 100% before SR/RR and about 67% after SR/RR, where the input is already display-sized."
-            "\nChanging the slider writes an explicit value. Reset returns to the automatic placement-aware choice.",
+            "\n\nWith WorkingScale=auto, NR uses 100% of the active frame at every stage. For NR1 -> SR/RR -> NR2, that means NR1 follows the render resolution and NR2 follows the upscaled resolution."
+            "\nChanging the slider writes an explicit value for the model pass. Reset returns to automatic 100%.",
             u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"
-            u8"\n\nWorkingScale=auto \u65f6\uff0cNR \u5728 SR/RR \u524d\u4f7f\u7528 100%\uff0c\u5728\u5df2\u7ecf\u8f93\u51fa\u5230\u663e\u793a\u5c3a\u5bf8\u7684 SR/RR \u540e\u4f7f\u7528\u7ea6 67%\u3002"
-            u8"\n\u624b\u52a8\u62d6\u52a8\u6ed1\u5757\u4f1a\u5199\u5165\u56fa\u5b9a\u6570\u503c\uff1b\u70b9\u51fb\u91cd\u7f6e\u4f1a\u6062\u590d\u8fd9\u4e2a\u6839\u636e\u7ba1\u7ebf\u81ea\u52a8\u9009\u62e9\u3002"));
+            u8"\n\nWorkingScale=auto \u65f6\uff0cNR \u5728\u6bcf\u4e2a\u9636\u6bb5\u90fd\u4f7f\u7528\u5f53\u524d\u753b\u9762\u7684 100%\u3002\u5728 NR1 -> SR/RR -> NR2 \u4e2d，NR1 \u8ddf\u968f\u6e32\u67d3\u5206\u8fa8\u7387，NR2 \u8ddf\u968f\u653e\u5927\u540e\u7684\u5206\u8fa8\u7387\u3002"
+            u8"\n\u624b\u52a8\u62d6\u52a8\u6ed1\u5757\u4f1a\u5199\u5165\u6a21\u578b\u5904\u7406\u6bd4\u4f8b\uff1b\u70b9\u51fb\u91cd\u7f6e\u4f1a\u6062\u590d\u81ea\u52a8 100%\u3002"));
 
         const auto visiblePipeline = DlssNr::PipelineFromConfig(*config);
         const unsigned int visiblePipelinePasses = visiblePipeline.valid

@@ -17,6 +17,15 @@ int main()
 {
     using namespace DlssNr;
 
+    Check(SanitizeWorkingScale(1.0f) == 1.0f, "automatic working scale stays at native");
+    Check(WorkingExtent(1286u, 1.0f) == 1286u && WorkingExtent(724u, 1.0f) == 724u,
+          "pre-SR automatic model size follows the render extent");
+    Check(WorkingExtent(1920u, 1.0f) == 1920u && WorkingExtent(1080u, 1.0f) == 1080u,
+          "post-SR automatic model size follows the upscaled extent");
+    Check(SanitizeWorkingScale(0.67f) == 0.67f && WorkingExtent(1920u, 0.67f) == 1286u &&
+              WorkingExtent(1080u, 0.67f) == 724u,
+          "explicit reduced working scale remains available");
+
     const auto split = ParsePipeline("NR -> SR/RR -> NR -> FG");
     Check(split.valid, "dynamic split pipeline parses");
     Check(split.beforeSr == 1 && split.betweenSrFg == 1 && split.afterFg == 0,

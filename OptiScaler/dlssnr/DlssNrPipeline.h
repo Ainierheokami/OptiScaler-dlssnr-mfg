@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +58,26 @@ struct PipelinePassRange
     unsigned int offset = 0;
     unsigned int count = 0;
 };
+
+// WorkingScale is an explicit model-resolution control. Automatic mode must stay neutral across
+// pipeline seams: the active frame extent is already the correct base for both pre-SR and post-SR NR.
+// Keep the sanitising rule in one place so DX12 and Vulkan cannot silently disagree again.
+inline float SanitizeWorkingScale(float scale)
+{
+    if (!std::isfinite(scale))
+        scale = 1.0f;
+    return std::clamp(scale, 0.25f, 2.0f);
+}
+
+inline float EffectiveWorkingScale(const Config& config)
+{
+    return SanitizeWorkingScale(config.DlssNrWorkingScale.value_or_default());
+}
+
+inline unsigned int WorkingExtent(unsigned int extent, float scale)
+{
+    return std::max(1u, static_cast<unsigned int>(extent * scale + 0.5f));
+}
 
 inline constexpr std::string_view DefaultPipeline = "SR,NR1,FG";
 

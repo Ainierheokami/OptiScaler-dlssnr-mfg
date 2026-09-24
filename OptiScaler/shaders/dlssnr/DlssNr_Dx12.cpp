@@ -2852,30 +2852,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // the model runs reduced and cheaper; above 1 it SUPERSAMPLES -- the proxy is upscaled to a larger
     // working size so the model denoises a super-native input, which the resolve then samples back down.
     // Capped at 2x: cost grows with the area and NGX acceptance above native is what this probe tests.
-    // RR is a placement, not a second tuning profile. The model should receive the same pass count
-    // and working scale whichever upscaler seam delivered the frame; otherwise changing the visible
-    // NR controls appears to do nothing whenever a game uses native Ray Reconstruction.
-    float workScale = cfg.DlssNrWorkingScale.value_or_default();
-    // After SR/RR the target is already display-sized. A full-resolution model pass is substantially
-    // more expensive on RTX 20/30 cards than the same implicit auto setting before SR. Keep an explicit
-    // user value authoritative, but make the genuinely automatic after-SR path use a conservative
-    // two-thirds model size. The game's frame and the final output remain full resolution.
-    const bool implicitAfterSrScale = !cfg.DlssNrWorkingScale.has_value() && !frame.BeforeUpscale;
-    if (implicitAfterSrScale)
-    {
-        workScale = 0.67f;
-        static bool reported = false;
-        if (!reported)
-        {
-            reported = true;
-            LOG_INFO("DLSS-NR: WorkingScale=auto after SR/RR; using 0.67x model resolution for performance");
-        }
-    }
-    else if (!std::isfinite(workScale))
-        workScale = 1.0f;
-    workScale = workScale < 0.25f ? 0.25f : (workScale > 2.0f ? 2.0f : workScale);
-    const auto workWidth = (unsigned int) (width * workScale + 0.5f);
-    const auto workHeight = (unsigned int) (height * workScale + 0.5f);
+    // The active frame extent is the base for every seam. In particular, after SR/RR `width` and
+    // `height` are the upscaled output dimensions, so automatic NR2 must not be silently reduced.
+    // An explicit WorkingScale remains authoritative for users who want a cheaper model pass.
+    const float workScale = DlssNr::EffectiveWorkingScale(cfg);
+    const auto workWidth = DlssNr::WorkingExtent(width, workScale);
+    const auto workHeight = DlssNr::WorkingExtent(height, workScale);
     const bool reduced = workWidth != width || workHeight != height;
     const auto passRange = DlssNr::PipelinePassesForStage(cfg, frame.BeforeUpscale, frame.FinishedPicture);
     const unsigned int configuredPasses = passRange.count;
@@ -3162,13 +3144,13 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.featureCreateEpoch = frame.SubmissionEpoch;
         RecordBuiltPrimaryTuning(cfg);
         LOG_INFO("DLSS-NR model feature created from {}", snippet->string());
-        LOG_INFO("DLSS-NR running {}: target {}x{}, model {}x{}, guides {}x{} "
+        LOG_INFO("DLSS-NR running {}: target {}x{}, model {}x{} (scale {:.2f}), guides {}x{} "
                  "(preset {}, intensity {}, style {}, build epoch {})",
-                 frame.AfterRayReconstruction ? "after Ray Reconstruction" :
-                     (frame.BeforeUpscale ? "before SR" : "after SR"),
-                 width, height, workWidth, workHeight,
-                 guideWidth, guideHeight, g_nr.builtPreset[0], g_nr.builtIntensity, g_nr.builtStyle[0],
-                 frame.SubmissionEpoch);
+                  frame.AfterRayReconstruction ? "after Ray Reconstruction" :
+                      (frame.BeforeUpscale ? "before SR" : "after SR"),
+                  width, height, workWidth, workHeight, workScale,
+                  guideWidth, guideHeight, g_nr.builtPreset[0], g_nr.builtIntensity, g_nr.builtStyle[0],
+                  frame.SubmissionEpoch);
 
         // Creating and evaluating a feature in the same command list is the dice-roll that hung the
         // GPU (every crash died on a creation frame). The creation goes through the game's own submit
