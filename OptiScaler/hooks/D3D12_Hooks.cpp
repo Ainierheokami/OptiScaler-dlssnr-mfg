@@ -1307,7 +1307,12 @@ static void HookToCommandList(ID3D12Device* InDevice)
                 LOG_WARN("Early hooks into RootSignature are nullptr");
             }
 
-            commandList->Close();
+            const HRESULT closeResult = commandList->Close();
+            if (FAILED(closeResult))
+            {
+                LOG_ERROR("HookToCommandList command list Close failed: {:X}",
+                          static_cast<unsigned>(closeResult));
+            }
             commandList->Release();
         }
 

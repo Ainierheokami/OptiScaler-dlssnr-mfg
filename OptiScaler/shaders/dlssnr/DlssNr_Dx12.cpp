@@ -1170,12 +1170,12 @@ constexpr unsigned int kMeterBytes = kMeterRowBytes * kDlssNrMeterGrid;
 
 // Records the copy of this frame's grid into whichever readback buffer is furthest from being read.
 // Same shape as the meter's copy, against the calibration surface and its own ring.
-void CopyCalibrationToReadback(ID3D12GraphicsCommandList* cmdList)
+bool CopyCalibrationToReadback(ID3D12GraphicsCommandList* cmdList)
 {
     const unsigned int slot = (unsigned int) (g_nr.calibFrames % 4);
 
     if (g_nr.calibReadback[slot] == nullptr || g_nr.calib == nullptr)
-        return;
+        return false;
 
     D3D12_TEXTURE_COPY_LOCATION srcLoc {};
     srcLoc.pResource = g_nr.calib;
@@ -1192,20 +1192,25 @@ void CopyCalibrationToReadback(ID3D12GraphicsCommandList* cmdList)
     dst.PlacedFootprint.Footprint.Depth = 1;
     dst.PlacedFootprint.Footprint.RowPitch = kMeterRowBytes;
 
-    Barrier(cmdList, g_nr.calib, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (!Barrier(cmdList, g_nr.calib, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE))
+        return false;
     cmdList->CopyTextureRegion(&dst, 0, 0, 0, &srcLoc, nullptr);
-    Barrier(cmdList, g_nr.calib, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!Barrier(cmdList, g_nr.calib, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        return false;
 
     g_nr.calibFrames++;
+    return true;
 }
 
-void CopyMeterToReadback(ID3D12GraphicsCommandList* cmdList, ID3D12Device* device,
+bool CopyMeterToReadback(ID3D12GraphicsCommandList* cmdList, ID3D12Device* device,
                          bool exposureBound)
 {
     const unsigned int slot = (unsigned int) (g_nr.meterFrames % 4);
 
     if (g_nr.meterReadback[slot] == nullptr)
-        return;
+        return false;
 
     // Travels with the grid: read back three frames from now, alongside the tiles it describes.
     g_nr.meterExposureKind[slot] = exposureBound ? 1u : 0u;
@@ -1225,22 +1230,27 @@ void CopyMeterToReadback(ID3D12GraphicsCommandList* cmdList, ID3D12Device* devic
     dst.PlacedFootprint.Footprint.Depth = 1;
     dst.PlacedFootprint.Footprint.RowPitch = kMeterRowBytes;
 
-    Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (!Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE))
+        return false;
     cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-    Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        return false;
 
     g_nr.meterFrames++;
+    return true;
 }
 
-void CopyAutoExposureToReadback(ID3D12GraphicsCommandList* cmdList, float preExposure)
+bool CopyAutoExposureToReadback(ID3D12GraphicsCommandList* cmdList, float preExposure)
 {
     if (g_nr.autoExposure == nullptr)
-        return;
+        return false;
 
     const unsigned int slot = (unsigned int) (g_nr.meterFrames % 4);
     ID3D12Resource* buffer = g_nr.meterReadback[slot];
     if (buffer == nullptr)
-        return;
+        return false;
 
     g_nr.meterExposureKind[slot] = 2u;
     g_nr.meterExposurePreExposure[slot] =
@@ -1262,14 +1272,17 @@ void CopyAutoExposureToReadback(ID3D12GraphicsCommandList* cmdList, float preExp
     // The readback allocation is kMeterBytes and the first row is all that is copied.
     dst.PlacedFootprint.Footprint.RowPitch = kMeterRowBytes;
 
-    Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (!Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE))
+        return false;
     cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-    Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_COPY_SOURCE,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (!Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        return false;
 
     g_nr.meterFrames++;
     g_nr.autoExposureFrames++;
+    return true;
 }
 
 // Takes the game's exposure out of tile 0 of the grid recorded three frames ago.
@@ -2594,13 +2607,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                                            ? cfg.OutputResourceBarrier.value() : 0,
                                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     D3D12_RESOURCE_STATES targetState = outputArrival;
-    const auto TransitionTarget = [&](D3D12_RESOURCE_STATES to)
+    const auto TransitionTarget = [&](D3D12_RESOURCE_STATES to) -> bool
     {
         if (Barrier(cmdList, target, targetState, to))
+        {
             targetState = to;
-        else
-            LOG_WARN("DLSS-NR could not transition its output resource from {:X} to {:X}",
-                     static_cast<unsigned int>(targetState), static_cast<unsigned int>(to));
+            return true;
+        }
+
+        LOG_WARN("DLSS-NR could not transition its output resource from {:X} to {:X}",
+                 static_cast<unsigned int>(targetState), static_cast<unsigned int>(to));
+        return false;
     };
 
     ID3D12Device* device = nullptr;
@@ -2910,9 +2927,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             if (resource == nullptr)
             {
                 resource = CreateScratch(device, format, w, h);
-                if (resource)
-                    Barrier(cmdList, resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (resource == nullptr)
+                    return false;
+
+                if (!Barrier(cmdList, resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                {
+                    ParkNrResource(resource);
+                    return false;
+                }
             }
             return resource != nullptr;
         };
@@ -3273,6 +3296,47 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // creation/pending-submission early returns, and inside the measured GPU interval. The compact
     // texture lets every existing codec/compare/hold/capture path use unmodified pixel coordinates.
     ID3D12Resource* const gameColor = target;
+    D3D12_RESOURCE_STATES preOriginalState = g_nr.preOriginalReady
+        ? D3D12_RESOURCE_STATE_COPY_SOURCE
+        : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    const auto RestorePreOriginal = [&]()
+    {
+        if (preOriginalState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS && g_nr.preOriginal != nullptr)
+        {
+            if (Barrier(cmdList, g_nr.preOriginal, preOriginalState,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                preOriginalState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        }
+        if (preOriginalState == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+            g_nr.preOriginalReady = false;
+    };
+    const auto FinishColor = [&](bool copyBack) -> bool
+    {
+        bool ok = true;
+        if (cropColor)
+        {
+            if (copyBack)
+            {
+                ok = TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if (ok)
+                    ok = Barrier(cmdList, gameColor, outputArrival, D3D12_RESOURCE_STATE_COPY_DEST);
+                if (ok)
+                {
+                    DlssNr::CopyActiveColor(cmdList, gameColor, target, *active);
+                    ok = Barrier(cmdList, gameColor, D3D12_RESOURCE_STATE_COPY_DEST, outputArrival);
+                }
+            }
+
+            if (!TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                ok = false;
+        }
+        else if (!TransitionTarget(outputArrival))
+        {
+            ok = false;
+        }
+        return ok;
+    };
+
     if (frame.BeforeUpscale)
     {
         // The resolve fallback for a Color texture without UAV support uses hdrCopy as its output and
@@ -3280,52 +3344,76 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         // untouched backup after that copy and cannot restore the game's input by itself.
         if (auto* original = EnsurePreUpscaleOriginal(device, gameColor); original != nullptr)
         {
-            Barrier(cmdList, gameColor, targetState, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            Barrier(cmdList, original, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_COPY_DEST);
-            DlssNr::CopyActiveColor(cmdList, original, gameColor, *active);
-            Barrier(cmdList, original, D3D12_RESOURCE_STATE_COPY_DEST,
-                    D3D12_RESOURCE_STATE_COPY_SOURCE);
-            TransitionTarget(outputArrival);
-            g_nr.preOriginalReady = true;
+            bool backupOk = TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
+            if (backupOk)
+                backupOk = Barrier(cmdList, original, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                   D3D12_RESOURCE_STATE_COPY_DEST);
+            if (backupOk)
+            {
+                preOriginalState = D3D12_RESOURCE_STATE_COPY_DEST;
+                DlssNr::CopyActiveColor(cmdList, original, gameColor, *active);
+                backupOk = Barrier(cmdList, original, D3D12_RESOURCE_STATE_COPY_DEST,
+                                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if (backupOk)
+                    preOriginalState = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            }
+            if (backupOk)
+                backupOk = TransitionTarget(outputArrival);
+
+            if (backupOk)
+            {
+                g_nr.preOriginalReady = true;
+            }
+            else
+            {
+                RestorePreOriginal();
+                TransitionTarget(outputArrival);
+                ReportSkipOnce("the pre-SR original Color backup could not be recorded");
+                device->Release();
+                return;
+            }
         }
         else
         {
-            ReportSkipOnce("the pre-SR original Color backup could not be created; using in-place fallback");
+            ReportSkipOnce("the pre-SR original Color backup could not be created");
+            device->Release();
+            return;
         }
     }
 
     if (cropColor)
     {
-        TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
-        Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_COPY_DEST);
-        DlssNr::CopyActiveColor(cmdList, g_nr.activeColor, gameColor, *active);
-        TransitionTarget(outputArrival);
-        Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        bool cropOk = TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
+        bool activeCopyDest = false;
+        if (cropOk)
+            cropOk = Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                             D3D12_RESOURCE_STATE_COPY_DEST);
+        if (cropOk)
+        {
+            activeCopyDest = true;
+            DlssNr::CopyActiveColor(cmdList, g_nr.activeColor, gameColor, *active);
+            cropOk = TransitionTarget(outputArrival);
+        }
+        if (cropOk)
+            cropOk = Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_COPY_DEST,
+                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+        if (!cropOk)
+        {
+            if (targetState == D3D12_RESOURCE_STATE_COPY_SOURCE)
+                TransitionTarget(outputArrival);
+            if (activeCopyDest)
+                Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            RestorePreOriginal();
+            ReportSkipOnce("the pre-SR active Color crop could not be recorded");
+            device->Release();
+            return;
+        }
+
         target = g_nr.activeColor;
         targetState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     }
-
-    const auto FinishColor = [&](bool copyBack)
-    {
-        if (cropColor)
-        {
-            if (copyBack)
-            {
-                TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
-                Barrier(cmdList, gameColor, outputArrival, D3D12_RESOURCE_STATE_COPY_DEST);
-                DlssNr::CopyActiveColor(cmdList, gameColor, target, *active);
-                Barrier(cmdList, gameColor, D3D12_RESOURCE_STATE_COPY_DEST, outputArrival);
-            }
-            TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        }
-        else
-        {
-            TransitionTarget(outputArrival);
-        }
-    };
 
     // Fetch the game's exposure, where the game supplies one and the user asked for it.
     //
@@ -3381,15 +3469,29 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
         const D3D12_RESOURCE_STATES priorTargetState = targetState;
-        TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        Barrier(cmdList, exposure, exposureArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        DispatchPass(cmdList, meterParams, target, nullptr, nullptr, exposure, nullptr, g_nr.meter,
-                     nullptr);
-        Barrier(cmdList, exposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, exposureArrival);
-        TransitionTarget(priorTargetState);
+        D3D12_RESOURCE_STATES exposureState = exposureArrival;
+        bool meterOk = TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (meterOk)
+            meterOk = Barrier(cmdList, exposure, exposureArrival,
+                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (meterOk)
+            exposureState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        if (meterOk)
+            meterOk = DispatchPass(cmdList, meterParams, target, nullptr, nullptr, exposure, nullptr,
+                                   g_nr.meter, nullptr);
 
-        CopyMeterToReadback(cmdList, device, true);
-        ConsumeMeterReadback();
+        if (exposureState != exposureArrival)
+        {
+            if (Barrier(cmdList, exposure, exposureState, exposureArrival))
+                exposureState = exposureArrival;
+            else
+                meterOk = false;
+        }
+        if (!TransitionTarget(priorTargetState))
+            meterOk = false;
+
+        if (meterOk && CopyMeterToReadback(cmdList, device, true))
+            ConsumeMeterReadback();
     }
 
     g_nr.gamePreExposure = frame.PreExposure;
@@ -3414,42 +3516,85 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             std::clamp(cfg.DlssNrAutoExposureShadowProtection.value_or_default(), 0.0f, 100.0f);
 
         const D3D12_RESOURCE_STATES priorTargetState = targetState;
-        TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        if (DispatchPass(cmdList, meterParams, target, nullptr, nullptr, nullptr, nullptr,
-                         g_nr.meter, nullptr))
+        bool autoExposureOk = TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        bool meterReadable = false;
+        bool meterRestored = false;
+        bool autoExposureRestored = false;
+        if (autoExposureOk)
+            autoExposureOk = DispatchPass(cmdList, meterParams, target, nullptr, nullptr, nullptr,
+                                           nullptr, g_nr.meter, nullptr);
+        if (autoExposureOk)
         {
-            Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            autoExposureOk = Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            meterReadable = autoExposureOk;
 
-            if (g_nr.autoExposureReadable)
-                Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (autoExposureOk && g_nr.autoExposureReadable)
+            {
+                autoExposureOk = Barrier(cmdList, g_nr.autoExposure,
+                                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                if (autoExposureOk)
+                    g_nr.autoExposureReadable = false;
+            }
 
             DlssNrConstants exposureParams = meterParams;
             exposureParams.Width = 1;
             exposureParams.Height = 1;
-            if (DispatchPass(cmdList, exposureParams, g_nr.meter, nullptr, nullptr, nullptr, nullptr,
-                             g_nr.autoExposure, nullptr))
+            if (autoExposureOk)
+                autoExposureOk = DispatchPass(cmdList, exposureParams, g_nr.meter, nullptr, nullptr,
+                                               nullptr, nullptr, g_nr.autoExposure, nullptr);
+
+            if (meterReadable)
             {
-                Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                g_nr.autoExposureReadable = true;
-                usingAutoExposure = true;
-                CopyAutoExposureToReadback(cmdList, frame.PreExposure);
-                ConsumeMeterReadback();
+                if (Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                {
+                    meterReadable = false;
+                    meterRestored = true;
+                }
+                else
+                    autoExposureOk = false;
             }
-            else
+
+            if (autoExposureOk)
             {
-                Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                // Stage 2 may have transitioned the result to UAV before failing. Keep the state
-                // tracker aligned with the actual resource for the next attempt.
+                if (Barrier(cmdList, g_nr.autoExposure, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                {
+                    g_nr.autoExposureReadable = true;
+                    autoExposureRestored = true;
+                }
+                else
+                {
+                    autoExposureOk = false;
+                    g_nr.autoExposureReadable = false;
+                }
+            }
+
+            if (!autoExposureOk)
+            {
+                // Stage 2 may have transitioned the result to UAV before failing. Keep the software
+                // state conservative: a failed result is not readable and the next attempt must write it.
                 g_nr.autoExposureReadable = false;
             }
         }
-        TransitionTarget(priorTargetState);
+
+        if (meterReadable)
+        {
+            if (Barrier(cmdList, g_nr.meter, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                meterRestored = true;
+            else
+                autoExposureOk = false;
+        }
+        const bool targetRestored = TransitionTarget(priorTargetState);
+        if (!targetRestored)
+            autoExposureOk = false;
+
+        usingAutoExposure = autoExposureOk && meterRestored && autoExposureRestored;
+        if (usingAutoExposure && CopyAutoExposureToReadback(cmdList, frame.PreExposure))
+            ConsumeMeterReadback();
     }
 
     uint32_t effectiveWhitePointSource = whitePointSource;
@@ -3520,28 +3665,65 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                 if (g_nr.heldColor != nullptr)
                 {
                     const D3D12_RESOURCE_STATES priorTargetState = targetState;
-                    TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
-                    Barrier(cmdList, g_nr.heldColor, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                            D3D12_RESOURCE_STATE_COPY_DEST);
-                    cmdList->CopyResource(g_nr.heldColor, target);
-                    Barrier(cmdList, g_nr.heldColor, D3D12_RESOURCE_STATE_COPY_DEST,
-                            D3D12_RESOURCE_STATE_COPY_SOURCE);
-                    TransitionTarget(priorTargetState);
+                    bool captureOk = TransitionTarget(D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    D3D12_RESOURCE_STATES heldState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                    if (captureOk)
+                        captureOk = Barrier(cmdList, g_nr.heldColor,
+                                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                            D3D12_RESOURCE_STATE_COPY_DEST);
+                    if (captureOk)
+                    {
+                        heldState = D3D12_RESOURCE_STATE_COPY_DEST;
+                        cmdList->CopyResource(g_nr.heldColor, target);
+                        captureOk = Barrier(cmdList, g_nr.heldColor,
+                                            D3D12_RESOURCE_STATE_COPY_DEST,
+                                            D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        if (captureOk)
+                            heldState = D3D12_RESOURCE_STATE_COPY_SOURCE;
+                    }
+                    if (!TransitionTarget(priorTargetState))
+                        captureOk = false;
 
-                    g_nr.heldActive = true;
-                    g_nr.heldWidth = (unsigned int) td.Width;
-                    g_nr.heldHeight = td.Height;
-                    g_nr.heldFormat = td.Format;
-                    g_nr.heldWhitePoint = whitePoint;
+                    if (captureOk)
+                    {
+                        g_nr.heldActive = true;
+                        g_nr.heldWidth = (unsigned int) td.Width;
+                        g_nr.heldHeight = td.Height;
+                        g_nr.heldFormat = td.Format;
+                        g_nr.heldWhitePoint = whitePoint;
+                    }
+                    else
+                    {
+                        if (targetState == D3D12_RESOURCE_STATE_COPY_SOURCE)
+                            TransitionTarget(priorTargetState);
+                        if (heldState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+                            Barrier(cmdList, g_nr.heldColor, heldState,
+                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                        ParkNrResource(g_nr.heldColor);
+                        g_nr.heldActive = false;
+                        RestorePreOriginal();
+                        ReportSkipOnce("the held-frame capture could not be recorded");
+                        device->Release();
+                        return;
+                    }
                 }
             }
             else
             {
                 // Held: restore the frozen frame onto the live output before the encode reads it.
                 const D3D12_RESOURCE_STATES priorTargetState = targetState;
-                TransitionTarget(D3D12_RESOURCE_STATE_COPY_DEST);
-                cmdList->CopyResource(target, g_nr.heldColor);
-                TransitionTarget(priorTargetState);
+                bool restoreOk = TransitionTarget(D3D12_RESOURCE_STATE_COPY_DEST);
+                if (restoreOk)
+                    cmdList->CopyResource(target, g_nr.heldColor);
+                if (!TransitionTarget(priorTargetState))
+                    restoreOk = false;
+                if (!restoreOk)
+                {
+                    RestorePreOriginal();
+                    ReportSkipOnce("the held-frame restore could not be recorded");
+                    device->Release();
+                    return;
+                }
             }
 
             // Suspend white-point measurement while held: use the snapshot so it cannot drift and
@@ -3577,25 +3759,84 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     encodeParams.Width = width;
     encodeParams.Height = height;
 
-    TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    DispatchPass(cmdList, encodeParams, target, nullptr, nullptr, nullptr, exposureTex,
-                        g_nr.colorCopy, g_nr.hdrCopy);
+    // Below full resolution the model is shown a filtered shrink of the proxy; the edit it returns is
+    // enlarged during the resolve while the frame underneath stays full size and untouched.
+    ID3D12Resource* modelInput = g_nr.colorCopy;
+    bool colorCopyReadable = false;
+    bool hdrCopyReadable = false;
+    bool colorSmallReadable = false;
 
-    if (targetSupportsUav)
-        TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const auto restoreEncodedSurfaces = [&]() -> bool
+    {
+        bool ok = true;
+        if (colorSmallReadable)
+        {
+            if (Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                colorSmallReadable = false;
+            else
+                ok = false;
+        }
+        if (colorCopyReadable)
+        {
+            if (Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                colorCopyReadable = false;
+            else
+                ok = false;
+        }
+        if (hdrCopyReadable)
+        {
+            if (Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                hdrCopyReadable = false;
+            else
+                ok = false;
+        }
+        return ok;
+    };
+
+    const auto AbortEncodedFrame = [&](const char* reason)
+    {
+        restoreEncodedSurfaces();
+        FinishColor(false);
+        RestorePreOriginal();
+        ReportSkipOnce(reason);
+        device->Release();
+    };
+
+    bool encodeOk = TransitionTarget(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (encodeOk)
+        encodeOk = DispatchPass(cmdList, encodeParams, target, nullptr, nullptr, nullptr, exposureTex,
+                                 g_nr.colorCopy, g_nr.hdrCopy);
+
+    if (encodeOk && targetSupportsUav && !TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        encodeOk = false;
+    if (!encodeOk)
+    {
+        AbortEncodedFrame("the DLSS-NR encode command could not be recorded");
+        return;
+    }
+
     // The transitions double as the wait for the encode's writes.
-    Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (!Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+    {
+        AbortEncodedFrame("the DLSS-NR colour carrier could not become readable");
+        return;
+    }
+    colorCopyReadable = true;
     // Measure the buffer's scale from the copy the encode just kept -- untouched, so there is no path
     // (Calibration pass removed: it produced only a menu suggestion nothing consumed, at the cost
     // of a 4096-thread dispatch, a readback and an nth_element every frame.)
 
-    Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    // Below full resolution the model is shown a filtered shrink of the proxy; the edit it returns is
-    // enlarged during the resolve while the frame underneath stays full size and untouched.
-    ID3D12Resource* modelInput = g_nr.colorCopy;
+    if (!Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+    {
+        AbortEncodedFrame("the DLSS-NR HDR carrier could not become readable");
+        return;
+    }
+    hdrCopyReadable = true;
 
     if (reduced && g_nr.colorSmall != nullptr)
     {
@@ -3626,9 +3867,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             if (g_nr.superUp != nullptr &&
                 g_nr.superUp->Dispatch(cmdList, g_nr.colorCopy, g_nr.colorSmall))
             {
-                Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                built = true;
+                if (Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                {
+                    colorSmallReadable = true;
+                    built = true;
+                }
+                else
+                {
+                    AbortEncodedFrame("the DLSS-NR supersample output could not become readable");
+                    return;
+                }
             }
         }
 
@@ -3651,27 +3900,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             down.Mode = DlssNrMode_Downsample;
             down.Width = workWidth;
             down.Height = workHeight;
-            DispatchPass(cmdList, down, modelInput, nullptr, nullptr, nullptr, nullptr,
-                                g_nr.colorSmall, nullptr);
-            Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (!DispatchPass(cmdList, down, modelInput, nullptr, nullptr, nullptr, nullptr,
+                              g_nr.colorSmall, nullptr) ||
+                !Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            {
+                AbortEncodedFrame("the DLSS-NR working-size resample could not be recorded");
+                return;
+            }
+            colorSmallReadable = true;
         }
 
         modelInput = g_nr.colorSmall;
     }
-
-    // Encode leaves these carriers readable. Every early exit after this point must put them back in
-    // the UAV state expected by the next frame, even when the model never gets to evaluate.
-    const auto restoreEncodedSurfaces = [&]()
-    {
-        if (modelInput == g_nr.colorSmall && g_nr.colorSmall != nullptr)
-            Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    };
 
     // Read the exposure scan's candidates on the pass's own command list, once a frame.
     DlssNr::ExposureScan::Tick(device, cmdList);
@@ -3688,29 +3929,54 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     ID3D12Resource* depthIn = ReadableGuide(device, cmdList, depth, &g_nr.depthClone, depthArrival);
     ID3D12Resource* motionIn = ReadableGuide(device, cmdList, motion, &g_nr.motionClone, motionArrival);
 
-    const bool depthCloneReadable = depthIn != nullptr && depthIn != depth;
-    const bool motionCloneReadable = motionIn != nullptr && motionIn != motion;
+    bool depthCloneReadable = depthIn != nullptr && depthIn != depth;
+    bool motionCloneReadable = motionIn != nullptr && motionIn != motion;
 
     // Typed guides are read directly, so the clone helper did not transition them. Restore the
     // actual resources touched by this frame, including a clone created before the other guide failed.
     const bool depthPassedThrough = depthIn == depth;
     const bool motionPassedThrough = motionIn == motion;
-    const auto restoreGuideClones = [&]()
+    bool depthModelReadable = false;
+    bool motionModelReadable = false;
+    const auto restoreGuideClones = [&]() -> bool
     {
+        bool ok = true;
         if (depthCloneReadable)
-            Barrier(cmdList, depthIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_COPY_DEST);
+        {
+            if (!Barrier(cmdList, depthIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                         D3D12_RESOURCE_STATE_COPY_DEST))
+                ok = false;
+            else
+                depthCloneReadable = false;
+        }
         if (motionCloneReadable)
-            Barrier(cmdList, motionIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_COPY_DEST);
+        {
+            if (!Barrier(cmdList, motionIn, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                         D3D12_RESOURCE_STATE_COPY_DEST))
+                ok = false;
+            else
+                motionCloneReadable = false;
+        }
+        return ok;
     };
-    const auto restoreGuides = [&]()
+    const auto restoreGuides = [&]() -> bool
     {
-        restoreGuideClones();
-        if (depthPassedThrough)
-            Barrier(cmdList, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthArrival);
-        if (motionPassedThrough)
-            Barrier(cmdList, motion, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, motionArrival);
+        bool ok = restoreGuideClones();
+        if (depthModelReadable)
+        {
+            if (Barrier(cmdList, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, depthArrival))
+                depthModelReadable = false;
+            else
+                ok = false;
+        }
+        if (motionModelReadable)
+        {
+            if (Barrier(cmdList, motion, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, motionArrival))
+                motionModelReadable = false;
+            else
+                ok = false;
+        }
+        return ok;
     };
 
     if (depthIn == nullptr || motionIn == nullptr)
@@ -3719,22 +3985,36 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.reason = "the game's depth or motion vectors could not be made readable";
         LOG_ERROR("DLSS-NR unavailable: {}", g_nr.reason);
         FinishColor(false);
-        if (g_nr.preOriginalReady)
-        {
-            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            g_nr.preOriginalReady = false;
-        }
+        RestorePreOriginal();
         restoreEncodedSurfaces();
-        restoreGuideClones();
+        restoreGuides();
         device->Release();
         return;
     }
 
     if (depthPassedThrough)
-        Barrier(cmdList, depth, depthArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    {
+        if (Barrier(cmdList, depth, depthArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            depthModelReadable = true;
+    }
     if (motionPassedThrough)
-        Barrier(cmdList, motion, motionArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    {
+        if (Barrier(cmdList, motion, motionArrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            motionModelReadable = true;
+    }
+
+    if ((depthPassedThrough && !depthModelReadable) || (motionPassedThrough && !motionModelReadable))
+    {
+        g_nr.failed = true;
+        g_nr.reason = "the game's depth or motion vectors could not be transitioned for DLSS-NR";
+        LOG_ERROR("DLSS-NR unavailable: {}", g_nr.reason);
+        FinishColor(false);
+        RestorePreOriginal();
+        restoreEncodedSurfaces();
+        restoreGuides();
+        device->Release();
+        return;
+    }
 
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the working size.
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the
@@ -3767,14 +4047,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                       proxyResult, NgxResultName(proxyResult));
         }
 
-        restoreGuides();
+        if (!restoreGuides())
+            LOG_WARN("DLSS-NR proxy path could not restore all guide resource states");
         FinishColor(false);
-        if (g_nr.preOriginalReady)
-        {
-            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            g_nr.preOriginalReady = false;
-        }
+        RestorePreOriginal();
         restoreEncodedSurfaces();
         device->Release();
         return;
@@ -3819,26 +4095,30 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     bool outputReadable = false;
     bool scratchReadable = false;
 
-    const auto MakeModelReadable = [&](ID3D12Resource* resource)
+    const auto MakeModelReadable = [&](ID3D12Resource* resource) -> bool
     {
         bool& readable = resource == g_nr.output ? outputReadable : scratchReadable;
         if (!readable)
         {
-            Barrier(cmdList, resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (!Barrier(cmdList, resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                return false;
             readable = true;
         }
+        return true;
     };
 
-    const auto MakeModelWritable = [&](ID3D12Resource* resource)
+    const auto MakeModelWritable = [&](ID3D12Resource* resource) -> bool
     {
         bool& readable = resource == g_nr.output ? outputReadable : scratchReadable;
         if (readable)
         {
-            Barrier(cmdList, resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (!Barrier(cmdList, resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                return false;
             readable = false;
         }
+        return true;
     };
 
     int result = NVSDK_NGX_Result_Success;
@@ -3851,7 +4131,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         const bool passReset = g_nr.reset || (pass > 0 && g_nr.passNeedsReset[pass]);
         const auto tuning = PassTuning(cfg, pass);
 
-        MakeModelWritable(passOutput);
+        if (!MakeModelWritable(passOutput))
+        {
+            LOG_ERROR("DLSS-NR could not make model pass output writable");
+            result = NVSDK_NGX_Result_Fail;
+            break;
+        }
         result = g_nr.evaluate(
             cmdList, passFeature, g_nr.capabilityParams, passInput, depthIn, motionIn, passOutput,
             workWidth, workHeight, guideWidth, guideHeight, motionWidth, motionHeight,
@@ -3869,7 +4154,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             g_nr.passNeedsReset[pass] = false;
 
         finalAnswer = passOutput;
-        MakeModelReadable(finalAnswer);
+        if (!MakeModelReadable(finalAnswer))
+        {
+            LOG_ERROR("DLSS-NR could not make model pass output readable");
+            result = NVSDK_NGX_Result_Fail;
+            break;
+        }
 
         if (localPass + 1 < effectivePasses)
         {
@@ -3942,6 +4232,53 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                  cfg.DlssNrLocalTone.value_or_default(), cfg.DlssNrSkinStructure.value_or_default(),
                  PassStyle(cfg, 0));
     }
+
+    bool residualEditedUav = false;
+    bool residualHistoryCurUav = false;
+    unsigned residualHistoryCur = 0;
+    bool hdrCopyUav = false;
+    bool outputNativeReadable = false;
+    const auto RestoreResolveScratch = [&]() -> bool
+    {
+        bool ok = true;
+        if (hdrCopyUav)
+        {
+            if (Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            {
+                hdrCopyUav = false;
+                hdrCopyReadable = true;
+            }
+            else
+                ok = false;
+        }
+        if (residualHistoryCurUav)
+        {
+            if (Barrier(cmdList, g_nr.residualHistory[residualHistoryCur],
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                residualHistoryCurUav = false;
+            else
+                ok = false;
+        }
+        if (residualEditedUav)
+        {
+            if (Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                residualEditedUav = false;
+            else
+                ok = false;
+        }
+        if (outputNativeReadable)
+        {
+            if (Barrier(cmdList, g_nr.outputNative, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                outputNativeReadable = false;
+            else
+                ok = false;
+        }
+        return ok;
+    };
 
     if (result == NVSDK_NGX_Result_Success)
     {
@@ -4057,11 +4394,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         // falls back to the Nx pair. finalAnswer is NPSR here; outputNative is UAV from last frame.
         bool superDownOk = false;
         if (workScale > 1.0f && g_nr.superDown != nullptr && g_nr.outputNative != nullptr &&
-            g_nr.superDown->Dispatch(cmdList, finalAnswer, g_nr.outputNative))
-        {
+            g_nr.superDown->Dispatch(cmdList, finalAnswer, g_nr.outputNative) &&
             Barrier(cmdList, g_nr.outputNative, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        {
             superDownOk = true;
+            outputNativeReadable = true;
         }
 
         ID3D12Resource* resolveProxy = superDownOk ? g_nr.colorCopy : modelInput;
@@ -4076,81 +4414,189 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         ID3D12Resource* resolveTarget =
             residualAcrossRr ? g_nr.residualEdited : (targetSupportsUav ? target : g_nr.hdrCopy);
 
+        bool resolveReady = true;
         if (residualAcrossRr)
         {
-            Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            resolveReady = Barrier(cmdList, g_nr.residualEdited,
+                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (resolveReady)
+                residualEditedUav = true;
         }
         else if (targetSupportsUav)
         {
-            TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            resolveReady = TransitionTarget(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         }
         else
         {
-            Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            resolveReady = Barrier(cmdList, g_nr.hdrCopy,
+                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (resolveReady)
+            {
+                hdrCopyReadable = false;
+                hdrCopyUav = true;
+            }
         }
 
-        // Apply the shared strength once, at the post-RR seam.
-        if (residualAcrossRr)
-            resolveParams.TransferStrength = 1.0f;
-        const bool resolved = DispatchPass(cmdList, resolveParams, resolveProxy, resolveAnswer,
-                                           resolveOriginal, motionIn, exposureTex, resolveTarget, nullptr);
-
-        if (residualAcrossRr)
+        if (!resolveReady)
         {
-            Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            const unsigned prev = g_nr.residualHistoryIndex & 1u;
-            const unsigned cur = prev ^ 1u;
-            Barrier(cmdList, g_nr.residualHistory[cur], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            DlssNrConstants accum {};
-            accum.Mode = DlssNrResidualMode_Accumulate;
-            accum.Width = width;
-            accum.Height = height;
-            accum.ResidualBlend = std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f);
-            accum.ResidualHistoryValid = g_nr.residualHistoryPrimed ? 1u : 0u;
-            accum.GuideWidth = motionWidth;
-            accum.GuideHeight = motionHeight;
-            accum.ResidualMotionBaseX = motionBaseX;
-            accum.ResidualMotionBaseY = motionBaseY;
-            accum.MvScaleX = frame.MvScaleX / (float) width;
-            accum.MvScaleY = frame.MvScaleY / (float) height;
-            const bool accumulated = resolved && DispatchResidualPass(cmdList, accum, g_nr.hdrCopy,
-                g_nr.residualEdited, g_nr.residualHistory[prev], motionIn, g_nr.residualHistory[cur]);
-            Barrier(cmdList, g_nr.residualHistory[cur], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            g_nr.residualHistoryPrimed = accumulated;
-            g_nr.residualStoreValid = accumulated;
-            if (accumulated)
-                g_nr.residualHistoryIndex = cur;
+            result = NVSDK_NGX_Result_Fail;
+            LOG_ERROR("DLSS-NR resolve target could not be transitioned to UAV");
         }
-        else if (!targetSupportsUav)
+        else
         {
-            Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_COPY_SOURCE);
-            const D3D12_RESOURCE_STATES priorTargetState = targetState;
-            TransitionTarget(D3D12_RESOURCE_STATE_COPY_DEST);
-            cmdList->CopyResource(target, g_nr.hdrCopy);
-            TransitionTarget(priorTargetState);
-            Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // Apply the shared strength once, at the post-RR seam.
+            if (residualAcrossRr)
+                resolveParams.TransferStrength = 1.0f;
+            const bool resolved = DispatchPass(cmdList, resolveParams, resolveProxy, resolveAnswer,
+                                               resolveOriginal, motionIn, exposureTex, resolveTarget, nullptr);
+            if (!resolved)
+            {
+                result = NVSDK_NGX_Result_Fail;
+                LOG_ERROR("DLSS-NR resolve dispatch could not be recorded");
+            }
+
+            if (residualAcrossRr)
+            {
+                if (residualEditedUav)
+                {
+                    if (Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                        residualEditedUav = false;
+                    else
+                        result = NVSDK_NGX_Result_Fail;
+                }
+
+                const unsigned prev = g_nr.residualHistoryIndex & 1u;
+                const unsigned cur = prev ^ 1u;
+                residualHistoryCur = cur;
+                bool accumulated = false;
+                if (resolved && result == NVSDK_NGX_Result_Success)
+                {
+                    bool historyReady = Barrier(
+                        cmdList, g_nr.residualHistory[cur],
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    if (historyReady)
+                        residualHistoryCurUav = true;
+
+                    DlssNrConstants accum {};
+                    accum.Mode = DlssNrResidualMode_Accumulate;
+                    accum.Width = width;
+                    accum.Height = height;
+                    accum.ResidualBlend = std::clamp(
+                        cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f);
+                    accum.ResidualHistoryValid = g_nr.residualHistoryPrimed ? 1u : 0u;
+                    accum.GuideWidth = motionWidth;
+                    accum.GuideHeight = motionHeight;
+                    accum.ResidualMotionBaseX = motionBaseX;
+                    accum.ResidualMotionBaseY = motionBaseY;
+                    accum.MvScaleX = frame.MvScaleX / (float) width;
+                    accum.MvScaleY = frame.MvScaleY / (float) height;
+                    if (historyReady)
+                    {
+                        accumulated = DispatchResidualPass(
+                            cmdList, accum, g_nr.hdrCopy, g_nr.residualEdited,
+                            g_nr.residualHistory[prev], motionIn, g_nr.residualHistory[cur]);
+                        if (!accumulated)
+                        {
+                            result = NVSDK_NGX_Result_Fail;
+                            LOG_ERROR("DLSS-NR residual accumulation could not be recorded");
+                        }
+                    }
+                    else
+                    {
+                        result = NVSDK_NGX_Result_Fail;
+                        LOG_ERROR("DLSS-NR residual history could not be transitioned to UAV");
+                    }
+
+                    if (residualHistoryCurUav)
+                    {
+                        if (Barrier(cmdList, g_nr.residualHistory[cur],
+                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                            residualHistoryCurUav = false;
+                        else
+                            result = NVSDK_NGX_Result_Fail;
+                    }
+                }
+
+                if (result == NVSDK_NGX_Result_Success && accumulated)
+                {
+                    g_nr.residualHistoryPrimed = true;
+                    g_nr.residualStoreValid = true;
+                    g_nr.residualHistoryIndex = cur;
+                }
+                else
+                {
+                    g_nr.residualHistoryPrimed = false;
+                    g_nr.residualStoreValid = false;
+                }
+            }
+            else if (!targetSupportsUav && resolved && result == NVSDK_NGX_Result_Success)
+            {
+                bool copyOk = Barrier(cmdList, g_nr.hdrCopy,
+                                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                      D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if (copyOk)
+                    hdrCopyUav = false;
+
+                const D3D12_RESOURCE_STATES priorTargetState = targetState;
+                if (copyOk)
+                    copyOk = TransitionTarget(D3D12_RESOURCE_STATE_COPY_DEST);
+                if (copyOk)
+                {
+                    cmdList->CopyResource(target, g_nr.hdrCopy);
+                    copyOk = TransitionTarget(priorTargetState);
+                }
+                if (!Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                    copyOk = false;
+                else
+                    hdrCopyReadable = true;
+
+                if (!copyOk)
+                {
+                    result = NVSDK_NGX_Result_Fail;
+                    LOG_ERROR("DLSS-NR resolve copy-back could not be recorded");
+                }
+            }
         }
 
-        MakeModelWritable(g_nr.output);
+        if (!MakeModelWritable(g_nr.output))
+        {
+            result = NVSDK_NGX_Result_Fail;
+            LOG_ERROR("DLSS-NR could not restore the model output state");
+        }
         if (g_nr.passScratch != nullptr)
-            MakeModelWritable(g_nr.passScratch);
+        {
+            if (!MakeModelWritable(g_nr.passScratch))
+            {
+                result = NVSDK_NGX_Result_Fail;
+                LOG_ERROR("DLSS-NR could not restore the model scratch state");
+            }
+        }
 
-        if (superDownOk)
-            Barrier(cmdList, g_nr.outputNative, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (outputNativeReadable)
+        {
+            if (Barrier(cmdList, g_nr.outputNative, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                outputNativeReadable = false;
+            else
+            {
+                result = NVSDK_NGX_Result_Fail;
+                LOG_ERROR("DLSS-NR could not restore the supersample output state");
+            }
+        }
+
+        RestoreResolveScratch();
 
         // On-demand capture works in this path too: the staging copy still holds the frame as the
         // upscaler produced it, and the edited frame is the output itself. The write happens a few
         // frames later, once the GPU is certainly past these copies -- this path has no fence of its
         // own.
-        if (g_capture.isActive())
+        if (result == NVSDK_NGX_Result_Success && g_capture.isActive())
         {
             g_capture.record(cmdList, device, g_nr.colorCopy,
                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, target,
@@ -4175,26 +4621,44 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     // On an evaluation failure, intermediate A/B inputs may still be readable. Restore both persistent
     // ping-pong surfaces to the UAV state the next frame starts from.
-    MakeModelWritable(g_nr.output);
+    if (!MakeModelWritable(g_nr.output))
+    {
+        result = NVSDK_NGX_Result_Fail;
+        LOG_ERROR("DLSS-NR could not restore the model output state after evaluation");
+    }
     if (g_nr.passScratch != nullptr)
-        MakeModelWritable(g_nr.passScratch);
+    {
+        if (!MakeModelWritable(g_nr.passScratch))
+        {
+            result = NVSDK_NGX_Result_Fail;
+            LOG_ERROR("DLSS-NR could not restore the model scratch state after evaluation");
+        }
+    }
 
-    Barrier(cmdList, g_nr.hdrCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!RestoreResolveScratch())
+        result = NVSDK_NGX_Result_Fail;
+
+    if (!restoreEncodedSurfaces())
+    {
+        result = NVSDK_NGX_Result_Fail;
+        LOG_ERROR("DLSS-NR could not restore encoded carrier states");
+    }
 
     // Failed evaluations leave the game's original image intact. A successful copy-back writes
     // only the active rectangle and restores both resources before DLSS consumes the image.
     // ResidualAcrossRR never copies back -- Color must reach RR untouched.
-    FinishColor(result == NVSDK_NGX_Result_Success && !residualAcrossRr);
+    if (!FinishColor(result == NVSDK_NGX_Result_Success && !residualAcrossRr))
+    {
+        result = NVSDK_NGX_Result_Fail;
+        LOG_ERROR("DLSS-NR could not restore the target Color resource state");
+    }
     if (result == NVSDK_NGX_Result_Success)
     {
         ++g_nr.successfulDispatches;
     }
-    else if (g_nr.preOriginalReady)
+    else
     {
-        Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        g_nr.preOriginalReady = false;
+        RestorePreOriginal();
     }
 
     if (g_gpuTime != nullptr)
@@ -4400,9 +4864,60 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
         "Output", cfg.OutputResourceBarrier.has_value(),
         cfg.OutputResourceBarrier.has_value() ? cfg.OutputResourceBarrier.value() : 0,
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    Barrier(cmdList, output, arrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    bool outputReadable = false;
+    bool composedUav = false;
+    bool composedCopySource = false;
+    bool outputCopyDest = false;
+    const auto restoreApplyStates = [&]() -> bool
+    {
+        bool ok = true;
+        if (outputCopyDest)
+        {
+            if (Barrier(cmdList, output, D3D12_RESOURCE_STATE_COPY_DEST, arrival))
+                outputCopyDest = false;
+            else
+                ok = false;
+        }
+        else if (outputReadable)
+        {
+            if (Barrier(cmdList, output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, arrival))
+                outputReadable = false;
+            else
+                ok = false;
+        }
+        if (composedCopySource)
+        {
+            if (Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                composedCopySource = false;
+            else
+                ok = false;
+        }
+        else if (composedUav)
+        {
+            if (Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                composedUav = false;
+            else
+                ok = false;
+        }
+        return ok;
+    };
+
+    if (!Barrier(cmdList, output, arrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+    {
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    outputReadable = true;
+    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+    {
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    composedUav = true;
     DlssNrConstants apply {};
     apply.Mode = DlssNrResidualMode_Apply;
     apply.Width = (unsigned) desc.Width;
@@ -4410,21 +4925,53 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     apply.TransferStrength = std::clamp(strength, 0.0f, 1.0f);
     const bool composed = g_compose->DispatchResidualPass(cmdList, apply, output,
         g_nr.residualHistory[g_nr.residualHistoryIndex & 1u], nullptr, nullptr, g_nr.residualComposed);
-    if (composed)
+    if (!composed)
     {
-        Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_COPY_SOURCE);
-        Barrier(cmdList, output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmdList->CopyResource(output, g_nr.residualComposed);
-        Barrier(cmdList, output, D3D12_RESOURCE_STATE_COPY_DEST, arrival);
-        Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
     }
-    else
+
+    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE))
     {
-        Barrier(cmdList, output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, arrival);
-        Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    composedUav = false;
+    composedCopySource = true;
+
+    if (!Barrier(cmdList, output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                 D3D12_RESOURCE_STATE_COPY_DEST))
+    {
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    outputReadable = false;
+    outputCopyDest = true;
+    cmdList->CopyResource(output, g_nr.residualComposed);
+
+    if (!Barrier(cmdList, output, D3D12_RESOURCE_STATE_COPY_DEST, arrival))
+    {
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    outputCopyDest = false;
+
+    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+    {
+        restoreApplyStates();
+        g_nr.residualHistoryPrimed = false;
+        return;
+    }
+    composedCopySource = false;
+
+    if (!restoreApplyStates())
+    {
         g_nr.residualHistoryPrimed = false;
     }
 }

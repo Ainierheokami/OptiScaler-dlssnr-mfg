@@ -162,9 +162,15 @@ bool CreateConstantsBuffer(ID3D12Device* device, ID3D12Resource* constantBuffer,
     constantBuffer->Unmap(0, nullptr);
 
     // Create CBV for Constants
+    const D3D12_GPU_VIRTUAL_ADDRESS gpuAddress = constantBuffer->GetGPUVirtualAddress();
+    const UINT cbvSize = (static_cast<UINT>(sizeof(constants)) + 255u) & ~255u;
+    const D3D12_RESOURCE_DESC bufferDesc = constantBuffer->GetDesc();
+    if (gpuAddress == 0 || cbvSize == 0 || bufferDesc.Width < cbvSize)
+        return false;
+
     D3D12_CONSTANT_BUFFER_VIEW_DESC cbvDesc = {};
-    cbvDesc.BufferLocation = constantBuffer->GetGPUVirtualAddress();
-    cbvDesc.SizeInBytes = (static_cast<UINT>(sizeof(constants)) + 255u) & ~255u;
+    cbvDesc.BufferLocation = gpuAddress;
+    cbvDesc.SizeInBytes = cbvSize;
 
     device->CreateConstantBufferView(&cbvDesc, destDescriptor);
 
