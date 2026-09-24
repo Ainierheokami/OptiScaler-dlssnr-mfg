@@ -3000,20 +3000,20 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // context had already evaluated in the same epoch. Its rebuild now has priority in the next epoch;
     // let no other context record work before that deferred CreateFeature has happened.
     if (g_nrEpochSchedule.deferredCreate &&
-        !DlssNr::PipelineUsesNrContext(activePipeline, g_nrEpochSchedule.deferredCreateContext) &&
+        !PipelineUsesNrContext(activePipeline, g_nrEpochSchedule.deferredCreateContext) &&
         g_nrEpochSchedule.deferredCreateContext != DlssNr::PipelineRuntimeContext::Shared)
     {
         DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
     }
 
+    const bool deferredCreateOwner =
+        DlssNr::NrEpochAllowsDeferredCreate(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext);
     if (DlssNr::NrEpochBlocksWork(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext))
     {
-        // The owner is allowed through only on the epoch after the deferral, and only if it still has
-        // work to create. A setting change can make the pending request stale; in that case release the
-        // latch rather than freezing all isolated contexts forever.
-        const bool ownerMayCreate =
-            DlssNr::NrEpochAllowsDeferredCreate(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext);
-        if (!ownerMayCreate || creationRequired)
+        // The owner is allowed through only on the epoch after the deferral. Every other context,
+        // including the owner during the deferring epoch, must wait. If the request became stale,
+        // release the latch rather than freezing all isolated contexts forever.
+        if (!deferredCreateOwner)
         {
             static unsigned long long warnedEpoch = 0;
             static DlssNr::PipelineRuntimeContext warnedContext =
@@ -3031,7 +3031,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             return;
         }
 
-        DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
+        // The deferred owner gets the creation slot even when creationRequired is true. If the
+        // requirement disappeared while waiting, there is no work to prioritize and the latch can be
+        // released immediately.
+        if (!creationRequired)
+            DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
     }
 
     // If any context has already evaluated in this epoch, a later context must not rebuild. The create
@@ -3335,6 +3339,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             // 0x-452FFFFF, which no one can decode back to 0xBAD00001.
             LOG_ERROR("DLSS-NR create failed: init 0x{:X} ({}), create 0x{:X} ({})", initResult,
                       NgxResultName(initResult), createResult, NgxResultName(createResult));
+            if (deferredCreateOwner)
+                DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
             device->Release();
             return;
         }
@@ -3355,6 +3361,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                   width, height, workWidth, workHeight, workScale,
                   guideWidth, guideHeight, g_nr.builtPreset[0], g_nr.builtIntensity, g_nr.builtStyle[0],
                   frame.SubmissionEpoch);
+
+        if (deferredCreateOwner)
+            DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
 
         // Creating and evaluating a feature in the same command list is the dice-roll that hung the
         // GPU (every crash died on a creation frame). The creation goes through the game's own submit
@@ -3473,10 +3482,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                 }
             }
 
+            if (deferredCreateOwner)
+                DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
             device->Release();
             return;
         }
     }
+
+    // A deferred owner that had no creatable feature left (for example, because the ping-pong
+    // allocation failed) must not leave the other isolated context latched forever.
+    if (deferredCreateOwner)
+        DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
 
     // The upscaler has just written this, so it is a UAV. The model needs it readable.
     // Whether the buffer the upscaler just wrote is linear HDR or an already tone-mapped picture is not
@@ -4415,6 +4431,13 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     };
 
     int result = NVSDK_NGX_Result_Success;
+    if (effectivePasses > 0)
+    {
+        // Record the barrier before the first real EvaluateFeature call. A later isolated context
+        // that discovers a rebuild in this submission epoch must defer its CreateFeature to the next
+        // epoch rather than append creation after an already-evaluated context.
+        DlssNr::MarkNrEvaluationStarted(g_nrEpochSchedule, frame.SubmissionEpoch);
+    }
 
     for (unsigned int localPass = 0; localPass < effectivePasses && result == NVSDK_NGX_Result_Success;
          ++localPass)

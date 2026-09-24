@@ -93,5 +93,34 @@ int main()
     Check(!CanClaimNrFeatureCreate(claim, 0, 43, PipelineRuntimeContext::Shared),
           "an invalid command-list identity is rejected");
 
+    NrEpochSchedule schedule;
+    MarkNrEvaluationStarted(schedule, 100);
+    Check(NrEpochEvaluationStarted(schedule, 100),
+          "an evaluation is recorded in its submission epoch");
+    DeferNrFeatureCreate(schedule, 100, PipelineRuntimeContext::BetweenSrFg);
+    Check(NrEpochBlocksWork(schedule, 100, PipelineRuntimeContext::BeforeSr),
+          "a same-epoch context is blocked after a deferred create");
+    Check(NrEpochBlocksWork(schedule, 100, PipelineRuntimeContext::BetweenSrFg),
+          "the deferred owner is also blocked until the next epoch");
+    Check(!NrEpochAllowsDeferredCreate(schedule, 100, PipelineRuntimeContext::BetweenSrFg),
+          "the deferred owner cannot create in the deferring epoch");
+
+    ObserveNrEpoch(schedule, 101);
+    Check(NrEpochBlocksWork(schedule, 101, PipelineRuntimeContext::BeforeSr),
+          "the other isolated context waits for the deferred create");
+    Check(NrEpochAllowsDeferredCreate(schedule, 101, PipelineRuntimeContext::BetweenSrFg),
+          "the deferred owner gets priority in the next epoch");
+    ClearDeferredNrFeatureCreate(schedule);
+    Check(!NrEpochBlocksWork(schedule, 101, PipelineRuntimeContext::BeforeSr) &&
+              !NrEpochBlocksWork(schedule, 101, PipelineRuntimeContext::BetweenSrFg),
+          "clearing the deferred create releases both isolated contexts");
+
+    MarkNrEvaluationStarted(schedule, 102);
+    DeferNrFeatureCreate(schedule, 102, PipelineRuntimeContext::BeforeSr);
+    ObserveNrEpoch(schedule, 103);
+    Check(NrEpochAllowsDeferredCreate(schedule, 103, PipelineRuntimeContext::BeforeSr) &&
+              NrEpochBlocksWork(schedule, 103, PipelineRuntimeContext::BetweenSrFg),
+          "a rebuild discovered after evaluation keeps owner-first ordering");
+
     std::puts("DLSS-NR pipeline isolation: PASS");
 }
