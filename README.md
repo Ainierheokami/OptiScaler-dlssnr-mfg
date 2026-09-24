@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-008`**. Future delivered integration
-milestones increment this namespace (`heokami-008`, `heokami-009`, ...); upstream
+The current integration package is **`heokami-010`**. Future delivered integration
+milestones increment this namespace (`heokami-010`, `heokami-011`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-010` (2026-09-24T15:53:45+08:00): corrected automatic DLSS-NR working-size selection across the SR/RR seam. In `NR1 -> SR/RR -> NR2 -> FG`, NR1 now uses the active pre-SR render size and NR2 uses the active post-SR/RR output size; an explicit `WorkingScale` remains a per-stage fraction. Updated the installation and INI documentation so the automatic behavior is no longer described as an implicit 0.67x post-SR reduction. No new third-party source or algorithm is claimed.
 - `heokami-009` (`171e0835`, 2026-09-24T14:46:48+08:00): reduced the DX12 DLSS-NR cost for automatic after-SR/RR operation by selecting an approximately 0.67x model work scale while keeping explicit `WorkingScale` values authoritative. Automatic white-point selection no longer silently starts the per-frame GPU meter when a game supplies no exposure texture; it falls back to calibrated or manual values, while explicit GPU metering remains available. The menu now exposes the placement-aware automatic scale and resets it back to auto. No new third-party source or algorithm is claimed.
 - `heokami-008` (local integration work, 2026-09-24): hardened DLSS-NR DX12 state restoration around pre-SR copies, encoded surfaces, guides, resolve scratch and residual history. Duplicate NPSR-to-UAV recording was removed, failed repairs now retire untrusted private resources, and failed guide/resolve restoration propagates instead of counting a broken frame as successful. No new third-party source or algorithm is claimed.
 - `heokami-007` (`bf177148`, 2026-09-23): hardened the DLSS-NR DX12 startup path against invalid descriptor creation, malformed resource states, unsafe barrier/copy continuation, and unsafe extended root-state restoration. This milestone is local integration work; no additional upstream source is claimed.

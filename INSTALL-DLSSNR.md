@@ -61,17 +61,18 @@ Passes=1
 ; Optional stable NR layer order. The editor also writes this key when layers are dragged.
 ; 1,2,3 is the legacy order; values are the stored Pass 1/2/3 identities, not stage numbers.
 PassOrder=1,2,3
-; auto = 100% before SR/RR and about 67% after SR/RR on DX12; an explicit value overrides this.
+; auto = 100% of the active frame at every pipeline stage; an explicit value overrides this.
 WorkingScale=auto
 ; Optional: hold DLSS-NR colour close to the game's frame while keeping luminance/detail.
 ChromaGuard=1.01
 ```
 
 Begin with one pass. RTX 20/30 use a much heavier FP16 path, so reduced model resolution may be
-necessary. With `WorkingScale=auto`, DX12 keeps the model at 100% before SR/RR, but uses about 67%
-after SR/RR because that input is already display-sized. With `SRPlacement=0`, DLSS Performance at
-3840x2160 gives the model a 1920x1080 input before Super Resolution. An explicit
-`WorkingScale=0.5` lowers only the model's work resolution further and disables the automatic choice.
+necessary. With `WorkingScale=auto`, the model follows the active frame at each stage. For example,
+in `NR1 -> SR/RR -> NR2 -> FG`, a 1286x724 pre-SR frame gives NR1 a 1286x724 model target, while
+the 1920x1080 SR/RR output gives NR2 a 1920x1080 model target. An explicit `WorkingScale=0.5`
+applies the same fraction independently to each stage, so those targets become approximately
+643x362 and 960x540 respectively.
 
 The two placement controls describe the effective temporal pipeline. Super Resolution/Ray
 Reconstruction must produce the image that Frame Generation consumes, so Frame Generation cannot

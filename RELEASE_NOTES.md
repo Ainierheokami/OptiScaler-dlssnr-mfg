@@ -1,6 +1,13 @@
-# OptiScaler-dlssnr-mfg heokami-008 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-010 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-008)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-010)**! 🚀 🎮
+
+### 🧩 What's New in heokami-010:
+- **Correct post-SR/RR model resolution**: automatic `NR1 -> SR/RR -> NR2 -> FG`
+  now evaluates NR1 at the active pre-SR render size and NR2 at the active
+  post-SR/RR output size. An explicit `WorkingScale` remains a per-stage fraction.
+- **Documentation alignment**: the INI template and installation guide now describe
+  the actual automatic behavior instead of the old implicit 0.67x post-SR policy.
 
 ### 🧩 What's New in heokami-008:
 - **D3D12 command-list crash hardening**: DLSS-NR now tracks the active Color and private pre-SR result states while recording recovery copies, removes a duplicate NPSR-to-UAV transition, and retires private scratch resources when a repair barrier cannot be recorded.

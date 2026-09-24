@@ -1097,7 +1097,6 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::Spacing();
         ImGui::SeparatorText(MENU_TEXT("Model resolution and passes", u8"\u6a21\u578b\u5206\u8fa8\u7387\u4e0e\u6b21\u6570"));
         static int pendingScale = -1;
-        const bool autoScale = !config->DlssNrWorkingScale.has_value();
         const float displayedScale = config->DlssNrWorkingScale.value_or_default();
         int scalePercent = pendingScale >= 0
                                ? pendingScale
