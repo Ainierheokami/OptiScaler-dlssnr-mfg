@@ -517,6 +517,7 @@ NrState g_nrDefault;
 std::array<NrState, 3> g_nrIsolated;
 NrState* g_activeNr = &g_nrDefault;
 NrState* g_lastNr = &g_nrDefault;
+DlssNr::NrFeatureCreateClaim g_nrFeatureCreateClaim;
 
 NrState& NrContextState(DlssNr::PipelineRuntimeContext context)
 {
@@ -535,6 +536,17 @@ NrState& NrContextState(DlssNr::PipelineRuntimeContext context)
 }
 
 NrState& ActiveNrState() { return *g_activeNr; }
+
+DlssNr::PipelineRuntimeContext ActiveNrContext()
+{
+    if (g_activeNr == &g_nrIsolated[0])
+        return DlssNr::PipelineRuntimeContext::BeforeSr;
+    if (g_activeNr == &g_nrIsolated[1])
+        return DlssNr::PipelineRuntimeContext::BetweenSrFg;
+    if (g_activeNr == &g_nrIsolated[2])
+        return DlssNr::PipelineRuntimeContext::AfterFg;
+    return DlssNr::PipelineRuntimeContext::Shared;
+}
 
 struct NrContextScope
 {
@@ -2885,8 +2897,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
     }
 
-    ReleaseSurfacesIfFormatChanged(desc.Format);
-
+    const bool formatChanged = g_nr.output != nullptr && g_nr.output->GetDesc().Format != desc.Format;
     const bool resolutionChanged = g_nr.width != width || g_nr.height != height ||
                                    g_nr.workWidth != workWidth || g_nr.workHeight != workHeight;
     const bool placementChanged = g_nr.feature != nullptr &&
@@ -2897,6 +2908,52 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // never called, which is why every one of these controls appeared to do nothing until something
     // else -- a resolution change -- happened to force a rebuild by accident.
     const bool tuningChanged = !TuningMatchesFeature(cfg, passOffset, requestedPasses);
+
+    // Two isolated contexts may legitimately own separate features, but NGX feature creation is not
+    // safe twice on one D3D12 command list in one submission epoch. Claim before any barrier,
+    // scratch-resource setup, or proxy probe can record work. A rejected stage stays untouched so
+    // its pending/ready state can retry on the next epoch rather than becoming permanently failed.
+    const bool primaryNeedsCreate = g_nr.feature == nullptr || formatChanged || resolutionChanged ||
+                                    placementChanged || tuningChanged;
+    const bool extraCreationEligible = !proxyBackend && (passOffset > 0 || requestedPasses > 1);
+    bool extraNeedsCreate = false;
+    if (extraCreationEligible)
+    {
+        for (unsigned int pass = std::max(1u, passOffset); pass < requestedPassEnd; ++pass)
+        {
+            if (g_nr.passFeature[pass] == nullptr && !g_nr.passCreateFailed[pass])
+            {
+                extraNeedsCreate = true;
+                break;
+            }
+        }
+    }
+
+    if ((primaryNeedsCreate || extraNeedsCreate) &&
+        !DlssNr::CanClaimNrFeatureCreate(g_nrFeatureCreateClaim,
+                                          reinterpret_cast<uintptr_t>(cmdList),
+                                          frame.SubmissionEpoch, ActiveNrContext()))
+    {
+        static uintptr_t warnedCommandList = 0;
+        static unsigned long long warnedEpoch = 0;
+        static DlssNr::PipelineRuntimeContext warnedOwner =
+            DlssNr::PipelineRuntimeContext::Shared;
+        if (warnedCommandList != g_nrFeatureCreateClaim.commandList ||
+            warnedEpoch != g_nrFeatureCreateClaim.epoch || warnedOwner != g_nrFeatureCreateClaim.context)
+        {
+            warnedCommandList = g_nrFeatureCreateClaim.commandList;
+            warnedEpoch = g_nrFeatureCreateClaim.epoch;
+            warnedOwner = g_nrFeatureCreateClaim.context;
+            LOG_WARN("DLSS-NR: skipping feature creation for context {} in submission epoch {}; "
+                     "command list is already claimed by context {}",
+                     static_cast<unsigned int>(ActiveNrContext()), frame.SubmissionEpoch,
+                     static_cast<unsigned int>(g_nrFeatureCreateClaim.context));
+        }
+        device->Release();
+        return;
+    }
+
+    ReleaseSurfacesIfFormatChanged(desc.Format);
     if (tuningChanged)
     {
         g_nr.residualHistoryPrimed = false;
@@ -6077,5 +6134,7 @@ void Shutdown()
         const NrContextScope contextScope(context);
         ShutdownNrContext();
     }
+
+    g_nrFeatureCreateClaim = {};
 }
 } // namespace DlssNr
