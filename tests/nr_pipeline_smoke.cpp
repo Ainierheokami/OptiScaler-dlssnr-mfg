@@ -63,5 +63,32 @@ int main()
           "single after-FG block remains supported");
 
     Check(!ParsePipeline("NR1 -> SR/RR -> NR1 -> FG").valid, "duplicate profiles are rejected");
+
+    NrFeatureCreateClaim claim;
+    Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x1000), 41,
+                                  PipelineRuntimeContext::BeforeSr),
+          "the first feature-create claim is accepted");
+    Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x1000), 41,
+                                  PipelineRuntimeContext::BeforeSr),
+          "the owning context may recheck its feature-create claim");
+
+    const auto claimedCommandList = claim.commandList;
+    const auto claimedEpoch = claim.epoch;
+    const auto claimedContext = claim.context;
+    Check(!CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x1000), 41,
+                                   PipelineRuntimeContext::BetweenSrFg),
+          "a different context is rejected on the same command list and epoch");
+    Check(claim.valid && claim.commandList == claimedCommandList && claim.epoch == claimedEpoch &&
+              claim.context == claimedContext,
+          "a rejected claim does not change the owner");
+    Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x1000), 42,
+                                  PipelineRuntimeContext::BetweenSrFg),
+          "a new submission epoch can claim feature creation");
+    Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x2000), 42,
+                                  PipelineRuntimeContext::AfterFg),
+          "a different command list can claim the same epoch");
+    Check(!CanClaimNrFeatureCreate(claim, 0, 43, PipelineRuntimeContext::Shared),
+          "an invalid command-list identity is rejected");
+
     std::puts("DLSS-NR pipeline isolation: PASS");
 }

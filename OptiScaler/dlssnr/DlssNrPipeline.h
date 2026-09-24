@@ -7,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +53,38 @@ enum class PipelineRuntimeContext : unsigned int
     BetweenSrFg,
     AfterFg,
 };
+
+// NGX feature creation is command-list scoped in practice: two otherwise independent runtime
+// contexts may own separate features, but recording both creates into the same list/epoch is not
+// safe for the D3D12 bridge. Keep this small contract free of D3D12 types so it can be regression
+// tested without loading the game runtime.
+struct NrFeatureCreateClaim
+{
+    uintptr_t commandList = 0;
+    unsigned long long epoch = 0;
+    PipelineRuntimeContext context = PipelineRuntimeContext::Shared;
+    bool valid = false;
+};
+
+inline bool CanClaimNrFeatureCreate(NrFeatureCreateClaim& claim, uintptr_t commandList,
+                                    unsigned long long epoch, PipelineRuntimeContext context)
+{
+    if (commandList == 0)
+        return false;
+
+    if (!claim.valid || claim.commandList != commandList || claim.epoch != epoch)
+    {
+        claim.commandList = commandList;
+        claim.epoch = epoch;
+        claim.context = context;
+        claim.valid = true;
+        return true;
+    }
+
+    // Repeated creation checks from the same isolated context are governed by that context's own
+    // pending/ready state. Only a different context on the same command list and epoch is unsafe.
+    return claim.context == context;
+}
 
 struct PipelinePassRange
 {
