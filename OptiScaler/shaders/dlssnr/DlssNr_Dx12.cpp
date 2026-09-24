@@ -548,6 +548,57 @@ DlssNr::PipelineRuntimeContext ActiveNrContext()
     return DlssNr::PipelineRuntimeContext::Shared;
 }
 
+bool PipelineUsesNrContext(const DlssNr::PipelineLayout& layout,
+                           DlssNr::PipelineRuntimeContext context)
+{
+    switch (context)
+    {
+    case DlssNr::PipelineRuntimeContext::BeforeSr:
+        return layout.beforeSr > 0;
+    case DlssNr::PipelineRuntimeContext::BetweenSrFg:
+        return layout.betweenSrFg > 0;
+    case DlssNr::PipelineRuntimeContext::AfterFg:
+        return layout.afterFg > 0;
+    case DlssNr::PipelineRuntimeContext::Shared:
+    default:
+        return false;
+    }
+}
+
+bool ContextBlocksEvaluation(const NrState& state, unsigned long long epoch)
+{
+    if (state.failed)
+        return false;
+
+    // A context with no feature has not had its first CreateFeature recorded yet. A feature created
+    // in this same submission is just as unsafe to run alongside another context's evaluate: the
+    // bridge records creation work on the game's command list and the list must be submitted before
+    // any other NR work is appended.
+    return state.feature == nullptr ||
+           (state.featurePendingSubmission && state.featureCreateEpoch == epoch);
+}
+
+bool AnotherNrContextBlocksEvaluation(const DlssNr::PipelineLayout& layout,
+                                      DlssNr::PipelineRuntimeContext activeContext,
+                                      unsigned long long epoch)
+{
+    if (!layout.requiresStageIsolation || activeContext == DlssNr::PipelineRuntimeContext::Shared)
+        return false;
+
+    for (const auto context : { DlssNr::PipelineRuntimeContext::BeforeSr,
+                                DlssNr::PipelineRuntimeContext::BetweenSrFg,
+                                DlssNr::PipelineRuntimeContext::AfterFg })
+    {
+        if (context == activeContext || !PipelineUsesNrContext(layout, context))
+            continue;
+
+        if (ContextBlocksEvaluation(NrContextState(context), epoch))
+            return true;
+    }
+
+    return false;
+}
+
 struct NrContextScope
 {
     NrState* previous = nullptr;
@@ -2927,6 +2978,34 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                 break;
             }
         }
+    }
+
+    const auto activeContext = ActiveNrContext();
+    const auto activePipeline = DlssNr::RuntimePipeline(cfg);
+    const bool creationRequired = primaryNeedsCreate || extraNeedsCreate;
+
+    // In a split pipeline the first context is normally called before the second one. If the second
+    // context still needs its first feature, letting the first context evaluate now would put
+    // EvaluateFeature before the other context's CreateFeature in the same submission. The NGX/DX12
+    // bridge does not reliably close a command list containing that ordering. Hold the ready context
+    // for this epoch; the missing context gets the one creation slot, and both contexts can evaluate
+    // after the next submission. The same check also covers a feature that another context created
+    // earlier in this epoch, regardless of command-list wrapper rotation.
+    if (!creationRequired &&
+        AnotherNrContextBlocksEvaluation(activePipeline, activeContext, frame.SubmissionEpoch))
+    {
+        static unsigned long long warnedEpoch = 0;
+        static DlssNr::PipelineRuntimeContext warnedContext = DlssNr::PipelineRuntimeContext::Shared;
+        if (warnedEpoch != frame.SubmissionEpoch || warnedContext != activeContext)
+        {
+            warnedEpoch = frame.SubmissionEpoch;
+            warnedContext = activeContext;
+            LOG_WARN("DLSS-NR: deferring evaluation for context {} in submission epoch {}; "
+                     "another isolated context still owns feature creation",
+                     static_cast<unsigned int>(activeContext), frame.SubmissionEpoch);
+        }
+        device->Release();
+        return;
     }
 
     if ((primaryNeedsCreate || extraNeedsCreate) &&
