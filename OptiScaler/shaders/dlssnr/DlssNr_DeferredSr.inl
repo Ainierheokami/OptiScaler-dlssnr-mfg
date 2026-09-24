@@ -452,8 +452,7 @@ void Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* source,
     }
     auto* nrMotion = half ? (g.half->havePrevious ? g.half->anchorMotion : g.half->motion) : motion;
 
-    const auto arrival = cfg.ColorResourceBarrier.has_value() ?
-        (D3D12_RESOURCE_STATES)cfg.ColorResourceBarrier.value() : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    const auto arrival = ColorArrivalState(cfg);
     Barrier(cmd, color, arrival, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Barrier(cmd, g.edited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
     CopyActiveColor(cmd, g.edited, color, *active);

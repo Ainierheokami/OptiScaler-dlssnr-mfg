@@ -1813,6 +1813,35 @@ D3D12_RESOURCE_STATES SanitizedConfiguredState(const char* name, bool configured
     return fallback;
 }
 
+// Unreal leaves the Color texture in RENDER_TARGET when it reaches an injected upscaler. The
+// generic DLSS-NR path used to assume NON_PIXEL_SHADER_RESOURCE whenever ColorResourceBarrier was
+// set to auto, which made the pre-SR copy seam record a transition with the wrong StateBefore.
+// Keep explicit values authoritative, and mirror the barrier fallback used by the other DX12
+// upscalers for Unreal games.
+D3D12_RESOURCE_STATES ColorArrivalState(const Config& cfg)
+{
+    const auto& state = State::Instance();
+    const bool unreal = state.NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
+                        state.gameEngine == GameEngineType::Unreal ||
+                        state.gameQuirks & GameQuirk::ForceUnrealEngine;
+    const bool configured = cfg.ColorResourceBarrier.has_value();
+    const auto fallback = unreal ? D3D12_RESOURCE_STATE_RENDER_TARGET
+                                 : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    const auto arrival = SanitizedConfiguredState(
+        "Color", configured, configured ? cfg.ColorResourceBarrier.value() : 0, fallback);
+
+    static bool announced = false;
+    if (!announced)
+    {
+        announced = true;
+        LOG_INFO("DLSS-NR Color arrival state: {:X} (configured={}, Unreal={}, fallback={:X})",
+                 static_cast<unsigned int>(arrival), configured, unreal,
+                 static_cast<unsigned int>(fallback));
+    }
+
+    return arrival;
+}
+
 bool Barrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res, D3D12_RESOURCE_STATES from,
              D3D12_RESOURCE_STATES to)
 {
@@ -2352,10 +2381,7 @@ bool StagePreUpscaleResult(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     }
 
     const Config& cfg = *Config::Instance();
-    const D3D12_RESOURCE_STATES colourArrival = SanitizedConfiguredState(
-        "Color", cfg.ColorResourceBarrier.has_value(),
-        cfg.ColorResourceBarrier.has_value() ? cfg.ColorResourceBarrier.value() : 0,
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    const D3D12_RESOURCE_STATES colourArrival = ColorArrivalState(cfg);
 
     D3D12_RESOURCE_STATES colourState = colourArrival;
     D3D12_RESOURCE_STATES preOutState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -2724,10 +2750,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // A completed upscaler output normally arrives as a UAV. The pre-SR colour input instead arrives
     // readable. Track every transition so both paths return the resource exactly as their caller gave
     // it to us; a pre-SR resource without UAV support is written through a scratch-and-copy fallback.
-    const D3D12_RESOURCE_STATES colourArrival = SanitizedConfiguredState(
-        "Color", cfg.ColorResourceBarrier.has_value(),
-        cfg.ColorResourceBarrier.has_value() ? cfg.ColorResourceBarrier.value() : 0,
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    const D3D12_RESOURCE_STATES colourArrival = ColorArrivalState(cfg);
     const D3D12_RESOURCE_STATES outputArrival = frame.FinishedPicture
         ? SanitizedConfiguredState("FinishedPicture", true, static_cast<int32_t>(frame.OutputArrivalState),
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
