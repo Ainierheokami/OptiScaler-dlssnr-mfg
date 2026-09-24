@@ -54,10 +54,11 @@ enum class PipelineRuntimeContext : unsigned int
     AfterFg,
 };
 
-// NGX feature creation is command-list scoped in practice: two otherwise independent runtime
-// contexts may own separate features, but recording both creates into the same list/epoch is not
-// safe for the D3D12 bridge. Keep this small contract free of D3D12 types so it can be regression
-// tested without loading the game runtime.
+// NGX feature creation is submission-scoped in practice: two otherwise independent runtime
+// contexts may own separate features, but recording both in one submission epoch is not safe for the
+// D3D12 bridge, even when the game hands us different command-list wrappers for the same frame. Keep
+// this small contract free of D3D12 types so it can be regression tested without loading the game
+// runtime.
 struct NrFeatureCreateClaim
 {
     uintptr_t commandList = 0;
@@ -72,7 +73,7 @@ inline bool CanClaimNrFeatureCreate(NrFeatureCreateClaim& claim, uintptr_t comma
     if (commandList == 0)
         return false;
 
-    if (!claim.valid || claim.commandList != commandList || claim.epoch != epoch)
+    if (!claim.valid || claim.epoch != epoch)
     {
         claim.commandList = commandList;
         claim.epoch = epoch;
@@ -82,7 +83,10 @@ inline bool CanClaimNrFeatureCreate(NrFeatureCreateClaim& claim, uintptr_t comma
     }
 
     // Repeated creation checks from the same isolated context are governed by that context's own
-    // pending/ready state. Only a different context on the same command list and epoch is unsafe.
+    // pending/ready state. The bridge is submission-scoped rather than command-list-scoped: a second
+    // context must wait for the next epoch even if the engine rotated to another command list while
+    // recording the same frame. This is deliberately conservative; it turns a dangerous same-frame
+    // CreateFeature into a one-frame retry instead of allowing CommandList::Close to fail later.
     return claim.context == context;
 }
 

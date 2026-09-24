@@ -84,9 +84,12 @@ int main()
     Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x1000), 42,
                                   PipelineRuntimeContext::BetweenSrFg),
           "a new submission epoch can claim feature creation");
+    Check(!CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x2000), 42,
+                                   PipelineRuntimeContext::AfterFg),
+          "a different command list cannot bypass the same-epoch isolation");
     Check(CanClaimNrFeatureCreate(claim, static_cast<uintptr_t>(0x2000), 42,
-                                  PipelineRuntimeContext::AfterFg),
-          "a different command list can claim the same epoch");
+                                  PipelineRuntimeContext::BetweenSrFg),
+          "the owning context may use a different command list in the same epoch");
     Check(!CanClaimNrFeatureCreate(claim, 0, 43, PipelineRuntimeContext::Shared),
           "an invalid command-list identity is rejected");
 
