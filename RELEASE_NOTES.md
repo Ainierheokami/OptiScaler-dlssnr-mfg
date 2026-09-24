@@ -1,6 +1,11 @@
-# OptiScaler-dlssnr-mfg heokami-011 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-012 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-011)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-012)**! 🚀 🎮
+
+### 🧩 What's New in heokami-012:
+- **Evaluation-aware rebuild barrier**: in `NR1 -> SR/RR -> NR2 -> FG`, a context that discovers a resolution, placement or tuning rebuild after another isolated context has already evaluated now defers `CreateFeature` to the next submission epoch. The deferred context gets creation priority first; the other context cannot evaluate until that create has safely crossed a submission boundary.
+- **Command-list early-exit hardening**: ordering gates now return before creating the root-state envelope, so a skipped call cannot append restore commands to the game's D3D12 list. The active-list proxy probe is also disabled because its diagnostic extra `CreateFeature` calls could trigger the same Unreal RHI `CommandList->Close()` `E_INVALIDARG` failure.
+- **Regression coverage**: the NR pipeline smoke test now covers same-epoch evaluation deferral, owner-first retry, release of the latch, and rebuilds discovered after evaluation.
 
 ### 🧩 What's New in heokami-011:
 - **D3D12 feature-create serialization**: isolated DLSS-NR contexts now coordinate

@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-011`**. Future delivered integration
-milestones increment this namespace (`heokami-011`, `heokami-012`, ...); upstream
+The current integration package is **`heokami-012`**. Future delivered integration
+milestones increment this namespace (`heokami-012`, `heokami-013`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-012` (`6ff00339`, 2026-09-24): closed the remaining split-pipeline ordering hole behind Unreal Engine's D3D12 RHI `CommandList->Close()` `E_INVALIDARG`. Once one isolated NR context evaluates in a submission epoch, a later context that needs a rebuild is deferred; that context receives creation priority in the next epoch while the other context waits. Early-return paths no longer record root-state restoration commands, and the active-command-list proxy probe is disabled because its diagnostic `CreateFeature` calls could poison the game's list. No new third-party source or algorithm is claimed.
 - `heokami-011` (`ebbcb2d7`, 2026-09-24): serialized DLSS-NR feature creation across isolated runtime contexts when they share a D3D12 command list and submission epoch. In `NR1 -> SR/RR -> NR2 -> FG`, a stage that would create a feature now yields without recording new work when another context already owns that command-list slot; its state remains retryable on the next submission. This targets the Unreal Engine D3D12 RHI `CommandList->Close()` `E_INVALIDARG` failure seen after enabling the split NR pipeline. No new third-party source or algorithm is claimed.
 - `heokami-010` (2026-09-24T15:53:45+08:00): corrected automatic DLSS-NR working-size selection across the SR/RR seam. In `NR1 -> SR/RR -> NR2 -> FG`, NR1 now uses the active pre-SR render size and NR2 uses the active post-SR/RR output size; an explicit `WorkingScale` remains a per-stage fraction. Updated the installation and INI documentation so the automatic behavior is no longer described as an implicit 0.67x post-SR reduction. No new third-party source or algorithm is claimed.
 - `heokami-009` (`171e0835`, 2026-09-24T14:46:48+08:00): reduced the DX12 DLSS-NR cost for automatic after-SR/RR operation by selecting an approximately 0.67x model work scale while keeping explicit `WorkingScale` values authoritative. Automatic white-point selection no longer silently starts the per-frame GPU meter when a game supplies no exposure texture; it falls back to calibrated or manual values, while explicit GPU metering remains available. The menu now exposes the placement-aware automatic scale and resets it back to auto. No new third-party source or algorithm is claimed.
