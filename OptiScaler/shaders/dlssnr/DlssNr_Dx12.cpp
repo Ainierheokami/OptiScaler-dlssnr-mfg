@@ -1808,8 +1808,16 @@ ID3D12Resource* EnsurePreUpscaleSurface(ID3D12Device* device, ID3D12GraphicsComm
     if (g_nr.preOut != nullptr)
     {
         // CreateScratch starts in UAV. The upscaler reads its Color input as a shader resource.
-        Barrier(cmdList, g_nr.preOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!Barrier(cmdList, g_nr.preOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        {
+            LOG_ERROR("DLSS-NR could not transition the pre-SR result surface to readable state");
+            ParkNrResource(g_nr.preOut);
+            g_nr.preWidth = 0;
+            g_nr.preHeight = 0;
+            g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
+            return nullptr;
+        }
         LOG_INFO("DLSS-NR pre-SR surface ready: {}x{} format {}", width, height, (int) desc.Format);
     }
 
@@ -2207,14 +2215,26 @@ bool StagePreUpscaleResult(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     if (!g_nr.wroteTarget || cmdList == nullptr || params == nullptr)
         return false;
 
-    const auto discardOriginal = [&]()
+    const auto discardOriginal = [&]() -> bool
     {
-        if (g_nr.preOriginalReady && g_nr.preOriginal != nullptr)
+        if (!g_nr.preOriginalReady || g_nr.preOriginal == nullptr)
+            return true;
+
+        if (Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
         {
-            Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             g_nr.preOriginalReady = false;
+            return true;
         }
+
+        // The state is no longer trustworthy. Retire the scratch resource instead of carrying a
+        // COPY_SOURCE resource into the next frame and later pretending it is UAV.
+        ParkNrResource(g_nr.preOriginal);
+        g_nr.preOriginalWidth = 0;
+        g_nr.preOriginalHeight = 0;
+        g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
+        g_nr.preOriginalReady = false;
+        return false;
     };
 
     if (g_nr.preOriginal == nullptr || !g_nr.preOriginalReady)
@@ -2273,32 +2293,81 @@ bool StagePreUpscaleResult(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
         cfg.ColorResourceBarrier.has_value() ? cfg.ColorResourceBarrier.value() : 0,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
+    D3D12_RESOURCE_STATES colourState = colourArrival;
+    D3D12_RESOURCE_STATES preOutState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    const auto restoreStageStates = [&]() -> bool
+    {
+        bool ok = true;
+        if (preOutState != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE && preOut != nullptr)
+        {
+            if (Barrier(cmdList, preOut, preOutState,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                preOutState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            else
+                ok = false;
+        }
+        if (colourState != colourArrival)
+        {
+            if (Barrier(cmdList, colour, colourState, colourArrival))
+                colourState = colourArrival;
+            else
+                ok = false;
+        }
+        if (!discardOriginal())
+            ok = false;
+
+        if (!ok && preOut != nullptr && preOutState != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+        {
+            // A private staging surface can be retired when its state cannot be repaired. This is
+            // preferable to reusing it next frame with a guessed state.
+            ParkNrResource(g_nr.preOut);
+            g_nr.preWidth = 0;
+            g_nr.preHeight = 0;
+            g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
+        }
+        return ok;
+    };
+
     // EvaluateInternal restores Color to this state and leaves hdrCopy in UAV. preOut rests in NPSR
     // between frames, which is exactly the state the native and bridge upscalers expect for Color.
-    if (!Barrier(cmdList, colour, colourArrival, D3D12_RESOURCE_STATE_COPY_SOURCE) ||
-        !Barrier(cmdList, preOut, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                 D3D12_RESOURCE_STATE_COPY_DEST))
+    if (!Barrier(cmdList, colour, colourState, D3D12_RESOURCE_STATE_COPY_SOURCE))
     {
-        discardOriginal();
+        restoreStageStates();
         return false;
     }
+    colourState = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    if (!Barrier(cmdList, preOut, preOutState, D3D12_RESOURCE_STATE_COPY_DEST))
+    {
+        restoreStageStates();
+        return false;
+    }
+    preOutState = D3D12_RESOURCE_STATE_COPY_DEST;
     DlssNr::CopyActiveColor(cmdList, preOut, colour, *active);
-    if (!Barrier(cmdList, preOut, D3D12_RESOURCE_STATE_COPY_DEST,
-                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
-        !Barrier(cmdList, colour, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST))
+    if (!Barrier(cmdList, preOut, preOutState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
     {
-        discardOriginal();
+        restoreStageStates();
         return false;
     }
+    preOutState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    if (!Barrier(cmdList, colour, colourState, D3D12_RESOURCE_STATE_COPY_DEST))
+    {
+        restoreStageStates();
+        return false;
+    }
+    colourState = D3D12_RESOURCE_STATE_COPY_DEST;
 
     // Restore only the active rectangle. A dynamic-resolution Color allocation may contain stale
     // padding, and CopyResource would either reject the size or overwrite data the game did not render.
     DlssNr::CopyActiveColor(cmdList, colour, g_nr.preOriginal, *active);
-    if (!Barrier(cmdList, colour, D3D12_RESOURCE_STATE_COPY_DEST, colourArrival) ||
-        !Barrier(cmdList, g_nr.preOriginal, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+    if (!Barrier(cmdList, colour, colourState, colourArrival))
     {
-        discardOriginal();
+        restoreStageStates();
+        return false;
+    }
+    colourState = colourArrival;
+    if (!discardOriginal())
+    {
+        restoreStageStates();
         return false;
     }
     g_nr.preOriginalReady = false;
@@ -3401,10 +3470,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         if (!cropOk)
         {
             if (targetState == D3D12_RESOURCE_STATE_COPY_SOURCE)
-                TransitionTarget(outputArrival);
+            {
+                if (!TransitionTarget(outputArrival))
+                    LOG_ERROR("DLSS-NR could not restore the target after the pre-SR crop failed");
+            }
             if (activeCopyDest)
-                Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_COPY_DEST,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            {
+                if (!Barrier(cmdList, g_nr.activeColor, D3D12_RESOURCE_STATE_COPY_DEST,
+                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                {
+                    LOG_ERROR("DLSS-NR could not restore the active Color scratch after the crop failed");
+                    ParkNrResource(g_nr.activeColor);
+                }
+            }
             RestorePreOriginal();
             ReportSkipOnce("the pre-SR active Color crop could not be recorded");
             device->Release();
@@ -4590,7 +4668,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             }
         }
 
-        RestoreResolveScratch();
+        if (!RestoreResolveScratch())
+        {
+            result = NVSDK_NGX_Result_Fail;
+            LOG_ERROR("DLSS-NR could not restore resolve scratch states");
+        }
 
         // On-demand capture works in this path too: the staging copy still holds the frame as the
         // upscaler produced it, and the edited frame is the output itself. The write happens a few
@@ -4652,6 +4734,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         result = NVSDK_NGX_Result_Fail;
         LOG_ERROR("DLSS-NR could not restore the target Color resource state");
     }
+    if (!restoreGuides())
+    {
+        result = NVSDK_NGX_Result_Fail;
+        LOG_ERROR("DLSS-NR could not restore depth/motion guide states");
+    }
     if (result == NVSDK_NGX_Result_Success)
     {
         ++g_nr.successfulDispatches;
@@ -4699,15 +4786,6 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
     }
 
-    if (reduced && g_nr.colorSmall != nullptr)
-        Barrier(cmdList, g_nr.colorSmall, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-
-    // Leave the staging copy as the next frame expects to find it.
-    Barrier(cmdList, g_nr.colorCopy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-
-    restoreGuides();
     device->Release();
 }
 
@@ -4852,14 +4930,20 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     }
     if ((cfg.RestoreComputeSignature.value_or_default() || cfg.RestoreGraphicSignature.value_or_default()) &&
         !D3D12Hooks::CanRestoreRootSignature(cmdList))
+    {
+        g_nr.residualHistoryPrimed = false;
         return;
+    }
     ScopedNrStateEnvelope stateEnvelope(cmdList);
     const auto desc = output->GetDesc();
     const auto carrier = g_nr.residualComposed->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
         desc.Width != carrier.Width || desc.Height != carrier.Height || desc.Format != carrier.Format ||
         desc.DepthOrArraySize != 1 || desc.MipLevels != 1)
+    {
+        g_nr.residualHistoryPrimed = false;
         return;
+    }
     const auto arrival = SanitizedConfiguredState(
         "Output", cfg.OutputResourceBarrier.has_value(),
         cfg.OutputResourceBarrier.has_value() ? cfg.OutputResourceBarrier.value() : 0,

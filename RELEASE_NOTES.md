@@ -1,6 +1,11 @@
-# OptiScaler-dlssnr-mfg heokami-007 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-008 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-007)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-008)**! 🚀 🎮
+
+### 🧩 What's New in heokami-008:
+- **D3D12 command-list crash hardening**: DLSS-NR now tracks the active Color and private pre-SR result states while recording recovery copies, removes a duplicate NPSR-to-UAV transition, and retires private scratch resources when a repair barrier cannot be recorded.
+- **Failure propagation**: guide, resolve-scratch and residual-history recovery failures no longer get reported as a successful frame, preventing later dispatches from reusing an untrusted resource state.
+- **Package identity**: this build is versioned separately from heokami-007 so the fix can be tested without replacing the previous package.
 
 ### 🧩 What's New in heokami-007:
 - **DX12 startup crash hardening**: invalid descriptor/resource-state inputs are rejected before command recording, barrier failures no longer continue into unsafe copies, and extended root-state restoration skips unvalidated descriptor tables.
