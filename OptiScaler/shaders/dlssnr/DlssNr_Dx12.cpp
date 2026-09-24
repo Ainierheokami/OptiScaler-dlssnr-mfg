@@ -518,6 +518,7 @@ std::array<NrState, 3> g_nrIsolated;
 NrState* g_activeNr = &g_nrDefault;
 NrState* g_lastNr = &g_nrDefault;
 DlssNr::NrFeatureCreateClaim g_nrFeatureCreateClaim;
+DlssNr::NrEpochSchedule g_nrEpochSchedule;
 
 NrState& NrContextState(DlssNr::PipelineRuntimeContext context)
 {
@@ -2720,8 +2721,6 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         ReportSkipOnce("the upscaler could not restore state this frame");
         return;
     }
-    ScopedNrStateEnvelope stateEnvelope(cmdList);
-
     // A completed upscaler output normally arrives as a UAV. The pre-SR colour input instead arrives
     // readable. Track every transition so both paths return the resource exactly as their caller gave
     // it to us; a pre-SR resource without UAV support is written through a scratch-and-copy fallback.
@@ -2870,7 +2869,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     }
 
     if (cfg.DlssNrProxyProbe.value_or_default())
-        ProbeProxyDispatch(cmdList);
+    {
+        // The probe calls CreateFeature twice on the caller's command list. That is safe only on a
+        // command list owned exclusively by the probe; this path is normally the game's active list,
+        // where even a diagnostic probe can poison CommandList::Close with E_INVALIDARG. Keep the
+        // production path side-effect free and make the reason visible instead of risking startup.
+        static bool warnedProxyProbe = false;
+        if (!warnedProxyProbe)
+        {
+            warnedProxyProbe = true;
+            LOG_WARN("DLSS-NR proxy probe disabled on an active game command list; "
+                     "it would record extra CreateFeature calls before the real model");
+        }
+    }
 
     if (!EnsureForwarder() || !EnsureCapabilityParams(device))
     {
@@ -2983,6 +2994,58 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const auto activeContext = ActiveNrContext();
     const auto activePipeline = DlssNr::RuntimePipeline(cfg);
     const bool creationRequired = primaryNeedsCreate || extraNeedsCreate;
+    DlssNr::ObserveNrEpoch(g_nrEpochSchedule, frame.SubmissionEpoch);
+
+    // A previous invocation may have discovered that this context needed a rebuild only after another
+    // context had already evaluated in the same epoch. Its rebuild now has priority in the next epoch;
+    // let no other context record work before that deferred CreateFeature has happened.
+    if (g_nrEpochSchedule.deferredCreate &&
+        !DlssNr::PipelineUsesNrContext(activePipeline, g_nrEpochSchedule.deferredCreateContext) &&
+        g_nrEpochSchedule.deferredCreateContext != DlssNr::PipelineRuntimeContext::Shared)
+    {
+        DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
+    }
+
+    if (DlssNr::NrEpochBlocksWork(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext))
+    {
+        // The owner is allowed through only on the epoch after the deferral, and only if it still has
+        // work to create. A setting change can make the pending request stale; in that case release the
+        // latch rather than freezing all isolated contexts forever.
+        const bool ownerMayCreate =
+            DlssNr::NrEpochAllowsDeferredCreate(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext);
+        if (!ownerMayCreate || creationRequired)
+        {
+            static unsigned long long warnedEpoch = 0;
+            static DlssNr::PipelineRuntimeContext warnedContext =
+                DlssNr::PipelineRuntimeContext::Shared;
+            if (warnedEpoch != frame.SubmissionEpoch || warnedContext != activeContext)
+            {
+                warnedEpoch = frame.SubmissionEpoch;
+                warnedContext = activeContext;
+                LOG_WARN("DLSS-NR: deferring context {} in submission epoch {}; "
+                         "a previous epoch deferred feature creation for context {}",
+                         static_cast<unsigned int>(activeContext), frame.SubmissionEpoch,
+                         static_cast<unsigned int>(g_nrEpochSchedule.deferredCreateContext));
+            }
+            device->Release();
+            return;
+        }
+
+        DlssNr::ClearDeferredNrFeatureCreate(g_nrEpochSchedule);
+    }
+
+    // If any context has already evaluated in this epoch, a later context must not rebuild. The create
+    // is retried in the next epoch, before any context is allowed to evaluate there.
+    if (creationRequired &&
+        DlssNr::NrEpochEvaluationStarted(g_nrEpochSchedule, frame.SubmissionEpoch))
+    {
+        DlssNr::DeferNrFeatureCreate(g_nrEpochSchedule, frame.SubmissionEpoch, activeContext);
+        LOG_WARN("DLSS-NR: deferring feature creation for context {} until the next submission epoch; "
+                 "another context already evaluated in epoch {}",
+                 static_cast<unsigned int>(activeContext), frame.SubmissionEpoch);
+        device->Release();
+        return;
+    }
 
     // In a split pipeline the first context is normally called before the second one. If the second
     // context still needs its first feature, letting the first context evaluate now would put
@@ -3031,6 +3094,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         device->Release();
         return;
     }
+
+    // Do not create the state envelope until all feature-create/evaluate ordering gates have passed.
+    // Its destructor restores the game's root signature by recording D3D12 commands; doing that on a
+    // deferred call turns a logical no-op into extra command-list work and can reproduce E_INVALIDARG.
+    ScopedNrStateEnvelope stateEnvelope(cmdList);
 
     ReleaseSurfacesIfFormatChanged(desc.Format);
     if (tuningChanged)

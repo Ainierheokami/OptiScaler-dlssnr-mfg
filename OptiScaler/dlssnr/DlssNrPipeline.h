@@ -67,6 +67,78 @@ struct NrFeatureCreateClaim
     bool valid = false;
 };
 
+// The D3D12 bridge also has a stricter ordering rule than CreateFeature's submission claim alone
+// expresses: once any isolated context has recorded an EvaluateFeature in an epoch, a later context
+// must not record a rebuild in that same epoch. Keep the scheduler state small and D3D12-free so the
+// ordering contract can be regression-tested without loading the game runtime.
+struct NrEpochSchedule
+{
+    unsigned long long epoch = 0;
+    unsigned long long deferredCreateEpoch = 0;
+    PipelineRuntimeContext deferredCreateContext = PipelineRuntimeContext::Shared;
+    bool valid = false;
+    bool evaluationStarted = false;
+    bool deferredCreate = false;
+};
+
+inline void ObserveNrEpoch(NrEpochSchedule& schedule, unsigned long long epoch)
+{
+    if (!schedule.valid || schedule.epoch != epoch)
+    {
+        schedule.epoch = epoch;
+        schedule.valid = true;
+        schedule.evaluationStarted = false;
+    }
+}
+
+inline void MarkNrEvaluationStarted(NrEpochSchedule& schedule, unsigned long long epoch)
+{
+    ObserveNrEpoch(schedule, epoch);
+    schedule.evaluationStarted = true;
+}
+
+inline bool NrEpochEvaluationStarted(const NrEpochSchedule& schedule, unsigned long long epoch)
+{
+    return schedule.valid && schedule.epoch == epoch && schedule.evaluationStarted;
+}
+
+inline void DeferNrFeatureCreate(NrEpochSchedule& schedule, unsigned long long epoch,
+                                 PipelineRuntimeContext context)
+{
+    ObserveNrEpoch(schedule, epoch);
+    schedule.deferredCreate = true;
+    schedule.deferredCreateEpoch = epoch;
+    schedule.deferredCreateContext = context;
+}
+
+// A deferred create blocks the rest of the current epoch completely. On a later epoch only the
+// context that was deferred gets priority; all other contexts must wait until that feature exists.
+inline bool NrEpochBlocksWork(const NrEpochSchedule& schedule, unsigned long long epoch,
+                              PipelineRuntimeContext context)
+{
+    if (!schedule.deferredCreate)
+        return false;
+
+    if (schedule.deferredCreateEpoch == epoch)
+        return true;
+
+    return schedule.deferredCreateContext != context;
+}
+
+inline bool NrEpochAllowsDeferredCreate(const NrEpochSchedule& schedule, unsigned long long epoch,
+                                        PipelineRuntimeContext context)
+{
+    return schedule.deferredCreate && schedule.deferredCreateEpoch != epoch &&
+           schedule.deferredCreateContext == context;
+}
+
+inline void ClearDeferredNrFeatureCreate(NrEpochSchedule& schedule)
+{
+    schedule.deferredCreate = false;
+    schedule.deferredCreateEpoch = 0;
+    schedule.deferredCreateContext = PipelineRuntimeContext::Shared;
+}
+
 inline bool CanClaimNrFeatureCreate(NrFeatureCreateClaim& claim, uintptr_t commandList,
                                     unsigned long long epoch, PipelineRuntimeContext context)
 {
