@@ -443,6 +443,8 @@ class Config
     // The fraction of the frame's resolution the model works at. The frame itself is never reduced --
     // only the model's contribution is computed small and enlarged, so the picture underneath is
     // untouched whatever this is set to. 1.0 is full resolution and behaves exactly as before.
+    // When unset, DX12 keeps the established 1.0x pre-SR behaviour but uses about 0.67x after SR/RR,
+    // because that input is already display-sized. An explicit value always overrides that policy.
     CustomOptional<float> DlssNrWorkingScale { 1.0f };
 
     // Filter used for NR supersampling (working scale > 1): the model runs above native, and this is

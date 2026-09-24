@@ -2856,7 +2856,22 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // and working scale whichever upscaler seam delivered the frame; otherwise changing the visible
     // NR controls appears to do nothing whenever a game uses native Ray Reconstruction.
     float workScale = cfg.DlssNrWorkingScale.value_or_default();
-    if (!std::isfinite(workScale))
+    // After SR/RR the target is already display-sized. A full-resolution model pass is substantially
+    // more expensive on RTX 20/30 cards than the same implicit auto setting before SR. Keep an explicit
+    // user value authoritative, but make the genuinely automatic after-SR path use a conservative
+    // two-thirds model size. The game's frame and the final output remain full resolution.
+    const bool implicitAfterSrScale = !cfg.DlssNrWorkingScale.has_value() && !frame.BeforeUpscale;
+    if (implicitAfterSrScale)
+    {
+        workScale = 0.67f;
+        static bool reported = false;
+        if (!reported)
+        {
+            reported = true;
+            LOG_INFO("DLSS-NR: WorkingScale=auto after SR/RR; using 0.67x model resolution for performance");
+        }
+    }
+    else if (!std::isfinite(workScale))
         workScale = 1.0f;
     workScale = workScale < 0.25f ? 0.25f : (workScale > 2.0f ? 2.0f : workScale);
     const auto workWidth = (unsigned int) (width * workScale + 0.5f);
@@ -3574,8 +3589,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     g_nr.gamePreExposure = frame.PreExposure;
 
-    const bool automaticExposureSelected = whitePointSource == 2 ||
-                                           (automaticSelection && frame.ExposureTexture == nullptr);
+    // Automatic selection must not silently turn into a full-frame GPU meter when the game offers no
+    // exposure texture. That meter adds two compute passes and several barriers every frame, and its
+    // units are not guaranteed to match the game's HDR buffer. Source 2 remains an explicit opt-in.
+    const bool automaticExposureSelected = whitePointSource == 2;
     bool usingAutoExposure = false;
 
     // Same-frame automatic exposure: raw linear HDR -> 64x64 exact tile means -> 1x1 exposure.
@@ -3676,6 +3693,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     }
 
     uint32_t effectiveWhitePointSource = whitePointSource;
+    bool automaticWhitePointFallback = false;
     if (automaticSelection)
     {
         if (frame.ExposureTexture != nullptr)
@@ -3687,7 +3705,18 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                      cfg.DlssNrScanTrim.value_or_default()) > 0.0f)
             effectiveWhitePointSource = 3;
         else
+        {
             effectiveWhitePointSource = 0;
+            automaticWhitePointFallback = true;
+        }
+    }
+
+    static bool reportedAutomaticWhitePointFallback = false;
+    if (automaticWhitePointFallback != reportedAutomaticWhitePointFallback)
+    {
+        reportedAutomaticWhitePointFallback = automaticWhitePointFallback;
+        if (automaticWhitePointFallback)
+            LOG_INFO("DLSS-NR auto white point unavailable; using manual paper white without a GPU meter");
     }
 
     float whitePoint = frame.WhitePointOverride > 0.0f
