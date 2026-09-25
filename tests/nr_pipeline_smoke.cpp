@@ -26,6 +26,13 @@ int main()
               WorkingExtent(1080u, 0.67f) == 724u,
           "explicit reduced working scale remains available");
 
+    const auto compact = ParsePipeline("NR1,SR,NR2,FG");
+    Check(compact.valid, "the persisted compact split pipeline parses");
+    Check(compact.beforeSr == 1 && compact.betweenSrFg == 1 && compact.afterFg == 0,
+          "the persisted compact split pipeline keeps both stage counts");
+    Check(compact.requiresStageIsolation && compact.runtimeSupported,
+          "the persisted compact split pipeline requires isolated runtime contexts");
+
     const auto split = ParsePipeline("NR -> SR/RR -> NR -> FG");
     Check(split.valid, "dynamic split pipeline parses");
     Check(split.beforeSr == 1 && split.betweenSrFg == 1 && split.afterFg == 0,
