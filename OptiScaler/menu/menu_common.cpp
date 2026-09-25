@@ -6251,6 +6251,69 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
     }
 }
 
+void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
+{
+    auto config = ctx.config;
+
+    ImGui::Spacing();
+    if (auto ch = ScopedCollapsingHeader("FX (Final Filter)"); ch.IsHeaderOpen())
+    {
+        ScopedIndent indent {};
+        ImGui::Spacing();
+
+        bool enabled = config->FxEnabled.value_or_default();
+        if (ImGui::Checkbox(MENU_AUTO("Enabled"), &enabled))
+            config->FxEnabled = enabled;
+        ShowHelpMarker("Runs after FG or finished-picture NR and before the overlay. Disabled by default.");
+
+        ImGui::BeginDisabled(!enabled);
+
+        auto slider = [](const char* label, CustomOptional<float>& setting, float minimum, float maximum,
+                         const char* format = "%.2f") {
+            float value = setting.value_or_default();
+            if (ImGui::SliderFloat(MENU_AUTO(label), &value, minimum, maximum, format))
+                setting = value;
+        };
+
+        slider("Intensity", config->FxIntensity, 0.0f, 1.0f);
+
+        ImGui::SeparatorText(MENU_AUTO("Light and Contrast"));
+        slider("Brightness", config->FxBrightness, -1.0f, 1.0f);
+        slider("Exposure", config->FxExposure, -4.0f, 4.0f);
+        slider("Contrast", config->FxContrast, -1.0f, 1.0f);
+        slider("Shadows", config->FxShadows, -1.0f, 1.0f);
+        slider("Midtones", config->FxMidtones, -1.0f, 1.0f);
+        slider("Highlights", config->FxHighlights, -1.0f, 1.0f);
+        slider("Whites", config->FxWhites, -1.0f, 1.0f);
+        slider("Blacks", config->FxBlacks, -1.0f, 1.0f);
+
+        ImGui::SeparatorText(MENU_AUTO("Color and White Balance"));
+        slider("Saturation", config->FxSaturation, -1.0f, 1.0f);
+        slider("Hue Shift", config->FxHueShift, -180.0f, 180.0f, "%.0f deg");
+        slider("Temperature", config->FxTemperature, -1.0f, 1.0f);
+        slider("Tint", config->FxTint, -1.0f, 1.0f);
+        slider("Vibrance", config->FxVibrance, -1.0f, 1.0f);
+
+        ImGui::SeparatorText(MENU_AUTO("Detail and Texture"));
+        slider("Clarity", config->FxClarity, 0.0f, 1.0f);
+        slider("Texture", config->FxTexture, -1.0f, 1.0f);
+        slider("Dehaze", config->FxDehaze, -1.0f, 1.0f);
+        slider("Sharpen", config->FxSharpen, 0.0f, 1.0f);
+        slider("Denoise", config->FxDenoise, 0.0f, 1.0f);
+
+        ImGui::SeparatorText(MENU_AUTO("Lens and Film"));
+        slider("Vignette", config->FxVignette, -1.0f, 1.0f);
+        slider("Blur", config->FxBlur, 0.0f, 1.0f);
+        slider("Bloom", config->FxBloom, 0.0f, 1.0f);
+        slider("Chromatic Aberration", config->FxChromaticAberration, 0.0f, 1.0f);
+        slider("Film Grain", config->FxFilmGrain, 0.0f, 1.0f);
+
+        ImGui::EndDisabled();
+
+        ImGui::TextDisabled(MENU_AUTO("Curves, HSL and LUT are not implemented in this build."));
+    }
+}
+
 void MenuCommon::RenderMagnifierSettings(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -7528,6 +7591,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         // Right column: image quality, initialization, advanced options, appearance, overlay and input settings.
         RenderActiveImageSettings(ctx);
+        RenderFxSettings(ctx);
         RenderMagnifierSettings(ctx);
         RenderQuirksSettings(ctx);
         RenderAdvancedSettings(ctx);

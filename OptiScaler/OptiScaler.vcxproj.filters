@@ -29,6 +29,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="fx\Fx.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\fx\precompile\FX_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Config.h">
       <Filter>Config</Filter>
     </ClInclude>
@@ -1394,6 +1400,9 @@
     <ClCompile Include="shaders\rcas\RCAS_Common.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="fx\Fx.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="hooks\Amdxc64_Hooks.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1510,6 +1519,8 @@
     <None Include="Source.def">
       <Filter>Source Files</Filter>
     </None>
+    <None Include="shaders\fx\precompile\FX.hlsl" />
+    <None Include="shaders\fx\precompile\FX_Shader.cso" />
     <None Include="shaders\magnifier\precompile\Magnifier_Shader_Vk.spv" />
   </ItemGroup>
 </Project>

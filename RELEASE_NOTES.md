@@ -1,8 +1,12 @@
-# OptiScaler-dlssnr-mfg heokami-012 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-013 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-012)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-013)**! 🚀 🎮
 
-### 🧩 What's New in heokami-012:
+### 🧩 What's New in heokami-013:
+- **Optional FX final filter**: adds a DX12-only post-processing pass after FG or finished-picture NR and before the overlay, with brightness, exposure, contrast, color, tone, detail, denoise, blur, bloom, vignette, chromatic aberration and film-grain controls.
+- **Safe default**: `FX.Enabled=auto` resolves to disabled, so existing profiles and the default startup path do not record any additional command lists. Unsupported formats, interop/DXVK paths and non-direct queues are skipped.
+- **Scope**: curves, HSL and LUT resources are intentionally not implemented in this build; the new effects are lightweight display-space approximations and use no new third-party code.
+
 - **Evaluation-aware rebuild barrier**: in `NR1 -> SR/RR -> NR2 -> FG`, a context that discovers a resolution, placement or tuning rebuild after another isolated context has already evaluated now defers `CreateFeature` to the next submission epoch. The deferred context gets creation priority first; the other context cannot evaluate until that create has safely crossed a submission boundary.
 - **Command-list early-exit hardening**: ordering gates now return before creating the root-state envelope, so a skipped call cannot append restore commands to the game's D3D12 list. The active-list proxy probe is also disabled because its diagnostic extra `CreateFeature` calls could trigger the same Unreal RHI `CommandList->Close()` `E_INVALIDARG` failure.
 - **Regression coverage**: the NR pipeline smoke test now covers same-epoch evaluation deferral, owner-first retry, release of the latch, and rebuilds discovered after evaluation.
