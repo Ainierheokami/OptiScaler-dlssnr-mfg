@@ -10,6 +10,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -599,7 +600,7 @@ bool UpdateConstants(Slot& slot, const FxConstants& constants)
     return true;
 }
 
-FxConstants ReadConstants(UINT width, UINT height, UINT64 frame)
+FxConstants ReadConstants(UINT width, UINT height, UINT64 frame, bool historyValid)
 {
     const auto* config = Config::Instance();
     FxConstants constants {};
@@ -632,13 +633,21 @@ FxConstants ReadConstants(UINT width, UINT height, UINT64 frame)
     constants.Bloom = config->FxBloom.value_or_default();
     constants.Denoise = config->FxDenoise.value_or_default();
     constants.FrameSeed = static_cast<float>(frame & 0x00ffffffu);
+    constants.TemporalSmoothing = std::clamp(config->FxTemporalSmoothing.value_or_default(), 0.0f, 0.90f);
+    constants.HistoryValid = historyValid && constants.TemporalSmoothing > 0.0001f ? 1.0f : 0.0f;
     return constants;
 }
 
 void RecordAndSubmit(Runtime& runtime, Slot& slot, ID3D12Resource* backBuffer,
                      ID3D12CommandQueue* queue, UINT width, UINT height)
 {
-    const FxConstants constants = ReadConstants(width, height, ++runtime.frameCounter);
+    const bool historyAvailable = runtime.history != nullptr;
+    const FxConstants constants = ReadConstants(width, height, ++runtime.frameCounter,
+                                                 runtime.historyValid && historyAvailable);
+    const bool useHistory = historyAvailable && constants.TemporalSmoothing > 0.0001f;
+    if (!useHistory)
+        runtime.historyValid = false;
+
     if (!UpdateConstants(slot, constants))
     {
         LOG_ERROR("FX: constant buffer Map failed; command list discarded");
@@ -654,6 +663,9 @@ void RecordAndSubmit(Runtime& runtime, Slot& slot, ID3D12Resource* backBuffer,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     Transition(commands, backBuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
     Transition(commands, slot.output.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (useHistory)
+        Transition(commands, runtime.history.Get(), D3D12_RESOURCE_STATE_COMMON,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
     ID3D12DescriptorHeap* descriptorHeaps[] = { slot.descriptors.Get() };
     commands->SetDescriptorHeaps(_countof(descriptorHeaps), descriptorHeaps);
@@ -665,12 +677,20 @@ void RecordAndSubmit(Runtime& runtime, Slot& slot, ID3D12Resource* backBuffer,
 
     Transition(commands, slot.output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (useHistory)
+        Transition(commands, runtime.history.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_COPY_DEST);
     Transition(commands, backBuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
     commands->CopyResource(backBuffer, slot.output.Get());
+    if (useHistory)
+        commands->CopyResource(runtime.history.Get(), slot.output.Get());
     Transition(commands, backBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
     Transition(commands, slot.output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
     Transition(commands, slot.input.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                D3D12_RESOURCE_STATE_COMMON);
+    if (useHistory)
+        Transition(commands, runtime.history.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_COMMON);
 
     HRESULT result = commands->Close();
     if (FAILED(result))
@@ -701,13 +721,14 @@ void RecordAndSubmit(Runtime& runtime, Slot& slot, ID3D12Resource* backBuffer,
         return;
     }
 
+    runtime.historyValid = useHistory;
     SetStatus(runtime, "Applying FX after frame generation / finished-picture processing.");
 }
 }
 
 void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
 {
-    if (!HasEffectSettings() || swapchain == nullptr || queue == nullptr ||
+    if (swapchain == nullptr || queue == nullptr ||
         State::Instance().swapchainApi != DX12 ||
         State::Instance().swapchainInteropApi != SwapchainInteropApi::None ||
         IdentifyGpu::getPrimaryGpu().usesDxvk || State::Instance().isShuttingDown)
@@ -715,6 +736,14 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
 
     std::lock_guard<std::mutex> lock(GetRuntime().mutex);
     Runtime& runtime = GetRuntime();
+    if (!HasEffectSettings())
+    {
+        // Do not let a history from a previous FX session bleed into the first frame after the
+        // user re-enables the filter or changes all controls back above zero.
+        runtime.historyValid = false;
+        return;
+    }
+
     if (runtime.disabled)
         return;
 
@@ -775,6 +804,9 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
         SetStatus(runtime, "The current backbuffer format has no typed UAV support; FX skipped.");
         return;
     }
+
+    if (!EnsureHistory(runtime, device.Get(), sourceDescription, viewFormat))
+        return;
 
     Slot* slot = AcquireSlot(runtime, device.Get(), sourceDescription, viewFormat);
     if (slot == nullptr)

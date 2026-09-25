@@ -30,12 +30,15 @@ cbuffer FxCB : register(b0)
     float Bloom;
     float Denoise;
     float FrameSeed;
+    float TemporalSmoothing;
+    float HistoryValid;
 
     float2 InvResolution;
     float2 Padding;
 };
 
 Texture2D<float4> InTexture : register(t0);
+Texture2D<float4> HistoryTexture : register(t1);
 RWTexture2D<float4> OutTexture : register(u0);
 
 float3 LoadRgb(int2 pixel, int2 maxPixel)
@@ -194,6 +197,13 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     float effectStrength = saturate(Intensity);
-    color = lerp(original.rgb, color, effectStrength);
-    OutTexture[pixel] = float4(color, original.a);
+    float3 filtered = lerp(original.rgb, color, effectStrength);
+
+    if (HistoryValid > 0.5 && TemporalSmoothing > 0.0001)
+    {
+        float3 history = HistoryTexture.Load(int3(current, 0)).rgb;
+        filtered = lerp(filtered, history, saturate(TemporalSmoothing));
+    }
+
+    OutTexture[pixel] = float4(filtered, original.a);
 }
