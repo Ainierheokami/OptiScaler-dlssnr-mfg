@@ -18,7 +18,9 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace capture
@@ -38,7 +40,8 @@ enum class RecordResult
 {
     Ignored,
     Captured,
-    DescriptorMismatch
+    DescriptorMismatch,
+    InvalidCandidate
 };
 
 // Captures a run of consecutive frames of two images at once.
@@ -54,6 +57,9 @@ class FrameCapture
         wanted_ = frames > kMaxFrames ? kMaxFrames : frames;
         captured_ = 0;
         descriptorMismatchReported_ = false;
+        failureReason_.clear();
+        beforeDesc_ = {};
+        afterDesc_ = {};
         active_ = wanted_ > 0;
     }
 
@@ -61,28 +67,42 @@ class FrameCapture
     unsigned int progress() const { return captured_; }
     const D3D12_RESOURCE_DESC& capturedBeforeDesc() const { return beforeDesc_; }
     const D3D12_RESOURCE_DESC& capturedAfterDesc() const { return afterDesc_; }
+    const char* failureReason() const { return failureReason_.c_str(); }
 
     // Records copies of both images for this frame. Both must be in the state given.
+    // No D3D12 command is recorded until both candidates and both readback footprints have been
+    // validated. Capture is diagnostic-only: an invalid candidate disables capture for this session,
+    // but never changes the NR render path.
     RecordResult record(ID3D12GraphicsCommandList* cmd, ID3D12Device* device, ID3D12Resource* before,
                         D3D12_RESOURCE_STATES beforeState, ID3D12Resource* after,
                         D3D12_RESOURCE_STATES afterState)
     {
-        if (!active_ || before == nullptr || after == nullptr)
+        if (!active_)
             return RecordResult::Ignored;
 
+        if (cmd == nullptr || device == nullptr || before == nullptr || after == nullptr)
+            return disable("the command list, device, or capture resource is null");
+
         // Recording stops the moment the run is complete, and does not resume until write() has
-        // released everything.
-        //
-        // ready_ is set here but acted on eight frames later, because the caller has to let the GPU
-        // finish with these copies before mapping them. Without this guard those eight frames each
-        // recorded another one: captured_ walked past the end of a vector sized to exactly wanted_,
-        // and the garbage read back as a Shot had its pointer handed to CopyTextureRegion. The device
-        // was removed and the game went down with nothing in the log -- every single time anyone
-        // pressed the button.
+        // released everything. ready_ is acted on several frames later because the caller has to let
+        // the GPU finish with these copies before mapping them.
         if (ready_ || captured_ >= wanted_)
             return RecordResult::Ignored;
 
-        if (!beforeShots_.empty() && !matchesCopyShape(before, after))
+        if (!validState(beforeState) || !validState(afterState))
+            return disable("the capture resource state contains unsupported D3D12 state bits");
+
+        CopyPlan beforePlan = {};
+        CopyPlan afterPlan = {};
+        const char* reason = nullptr;
+        if (!buildPlan(device, before, beforePlan, reason) ||
+            !buildPlan(device, after, afterPlan, reason))
+        {
+            return disable(reason);
+        }
+
+        if (!beforeShots_.empty() &&
+            (!sameCopyShape(beforeDesc_, beforePlan.desc) || !sameCopyShape(afterDesc_, afterPlan.desc)))
         {
             // The same command list can contain NR passes at different resolutions (for example,
             // pre-SR and post-SR). A placed footprint is tied to the descriptor used to create it;
@@ -96,22 +116,28 @@ class FrameCapture
             return RecordResult::Ignored;
         }
 
-        if (!ensure(device, before, after))
-        {
-            active_ = false;
-            return RecordResult::Ignored;
-        }
+        if (!ensure(device, beforePlan, afterPlan))
+            return disable(failureReason_.empty() ? "readback allocation failed" : failureReason_.c_str());
 
         // ensure() sizes the vectors to wanted_. Belt and braces: an index into them is never taken
         // on trust again.
         if (captured_ >= beforeShots_.size() || captured_ >= afterShots_.size())
+            return disable("the capture readback slot is out of range");
+
+        // Validate the actual readback resources immediately before the first command. This also
+        // protects against a partially-created vector or a buffer whose footprint does not cover the
+        // complete source subresource.
+        if (!fitsShot(beforePlan, beforeShots_[captured_]) ||
+            !fitsShot(afterPlan, afterShots_[captured_]))
         {
-            ready_ = true;
-            return RecordResult::Ignored;
+            return disable("the readback buffer does not cover the complete texture footprint");
         }
 
-        copy(cmd, before, beforeState, beforeShots_[captured_]);
-        copy(cmd, after, afterState, afterShots_[captured_]);
+        if (!copy(cmd, before, beforeState, beforeShots_[captured_]) ||
+            !copy(cmd, after, afterState, afterShots_[captured_]))
+        {
+            return disable("the capture copy could not be validated");
+        }
         ++captured_;
 
         if (captured_ >= wanted_)
@@ -136,8 +162,6 @@ class FrameCapture
         {
             const unsigned int frames = wanted_;
             release();
-            ready_ = false;
-            active_ = false;
             request(frames);
             return {};
         }
@@ -158,102 +182,293 @@ class FrameCapture
 
     void release()
     {
-        for (auto& s : beforeShots_)
-            if (s.readback != nullptr)
-                s.readback->Release();
-
-        for (auto& s : afterShots_)
-            if (s.readback != nullptr)
-                s.readback->Release();
-
-        beforeShots_.clear();
-        afterShots_.clear();
+        releaseShots(beforeShots_);
+        releaseShots(afterShots_);
         active_ = false;
         ready_ = false;
         captured_ = 0;
+        wanted_ = 0;
+        beforeDesc_ = {};
+        afterDesc_ = {};
         descriptorMismatchReported_ = false;
+        failureReason_.clear();
     }
 
   private:
+    struct CopyPlan
+    {
+        D3D12_RESOURCE_DESC desc = {};
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout = {};
+        unsigned int numRows = 0;
+        unsigned long long rowBytes = 0;
+        unsigned long long bytes = 0;
+    };
+
+    static bool validState(D3D12_RESOURCE_STATES state)
+    {
+        constexpr unsigned int knownStates =
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_INDEX_BUFFER) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_RENDER_TARGET) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_UNORDERED_ACCESS) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_DEPTH_WRITE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_DEPTH_READ) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_STREAM_OUT) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_COPY_DEST) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_COPY_SOURCE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_RESOLVE_DEST) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_RESOLVE_SOURCE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE) |
+            static_cast<unsigned int>(D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE);
+        return (static_cast<unsigned int>(state) & ~knownStates) == 0;
+    }
+
+    static bool isDepthOrStencil(DXGI_FORMAT f)
+    {
+        switch (f)
+        {
+        case DXGI_FORMAT_D16_UNORM:
+        case DXGI_FORMAT_D24_UNORM_S8_UINT:
+        case DXGI_FORMAT_D32_FLOAT:
+        case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        case DXGI_FORMAT_R24G8_TYPELESS:
+        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+        case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+        case DXGI_FORMAT_R32G8X24_TYPELESS:
+        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+        case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    static bool isPlanar(DXGI_FORMAT f)
+    {
+        switch (f)
+        {
+        case DXGI_FORMAT_NV12:
+        case DXGI_FORMAT_P010:
+        case DXGI_FORMAT_P016:
+        case DXGI_FORMAT_420_OPAQUE:
+        case DXGI_FORMAT_NV11:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    static bool isTypeless(DXGI_FORMAT f)
+    {
+        switch (f)
+        {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+        case DXGI_FORMAT_R32G32B32_TYPELESS:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        case DXGI_FORMAT_R32G32_TYPELESS:
+        case DXGI_FORMAT_R32G8X24_TYPELESS:
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        case DXGI_FORMAT_R16G16_TYPELESS:
+        case DXGI_FORMAT_R32_TYPELESS:
+        case DXGI_FORMAT_R8G8_TYPELESS:
+        case DXGI_FORMAT_R16_TYPELESS:
+        case DXGI_FORMAT_R8_TYPELESS:
+        case DXGI_FORMAT_R24G8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     static bool sameCopyShape(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
     {
-        return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height &&
-               a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
-               a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count &&
-               a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout;
+        return a.Dimension == b.Dimension && a.Alignment == b.Alignment && a.Width == b.Width &&
+               a.Height == b.Height && a.DepthOrArraySize == b.DepthOrArraySize &&
+               a.MipLevels == b.MipLevels && a.Format == b.Format &&
+               a.SampleDesc.Count == b.SampleDesc.Count &&
+               a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout &&
+               a.Flags == b.Flags;
     }
 
-    bool matchesCopyShape(ID3D12Resource* before, ID3D12Resource* after) const
+    static bool sameFootprint(const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& a,
+                              const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& b)
     {
-        D3D12_RESOURCE_DESC beforeDesc = before->GetDesc();
-        D3D12_RESOURCE_DESC afterDesc = after->GetDesc();
-        beforeDesc.Format = TypedForCopy(beforeDesc.Format);
-        afterDesc.Format = TypedForCopy(afterDesc.Format);
-        return sameCopyShape(beforeDesc_, beforeDesc) && sameCopyShape(afterDesc_, afterDesc);
+        return a.Offset == b.Offset && a.Footprint.Format == b.Footprint.Format &&
+               a.Footprint.Width == b.Footprint.Width && a.Footprint.Height == b.Footprint.Height &&
+               a.Footprint.Depth == b.Footprint.Depth && a.Footprint.RowPitch == b.Footprint.RowPitch;
     }
 
-    bool ensure(ID3D12Device* device, ID3D12Resource* before, ID3D12Resource* after)
+    static void releaseShots(std::vector<Shot>& shots)
+    {
+        for (auto& shot : shots)
+        {
+            if (shot.readback != nullptr)
+                shot.readback->Release();
+            shot.readback = nullptr;
+        }
+        shots.clear();
+    }
+
+    static bool buildPlan(ID3D12Device* device, ID3D12Resource* resource, CopyPlan& plan,
+                          const char*& reason)
+    {
+        if (device == nullptr || resource == nullptr)
+        {
+            reason = "the capture device or resource is null";
+            return false;
+        }
+
+        const D3D12_RESOURCE_DESC source = resource->GetDesc();
+        if (source.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+        {
+            reason = "the capture resource is not a 2D texture";
+            return false;
+        }
+        if (source.Width == 0 || source.Height == 0)
+        {
+            reason = "the capture resource has zero dimensions";
+            return false;
+        }
+        if (source.DepthOrArraySize != 1 || source.MipLevels != 1)
+        {
+            reason = "the capture resource is an array or has multiple mip levels";
+            return false;
+        }
+        if (source.SampleDesc.Count != 1 || source.SampleDesc.Quality != 0)
+        {
+            reason = "multisample capture resources are not supported";
+            return false;
+        }
+        if ((source.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) != 0)
+        {
+            reason = "depth/stencil capture resources are not supported";
+            return false;
+        }
+        if (source.Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN)
+        {
+            reason = "the capture resource uses an unsupported texture layout";
+            return false;
+        }
+
+        const DXGI_FORMAT copyFormat = TypedForCopy(source.Format);
+        if (copyFormat == DXGI_FORMAT_UNKNOWN || isDepthOrStencil(source.Format) ||
+            isDepthOrStencil(copyFormat) || isPlanar(source.Format) || isPlanar(copyFormat) ||
+            (isTypeless(source.Format) && copyFormat == source.Format))
+        {
+            reason = "the capture resource format cannot be copied safely";
+            return false;
+        }
+
+        D3D12_RESOURCE_DESC typed = source;
+        typed.Format = copyFormat;
+
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout = {};
+        unsigned int numRows = 0;
+        unsigned long long rowBytes = 0;
+        unsigned long long total = 0;
+        device->GetCopyableFootprints(&typed, 0, 1, 0, &layout, &numRows, &rowBytes, &total);
+
+        if (total == 0 || numRows == 0 || rowBytes == 0 || layout.Footprint.Depth != 1 ||
+            layout.Footprint.RowPitch == 0 || layout.Footprint.RowPitch < rowBytes)
+        {
+            reason = "D3D12 returned an invalid texture footprint";
+            return false;
+        }
+
+        const unsigned long long rowPitch = layout.Footprint.RowPitch;
+        if (rowPitch > std::numeric_limits<unsigned long long>::max() / numRows)
+        {
+            reason = "the texture footprint size overflowed";
+            return false;
+        }
+        const unsigned long long footprintBytes = rowPitch * numRows;
+        if (layout.Offset > std::numeric_limits<unsigned long long>::max() - footprintBytes ||
+            layout.Offset + footprintBytes > total ||
+            total > static_cast<unsigned long long>(std::numeric_limits<SIZE_T>::max()))
+        {
+            reason = "the readback footprint is not covered by its allocation";
+            return false;
+        }
+
+        plan.desc = typed;
+        plan.layout = layout;
+        plan.numRows = numRows;
+        plan.rowBytes = rowBytes;
+        plan.bytes = total;
+        reason = nullptr;
+        return true;
+    }
+
+    static bool fitsShot(const CopyPlan& plan, const Shot& shot)
+    {
+        if (shot.readback == nullptr || shot.bytes < plan.bytes || !sameFootprint(shot.layout, plan.layout))
+            return false;
+
+        const D3D12_RESOURCE_DESC desc = shot.readback->GetDesc();
+        return desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && desc.Width >= plan.bytes &&
+               desc.Height == 1 && desc.DepthOrArraySize == 1 && desc.MipLevels == 1 &&
+               desc.Format == DXGI_FORMAT_UNKNOWN && desc.SampleDesc.Count == 1 &&
+               desc.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    }
+
+    bool ensure(ID3D12Device* device, const CopyPlan& beforePlan, const CopyPlan& afterPlan)
     {
         if (!beforeShots_.empty())
             return true;
 
-        beforeShots_.resize(wanted_);
-        afterShots_.resize(wanted_);
-        beforeDesc_ = before->GetDesc();
-        afterDesc_ = after->GetDesc();
-        beforeDesc_.Format = TypedForCopy(beforeDesc_.Format);
-        afterDesc_.Format = TypedForCopy(afterDesc_.Format);
-
-        for (unsigned int i = 0; i < wanted_; ++i)
+        std::vector<Shot> beforeShots;
+        std::vector<Shot> afterShots;
+        try
         {
-            if (!alloc(device, beforeDesc_, beforeShots_[i]) || !alloc(device, afterDesc_, afterShots_[i]))
-                return false;
+            beforeShots.resize(wanted_);
+            afterShots.resize(wanted_);
+        }
+        catch (...)
+        {
+            failureReason_ = "the capture readback vectors could not be allocated";
+            return false;
         }
 
+        const char* reason = nullptr;
+        for (unsigned int i = 0; i < wanted_; ++i)
+        {
+            if (!alloc(device, beforePlan, beforeShots[i], reason) ||
+                !alloc(device, afterPlan, afterShots[i], reason))
+            {
+                releaseShots(beforeShots);
+                releaseShots(afterShots);
+                failureReason_ = reason != nullptr ? reason : "a capture readback buffer could not be allocated";
+                return false;
+            }
+        }
+
+        beforeDesc_ = beforePlan.desc;
+        afterDesc_ = afterPlan.desc;
+        beforeShots_ = std::move(beforeShots);
+        afterShots_ = std::move(afterShots);
         return true;
     }
 
-    // A copy needs a fully typed format, and the buffer the upscaler writes is occasionally declared
-    // typeless. A placed footprint carrying a typeless format makes CopyTextureRegion invalid, and an
-    // invalid copy removes the device -- which is what capturing did: it crashed the game every time
-    // the output happened to be one of these.
-    static DXGI_FORMAT TypedForCopy(DXGI_FORMAT f)
+    static bool alloc(ID3D12Device* device, const CopyPlan& plan, Shot& shot, const char*& reason)
     {
-        switch (f)
+        if (device == nullptr || plan.bytes == 0)
         {
-        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
-            return DXGI_FORMAT_R16G16B16A16_FLOAT;
-        case DXGI_FORMAT_R32G32B32A32_TYPELESS:
-            return DXGI_FORMAT_R32G32B32A32_FLOAT;
-        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
-            return DXGI_FORMAT_R10G10B10A2_UNORM;
-        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
-            return DXGI_FORMAT_R8G8B8A8_UNORM;
-        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
-            return DXGI_FORMAT_B8G8R8A8_UNORM;
-        default:
-            return f;
-        }
-    }
-
-    static bool alloc(ID3D12Device* device, const D3D12_RESOURCE_DESC& desc, Shot& shot)
-    {
-        D3D12_RESOURCE_DESC typed = desc;
-        typed.Format = TypedForCopy(desc.Format);
-
-        unsigned long long total = 0;
-        device->GetCopyableFootprints(&typed, 0, 1, 0, &shot.layout, nullptr, nullptr, &total);
-        shot.bytes = total;
-
-        if (total == 0)
+            reason = "the capture readback allocation has no device or size";
             return false;
+        }
 
         D3D12_HEAP_PROPERTIES heap = {};
         heap.Type = D3D12_HEAP_TYPE_READBACK;
 
         D3D12_RESOURCE_DESC buf = {};
         buf.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        buf.Width = total;
+        buf.Width = plan.bytes;
         buf.Height = 1;
         buf.DepthOrArraySize = 1;
         buf.MipLevels = 1;
@@ -261,16 +476,59 @@ class FrameCapture
         buf.SampleDesc.Count = 1;
         buf.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
-        return SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buf,
-                                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                         IID_PPV_ARGS(&shot.readback)));
+        const HRESULT result = device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &buf, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+            IID_PPV_ARGS(&shot.readback));
+        if (FAILED(result) || shot.readback == nullptr)
+        {
+            reason = "D3D12 could not allocate the capture readback buffer";
+            shot.readback = nullptr;
+            return false;
+        }
+
+        shot.layout = plan.layout;
+        shot.bytes = plan.bytes;
+        return true;
     }
 
-    static void copy(ID3D12GraphicsCommandList* cmd, ID3D12Resource* src, D3D12_RESOURCE_STATES state,
-                     Shot& shot)
+    static DXGI_FORMAT TypedForCopy(DXGI_FORMAT f)
     {
-        if (shot.readback == nullptr)
-            return;
+        switch (f)
+        {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+            return DXGI_FORMAT_R32G32B32A32_FLOAT;
+        case DXGI_FORMAT_R32G32B32_TYPELESS:
+            return DXGI_FORMAT_R32G32B32_FLOAT;
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+            return DXGI_FORMAT_R16G16B16A16_FLOAT;
+        case DXGI_FORMAT_R32G32_TYPELESS:
+            return DXGI_FORMAT_R32G32_FLOAT;
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+            return DXGI_FORMAT_R10G10B10A2_UNORM;
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+            return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case DXGI_FORMAT_R16G16_TYPELESS:
+            return DXGI_FORMAT_R16G16_FLOAT;
+        case DXGI_FORMAT_R32_TYPELESS:
+            return DXGI_FORMAT_R32_FLOAT;
+        case DXGI_FORMAT_R8G8_TYPELESS:
+            return DXGI_FORMAT_R8G8_UNORM;
+        case DXGI_FORMAT_R8_TYPELESS:
+            return DXGI_FORMAT_R8_UNORM;
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+            return DXGI_FORMAT_B8G8R8A8_UNORM;
+        case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+            return DXGI_FORMAT_B8G8R8X8_UNORM;
+        default:
+            return f;
+        }
+    }
+
+    static bool copy(ID3D12GraphicsCommandList* cmd, ID3D12Resource* src, D3D12_RESOURCE_STATES state,
+                     const Shot& shot)
+    {
+        if (cmd == nullptr || src == nullptr || shot.readback == nullptr || shot.bytes == 0)
+            return false;
 
         D3D12_RESOURCE_BARRIER b = {};
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -302,6 +560,21 @@ class FrameCapture
             b.Transition.StateAfter = state;
             cmd->ResourceBarrier(1, &b);
         }
+        return true;
+    }
+
+    RecordResult disable(const char* reason)
+    {
+        const std::string message = reason != nullptr ? reason : "the capture candidate is invalid";
+        releaseShots(beforeShots_);
+        releaseShots(afterShots_);
+        active_ = false;
+        ready_ = false;
+        captured_ = 0;
+        wanted_ = 0;
+        descriptorMismatchReported_ = false;
+        failureReason_ = message;
+        return RecordResult::InvalidCandidate;
     }
 
     // Mean byte value across the image, sampled sparsely. Correct for 8-bit and 10-bit surfaces;
@@ -387,5 +660,6 @@ class FrameCapture
     bool active_ = false;
     bool ready_ = false;
     bool descriptorMismatchReported_ = false;
+    std::string failureReason_;
 };
 } // namespace capture
