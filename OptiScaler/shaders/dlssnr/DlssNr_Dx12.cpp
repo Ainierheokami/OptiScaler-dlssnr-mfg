@@ -4941,9 +4941,25 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         // own.
         if (result == NVSDK_NGX_Result_Success && g_capture.isActive())
         {
-            g_capture.record(cmdList, device, g_nr.colorCopy,
-                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, target,
-                             targetState);
+            const auto captureResult =
+                g_capture.record(cmdList, device, g_nr.colorCopy,
+                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, target, targetState);
+
+            if (captureResult == capture::RecordResult::DescriptorMismatch)
+            {
+                const auto currentBefore = g_nr.colorCopy->GetDesc();
+                const auto currentAfter = target->GetDesc();
+                LOG_WARN(
+                    "DLSS-NR capture skipped a pass with a different resource shape; retaining the existing "
+                    "footprint (before {}x{} fmt {}, after {}x{} fmt {}) while current is (before {}x{} fmt {}, "
+                    "after {}x{} fmt {})",
+                    (unsigned long long) g_capture.capturedBeforeDesc().Width,
+                    g_capture.capturedBeforeDesc().Height, (int) g_capture.capturedBeforeDesc().Format,
+                    (unsigned long long) g_capture.capturedAfterDesc().Width,
+                    g_capture.capturedAfterDesc().Height, (int) g_capture.capturedAfterDesc().Format,
+                    (unsigned long long) currentBefore.Width, currentBefore.Height, (int) currentBefore.Format,
+                    (unsigned long long) currentAfter.Width, currentAfter.Height, (int) currentAfter.Format);
+            }
 
             if (g_capture.readyToWrite() && g_captureWriteAtFrame == 0)
                 g_captureWriteAtFrame = g_frames + 8;

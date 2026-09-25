@@ -34,6 +34,13 @@ struct Shot
     unsigned long long bytes = 0;
 };
 
+enum class RecordResult
+{
+    Ignored,
+    Captured,
+    DescriptorMismatch
+};
+
 // Captures a run of consecutive frames of two images at once.
 class FrameCapture
 {
@@ -46,18 +53,22 @@ class FrameCapture
 
         wanted_ = frames > kMaxFrames ? kMaxFrames : frames;
         captured_ = 0;
+        descriptorMismatchReported_ = false;
         active_ = wanted_ > 0;
     }
 
     bool isActive() const { return active_; }
     unsigned int progress() const { return captured_; }
+    const D3D12_RESOURCE_DESC& capturedBeforeDesc() const { return beforeDesc_; }
+    const D3D12_RESOURCE_DESC& capturedAfterDesc() const { return afterDesc_; }
 
     // Records copies of both images for this frame. Both must be in the state given.
-    void record(ID3D12GraphicsCommandList* cmd, ID3D12Device* device, ID3D12Resource* before,
-                D3D12_RESOURCE_STATES beforeState, ID3D12Resource* after, D3D12_RESOURCE_STATES afterState)
+    RecordResult record(ID3D12GraphicsCommandList* cmd, ID3D12Device* device, ID3D12Resource* before,
+                        D3D12_RESOURCE_STATES beforeState, ID3D12Resource* after,
+                        D3D12_RESOURCE_STATES afterState)
     {
         if (!active_ || before == nullptr || after == nullptr)
-            return;
+            return RecordResult::Ignored;
 
         // Recording stops the moment the run is complete, and does not resume until write() has
         // released everything.
@@ -69,12 +80,26 @@ class FrameCapture
         // was removed and the game went down with nothing in the log -- every single time anyone
         // pressed the button.
         if (ready_ || captured_ >= wanted_)
-            return;
+            return RecordResult::Ignored;
+
+        if (!beforeShots_.empty() && !matchesCopyShape(before, after))
+        {
+            // The same command list can contain NR passes at different resolutions (for example,
+            // pre-SR and post-SR). A placed footprint is tied to the descriptor used to create it;
+            // reusing it for the other pass records an invalid CopyTextureRegion command. Keep the
+            // capture alive and wait for the next pass with the original shape instead.
+            if (!descriptorMismatchReported_)
+            {
+                descriptorMismatchReported_ = true;
+                return RecordResult::DescriptorMismatch;
+            }
+            return RecordResult::Ignored;
+        }
 
         if (!ensure(device, before, after))
         {
             active_ = false;
-            return;
+            return RecordResult::Ignored;
         }
 
         // ensure() sizes the vectors to wanted_. Belt and braces: an index into them is never taken
@@ -82,7 +107,7 @@ class FrameCapture
         if (captured_ >= beforeShots_.size() || captured_ >= afterShots_.size())
         {
             ready_ = true;
-            return;
+            return RecordResult::Ignored;
         }
 
         copy(cmd, before, beforeState, beforeShots_[captured_]);
@@ -91,6 +116,8 @@ class FrameCapture
 
         if (captured_ >= wanted_)
             ready_ = true;
+
+        return RecordResult::Captured;
     }
 
     // True once every frame has been copied and the GPU has been waited for. The caller does the waiting,
@@ -144,9 +171,27 @@ class FrameCapture
         active_ = false;
         ready_ = false;
         captured_ = 0;
+        descriptorMismatchReported_ = false;
     }
 
   private:
+    static bool sameCopyShape(const D3D12_RESOURCE_DESC& a, const D3D12_RESOURCE_DESC& b)
+    {
+        return a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height &&
+               a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels &&
+               a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count &&
+               a.SampleDesc.Quality == b.SampleDesc.Quality && a.Layout == b.Layout;
+    }
+
+    bool matchesCopyShape(ID3D12Resource* before, ID3D12Resource* after) const
+    {
+        D3D12_RESOURCE_DESC beforeDesc = before->GetDesc();
+        D3D12_RESOURCE_DESC afterDesc = after->GetDesc();
+        beforeDesc.Format = TypedForCopy(beforeDesc.Format);
+        afterDesc.Format = TypedForCopy(afterDesc.Format);
+        return sameCopyShape(beforeDesc_, beforeDesc) && sameCopyShape(afterDesc_, afterDesc);
+    }
+
     bool ensure(ID3D12Device* device, ID3D12Resource* before, ID3D12Resource* after)
     {
         if (!beforeShots_.empty())
@@ -341,5 +386,6 @@ class FrameCapture
     unsigned int captured_ = 0;
     bool active_ = false;
     bool ready_ = false;
+    bool descriptorMismatchReported_ = false;
 };
 } // namespace capture
