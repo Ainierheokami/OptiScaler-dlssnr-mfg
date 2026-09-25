@@ -637,6 +637,13 @@ class Config
     CustomOptional<float> FxSharpen { 0.0f };
     CustomOptional<float> FxFilmGrain { 0.0f };
     CustomOptional<float> FxChromaticAberration { 0.0f };
+    CustomOptional<float> FxVibrance { 0.0f };
+    CustomOptional<float> FxClarity { 0.0f };
+    CustomOptional<float> FxTexture { 0.0f };
+    CustomOptional<float> FxDehaze { 0.0f };
+    CustomOptional<float> FxBlur { 0.0f };
+    CustomOptional<float> FxBloom { 0.0f };
+    CustomOptional<float> FxDenoise { 0.0f };
 
     // DLSS
     CustomOptional<bool> DLSSEnabled { true };

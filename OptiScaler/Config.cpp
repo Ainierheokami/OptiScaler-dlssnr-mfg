@@ -570,6 +570,20 @@ bool Config::Reload(std::filesystem::path iniPath)
                 FxFilmGrain.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
             if (auto setting = readFloat("FX", "ChromaticAberration"); setting.has_value())
                 FxChromaticAberration.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Vibrance"); setting.has_value())
+                FxVibrance.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Clarity"); setting.has_value())
+                FxClarity.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Texture"); setting.has_value())
+                FxTexture.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Dehaze"); setting.has_value())
+                FxDehaze.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Blur"); setting.has_value())
+                FxBlur.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Bloom"); setting.has_value())
+                FxBloom.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Denoise"); setting.has_value())
+                FxDenoise.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
         }
 
         // Logging
@@ -1595,6 +1609,13 @@ bool Config::SaveIni()
         ini.SetValue("FX", "FilmGrain", GetFloatValue(Instance()->FxFilmGrain.value_for_config()).c_str());
         ini.SetValue("FX", "ChromaticAberration",
                      GetFloatValue(Instance()->FxChromaticAberration.value_for_config()).c_str());
+        ini.SetValue("FX", "Vibrance", GetFloatValue(Instance()->FxVibrance.value_for_config()).c_str());
+        ini.SetValue("FX", "Clarity", GetFloatValue(Instance()->FxClarity.value_for_config()).c_str());
+        ini.SetValue("FX", "Texture", GetFloatValue(Instance()->FxTexture.value_for_config()).c_str());
+        ini.SetValue("FX", "Dehaze", GetFloatValue(Instance()->FxDehaze.value_for_config()).c_str());
+        ini.SetValue("FX", "Blur", GetFloatValue(Instance()->FxBlur.value_for_config()).c_str());
+        ini.SetValue("FX", "Bloom", GetFloatValue(Instance()->FxBloom.value_for_config()).c_str());
+        ini.SetValue("FX", "Denoise", GetFloatValue(Instance()->FxDenoise.value_for_config()).c_str());
     }
 
     // Menu

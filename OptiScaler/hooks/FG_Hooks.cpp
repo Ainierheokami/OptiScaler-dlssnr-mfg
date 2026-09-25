@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <dlssnr/DlssNr.h>
+#include <fx/Fx.h>
 #include "FG_Hooks.h"
 #include <Config.h>
 
@@ -1244,6 +1245,11 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     {
         LOG_TRACE("FGHooks::FGPresent: FG feature exists but is inactive/paused; pass-through present only");
     }
+
+    // The provider (and after-FG NR, when selected) must finish first. FX is the final image
+    // pass, immediately before the real swapchain Present and before any HUD/overlay work.
+    if (willPresent && state.currentCommandQueue != nullptr)
+        Fx::ApplyToFinishedPicture(This, state.currentCommandQueue);
 
     if (willPresent && state.swapchainInteropApi == SwapchainInteropApi::None)
     {

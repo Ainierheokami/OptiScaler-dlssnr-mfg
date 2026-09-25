@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "wrapped_swapchain.h"
 #include <dlssnr/DlssNr.h>
+#include <fx/Fx.h>
 
 #include <Util.h>
 #include <Config.h>
@@ -489,7 +490,12 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         }
 
         if (cq && (fg == nullptr || !fg->IsActive() || fg->IsPaused()))
+        {
             DlssNr::ApplyToFinishedPicture(pSwapChain, cq);
+            // FX is deliberately after the finished-picture NR pass and before the overlay.
+            // ApplyToFinishedPicture restores the swapchain image to PRESENT before returning.
+            Fx::ApplyToFinishedPicture(pSwapChain, cq);
+        }
 
         // Draw overlay
         MenuOverlayDx::Present(pSwapChain, SyncInterval, Flags, pPresentParameters, pDevice, hWnd, isUWP);

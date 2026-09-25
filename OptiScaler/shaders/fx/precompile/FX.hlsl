@@ -22,6 +22,13 @@ cbuffer FxCB : register(b0)
     float Sharpen;
     float FilmGrain;
     float ChromaticAberration;
+    float Vibrance;
+    float Clarity;
+    float Texture;
+    float Dehaze;
+    float Blur;
+    float Bloom;
+    float Denoise;
     float FrameSeed;
 
     float2 InvResolution;
@@ -111,14 +118,65 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     color.g -= Tint * 0.16;
     color = HueRotate(color, HueShift);
 
-    if (Sharpen > 0.0001)
+    if (abs(Dehaze) > 0.0001)
+    {
+        // A lightweight display-space dehaze approximation. It deliberately stays bounded so
+        // HDR/scRGB values do not explode when a profile is edited aggressively.
+        float haze = Dehaze * 0.08;
+        color = (color - haze) / max(0.5, 1.0 - haze);
+        float dehazeLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        color += (color - dehazeLuma.xxx) * (Dehaze * 0.06);
+    }
+
+    if (abs(Vibrance) > 0.0001)
+    {
+        float3 vibranceLuma = dot(color, float3(0.2126, 0.7152, 0.0722)).xxx;
+        float channelRange = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+        float vibranceStrength = 1.0 + Vibrance * (1.0 - saturate(channelRange * 2.0));
+        color = lerp(vibranceLuma, color, vibranceStrength);
+    }
+
+    bool needsLocalSamples = Sharpen > 0.0001 || Clarity > 0.0001 || abs(Texture) > 0.0001 ||
+                             Blur > 0.0001 || Bloom > 0.0001 || Denoise > 0.0001;
+    if (needsLocalSamples)
     {
         float3 north = LoadRgb(current + int2(0, -1), maxPixel);
         float3 south = LoadRgb(current + int2(0, 1), maxPixel);
         float3 west = LoadRgb(current + int2(-1, 0), maxPixel);
         float3 east = LoadRgb(current + int2(1, 0), maxPixel);
         float3 average = (north + south + west + east) * 0.25;
-        color += (color - average) * (Sharpen * 0.75);
+
+        if (Sharpen > 0.0001)
+            color += (color - average) * (Sharpen * 0.75);
+
+        if (Clarity > 0.0001)
+            color += (color - average) * (Clarity * 0.45);
+
+        if (abs(Texture) > 0.0001)
+        {
+            float3 northWest = LoadRgb(current + int2(-1, -1), maxPixel);
+            float3 northEast = LoadRgb(current + int2(1, -1), maxPixel);
+            float3 southWest = LoadRgb(current + int2(-1, 1), maxPixel);
+            float3 southEast = LoadRgb(current + int2(1, 1), maxPixel);
+            float3 fineDetail = color - (northWest + northEast + southWest + southEast) * 0.25;
+            color += fineDetail * (Texture * 0.35);
+        }
+
+        if (Blur > 0.0001)
+            color = lerp(color, average, Blur * 0.5);
+
+        if (Denoise > 0.0001)
+        {
+            float detail = saturate(length(color - average) * 4.0);
+            float denoiseStrength = Denoise * (0.15 + (1.0 - detail) * 0.35);
+            color = lerp(color, average, denoiseStrength);
+        }
+
+        if (Bloom > 0.0001)
+        {
+            float3 bright = max((north + south + west + east) * 0.25 - 0.75, 0.0);
+            color += bright * (Bloom * 0.35);
+        }
     }
 
     if (abs(Vignette) > 0.0001)

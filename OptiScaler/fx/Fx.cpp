@@ -3,8 +3,10 @@
 
 #include <Config.h>
 #include <State.h>
+#include <misc/IdentifyGpu.h>
 
 #include <d3d12.h>
+#include <include/d3dx/d3dx12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
@@ -50,6 +52,13 @@ struct alignas(256) FxConstants
     float Sharpen = 0.0f;
     float FilmGrain = 0.0f;
     float ChromaticAberration = 0.0f;
+    float Vibrance = 0.0f;
+    float Clarity = 0.0f;
+    float Texture = 0.0f;
+    float Dehaze = 0.0f;
+    float Blur = 0.0f;
+    float Bloom = 0.0f;
+    float Denoise = 0.0f;
     float FrameSeed = 0.0f;
 
     float InvResolution[2] {};
@@ -149,7 +158,14 @@ bool HasEffectSettings()
            std::abs(config->FxVignette.value_or_default()) > epsilon ||
            std::abs(config->FxSharpen.value_or_default()) > epsilon ||
            std::abs(config->FxFilmGrain.value_or_default()) > epsilon ||
-           std::abs(config->FxChromaticAberration.value_or_default()) > epsilon;
+           std::abs(config->FxChromaticAberration.value_or_default()) > epsilon ||
+           std::abs(config->FxVibrance.value_or_default()) > epsilon ||
+           std::abs(config->FxClarity.value_or_default()) > epsilon ||
+           std::abs(config->FxTexture.value_or_default()) > epsilon ||
+           std::abs(config->FxDehaze.value_or_default()) > epsilon ||
+           std::abs(config->FxBlur.value_or_default()) > epsilon ||
+           std::abs(config->FxBloom.value_or_default()) > epsilon ||
+           std::abs(config->FxDenoise.value_or_default()) > epsilon;
 }
 
 bool ResolveFormat(DXGI_FORMAT resourceFormat, DXGI_FORMAT& viewFormat)
@@ -176,6 +192,25 @@ bool ResolveFormat(DXGI_FORMAT resourceFormat, DXGI_FORMAT& viewFormat)
         viewFormat = DXGI_FORMAT_UNKNOWN;
         return false;
     }
+}
+
+bool HasRequiredFormatSupport(ID3D12Device* device, DXGI_FORMAT format)
+{
+    if (device == nullptr || format == DXGI_FORMAT_UNKNOWN)
+        return false;
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support { format };
+    const HRESULT result = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, sizeof(support), &support);
+    if (FAILED(result))
+    {
+        LOG_WARN("FX: CheckFeatureSupport failed for format {}: {:08X}", static_cast<int>(format),
+                 static_cast<unsigned>(result));
+        return false;
+    }
+
+    const auto required1 = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD;
+    const auto required2 = D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+    return (support.Support1 & required1) == required1 && (support.Support2 & required2) != 0;
 }
 
 bool IsFenceComplete(const Slot& slot)
@@ -500,6 +535,13 @@ FxConstants ReadConstants(UINT width, UINT height, UINT64 frame)
     constants.Sharpen = config->FxSharpen.value_or_default();
     constants.FilmGrain = config->FxFilmGrain.value_or_default();
     constants.ChromaticAberration = config->FxChromaticAberration.value_or_default();
+    constants.Vibrance = config->FxVibrance.value_or_default();
+    constants.Clarity = config->FxClarity.value_or_default();
+    constants.Texture = config->FxTexture.value_or_default();
+    constants.Dehaze = config->FxDehaze.value_or_default();
+    constants.Blur = config->FxBlur.value_or_default();
+    constants.Bloom = config->FxBloom.value_or_default();
+    constants.Denoise = config->FxDenoise.value_or_default();
     constants.FrameSeed = static_cast<float>(frame & 0x00ffffffu);
     return constants;
 }
@@ -577,8 +619,9 @@ void RecordAndSubmit(Runtime& runtime, Slot& slot, ID3D12Resource* backBuffer,
 void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue)
 {
     if (!HasEffectSettings() || swapchain == nullptr || queue == nullptr ||
+        State::Instance().swapchainApi != DX12 ||
         State::Instance().swapchainInteropApi != SwapchainInteropApi::None ||
-        State::Instance().isShuttingDown)
+        IdentifyGpu::getPrimaryGpu().usesDxvk || State::Instance().isShuttingDown)
         return;
 
     std::lock_guard<std::mutex> lock(GetRuntime().mutex);
@@ -635,6 +678,12 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
     if (!ResolveFormat(sourceDescription.Format, viewFormat))
     {
         SetStatus(runtime, "The current backbuffer format is not supported by FX.");
+        return;
+    }
+
+    if (!HasRequiredFormatSupport(device.Get(), viewFormat))
+    {
+        SetStatus(runtime, "The current backbuffer format has no typed UAV support; FX skipped.");
         return;
     }
 
