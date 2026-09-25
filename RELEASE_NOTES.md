@@ -1,11 +1,12 @@
-# OptiScaler-dlssnr-mfg heokami-013 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-014 (Private Test Build)
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-013)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-014)**! 🚀 🎮
 
-### 🧩 What's New in heokami-013:
+### 🧩 What's New in heokami-014:
 - **Optional FX final filter**: adds a DX12-only post-processing pass after FG or finished-picture NR and before the overlay, with brightness, exposure, contrast, color, tone, detail, denoise, blur, bloom, vignette, chromatic aberration and film-grain controls.
 - **Safe default**: `FX.Enabled=auto` resolves to disabled, so existing profiles and the default startup path do not record any additional command lists. Unsupported formats, interop/DXVK paths and non-direct queues are skipped.
 - **Scope**: curves, HSL and LUT resources are intentionally not implemented in this build; the new effects are lightweight display-space approximations and use no new third-party code.
+- **Temporal FX smoothing**: the final filter can blend each filtered frame with the previous filtered output to reduce color pumping from camera movement and FG/NR frame-to-frame changes. Configure `FX.TemporalSmoothing=0.10-0.25` for light smoothing; `0` preserves the old per-frame behavior and higher values may cause motion ghosting.
 
 - **Evaluation-aware rebuild barrier**: in `NR1 -> SR/RR -> NR2 -> FG`, a context that discovers a resolution, placement or tuning rebuild after another isolated context has already evaluated now defers `CreateFeature` to the next submission epoch. The deferred context gets creation priority first; the other context cannot evaluate until that create has safely crossed a submission boundary.
 - **Command-list early-exit hardening**: ordering gates now return before creating the root-state envelope, so a skipped call cannot append restore commands to the game's D3D12 list. The active-list proxy probe is also disabled because its diagnostic extra `CreateFeature` calls could trigger the same Unreal RHI `CommandList->Close()` `E_INVALIDARG` failure.

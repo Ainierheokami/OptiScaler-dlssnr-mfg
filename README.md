@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-013`**. Future delivered integration
-milestones increment this namespace (`heokami-013`, `heokami-014`, ...); upstream
+The current integration package is **`heokami-014`**. Future delivered integration
+milestones increment this namespace (`heokami-014`, `heokami-015`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-014` (`7c1c1f4c`, 2026-09-25): added optional temporal smoothing to the DX12 FX final pass. It keeps a dedicated history texture, blends the prior filtered output after FG/finished-picture NR, resets stale history when FX is disabled, and remains off by default (`TemporalSmoothing=auto` resolves to 0). Higher values can ghost during camera movement; no new third-party code or algorithm is claimed.
 - `heokami-013` (local integration work, 2026-09-25): added the optional DX12-only FX final filter after FG/finished-picture NR and before the overlay. FX is disabled by default, skips unsupported backbuffer formats and non-native/DXVK paths, and exposes lightweight display-space controls for light, color, detail and lens effects. Curves, HSL and LUT resources are not implemented; no new third-party code or algorithm is claimed.
 - `heokami-012` (`6ff00339`, 2026-09-24): closed the remaining split-pipeline ordering hole behind Unreal Engine's D3D12 RHI `CommandList->Close()` `E_INVALIDARG`. Once one isolated NR context evaluates in a submission epoch, a later context that needs a rebuild is deferred; that context receives creation priority in the next epoch while the other context waits. Early-return paths no longer record root-state restoration commands, and the active-command-list proxy probe is disabled because its diagnostic `CreateFeature` calls could poison the game's list. No new third-party source or algorithm is claimed.
 - `heokami-011` (`ebbcb2d7`, 2026-09-24): serialized DLSS-NR feature creation across isolated runtime contexts when they share a D3D12 command list and submission epoch. In `NR1 -> SR/RR -> NR2 -> FG`, a stage that would create a feature now yields without recording new work when another context already owns that command-list slot; its state remains retryable on the next submission. This targets the Unreal Engine D3D12 RHI `CommandList->Close()` `E_INVALIDARG` failure seen after enabling the split NR pipeline. No new third-party source or algorithm is claimed.
