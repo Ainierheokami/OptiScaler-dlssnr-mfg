@@ -617,6 +617,27 @@ class Config
 
     // --- end DLSS 5 Neural Rendering -------------------------------------------------------------
 
+    // Final post-processing filter. FX is intentionally disabled by default so legacy profiles and
+    // the default startup path remain byte-for-byte equivalent until the user opts in.
+    CustomOptional<bool> FxEnabled { false };
+    CustomOptional<float> FxIntensity { 1.0f };
+    CustomOptional<float> FxBrightness { 0.0f };
+    CustomOptional<float> FxExposure { 0.0f };
+    CustomOptional<float> FxContrast { 0.0f };
+    CustomOptional<float> FxSaturation { 0.0f };
+    CustomOptional<float> FxHueShift { 0.0f };
+    CustomOptional<float> FxTemperature { 0.0f };
+    CustomOptional<float> FxTint { 0.0f };
+    CustomOptional<float> FxShadows { 0.0f };
+    CustomOptional<float> FxMidtones { 0.0f };
+    CustomOptional<float> FxHighlights { 0.0f };
+    CustomOptional<float> FxWhites { 0.0f };
+    CustomOptional<float> FxBlacks { 0.0f };
+    CustomOptional<float> FxVignette { 0.0f };
+    CustomOptional<float> FxSharpen { 0.0f };
+    CustomOptional<float> FxFilmGrain { 0.0f };
+    CustomOptional<float> FxChromaticAberration { 0.0f };
+
     // DLSS
     CustomOptional<bool> DLSSEnabled { true };
     CustomOptional<bool> RenderPresetOverride { false };
