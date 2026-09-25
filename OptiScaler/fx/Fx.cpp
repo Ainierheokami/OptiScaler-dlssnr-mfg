@@ -109,6 +109,7 @@ struct Runtime
 {
     std::mutex mutex;
     ComPtr<ID3D12Device> device;
+    ComPtr<IUnknown> commandQueueIdentity;
     ComPtr<ID3D12RootSignature> rootSignature;
     ComPtr<ID3D12PipelineState> pipeline;
     std::array<Slot, kSlotCount> slots;
@@ -409,10 +410,19 @@ bool CreateSlot(ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDesc,
     return true;
 }
 
-bool EnsureRuntime(Runtime& runtime, ID3D12Device* device)
+bool EnsureRuntime(Runtime& runtime, ID3D12Device* device, ID3D12CommandQueue* queue)
 {
-    if (runtime.disabled || device == nullptr)
+    if (runtime.disabled || device == nullptr || queue == nullptr)
         return false;
+
+    ComPtr<IUnknown> commandQueueIdentity;
+    HRESULT result = queue->QueryInterface(IID_PPV_ARGS(&commandQueueIdentity));
+    if (FAILED(result) || commandQueueIdentity == nullptr)
+    {
+        SetStatus(runtime, "Could not identify the presentation queue; FX skipped.");
+        LOG_WARN("FX: presentation queue does not expose IUnknown: {:08X}", static_cast<unsigned>(result));
+        return false;
+    }
 
     if (runtime.device != nullptr && runtime.device.Get() != device)
     {
@@ -422,10 +432,20 @@ bool EnsureRuntime(Runtime& runtime, ID3D12Device* device)
         return false;
     }
 
+    if (runtime.commandQueueIdentity != nullptr &&
+        runtime.commandQueueIdentity.Get() != commandQueueIdentity.Get())
+    {
+        runtime.disabled = true;
+        SetStatus(runtime, "The presentation queue changed; FX is disabled until restart.");
+        LOG_WARN("FX: presentation command queue changed while the runtime was active");
+        return false;
+    }
+
     if (runtime.device == nullptr)
     {
         runtime.device = device;
-        HRESULT result = CreateRootSignature(device, &runtime.rootSignature);
+        runtime.commandQueueIdentity = commandQueueIdentity;
+        result = CreateRootSignature(device, &runtime.rootSignature);
         if (FAILED(result))
         {
             runtime.disabled = true;
@@ -644,7 +664,7 @@ void ApplyToFinishedPicture(IDXGISwapChain* swapchain, ID3D12CommandQueue* queue
         return;
     }
 
-    if (!EnsureRuntime(runtime, device.Get()))
+    if (!EnsureRuntime(runtime, device.Get(), queue))
         return;
 
     ComPtr<IDXGISwapChain3> swapChain3;
