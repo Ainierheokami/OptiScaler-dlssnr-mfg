@@ -9,6 +9,7 @@
 #include <misc/IdentifyGpu.h>
 
 #include <SimpleIni.h>
+#include <cmath>
 
 static CSimpleIniA ini;
 
@@ -529,6 +530,46 @@ bool Config::Reload(std::filesystem::path iniPath)
             if (auto setting = readInt("DLSSD", "RenderPresetUltraPerformance");
                 setting.has_value() && setting >= 0 && (setting < presetCount || setting == NV_PRESET_LATEST))
                 DLSSDRenderPresetUltraPerformance.set_from_config(setting);
+        }
+
+        // FX final post-processing
+        {
+            FxEnabled.set_from_config(readBool("FX", "Enabled"));
+
+            if (auto setting = readFloat("FX", "Intensity"); setting.has_value())
+                FxIntensity.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Brightness"); setting.has_value())
+                FxBrightness.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Exposure"); setting.has_value())
+                FxExposure.set_from_config(std::clamp(setting.value(), -4.0f, 4.0f));
+            if (auto setting = readFloat("FX", "Contrast"); setting.has_value())
+                FxContrast.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Saturation"); setting.has_value())
+                FxSaturation.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "HueShift"); setting.has_value())
+                FxHueShift.set_from_config(std::clamp(setting.value(), -180.0f, 180.0f));
+            if (auto setting = readFloat("FX", "Temperature"); setting.has_value())
+                FxTemperature.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Tint"); setting.has_value())
+                FxTint.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Shadows"); setting.has_value())
+                FxShadows.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Midtones"); setting.has_value())
+                FxMidtones.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Highlights"); setting.has_value())
+                FxHighlights.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Whites"); setting.has_value())
+                FxWhites.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Blacks"); setting.has_value())
+                FxBlacks.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Vignette"); setting.has_value())
+                FxVignette.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
+            if (auto setting = readFloat("FX", "Sharpen"); setting.has_value())
+                FxSharpen.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "FilmGrain"); setting.has_value())
+                FxFilmGrain.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "ChromaticAberration"); setting.has_value())
+                FxChromaticAberration.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
         }
 
         // Logging
@@ -1533,6 +1574,29 @@ bool Config::SaveIni()
                      GetFloatValue(Instance()->MagnifierStaticPosY.value_for_config()).c_str());
     }
 
+    // FX final post-processing
+    {
+        ini.SetValue("FX", "Enabled", GetBoolValue(Instance()->FxEnabled.value_for_config()).c_str());
+        ini.SetValue("FX", "Intensity", GetFloatValue(Instance()->FxIntensity.value_for_config()).c_str());
+        ini.SetValue("FX", "Brightness", GetFloatValue(Instance()->FxBrightness.value_for_config()).c_str());
+        ini.SetValue("FX", "Exposure", GetFloatValue(Instance()->FxExposure.value_for_config()).c_str());
+        ini.SetValue("FX", "Contrast", GetFloatValue(Instance()->FxContrast.value_for_config()).c_str());
+        ini.SetValue("FX", "Saturation", GetFloatValue(Instance()->FxSaturation.value_for_config()).c_str());
+        ini.SetValue("FX", "HueShift", GetFloatValue(Instance()->FxHueShift.value_for_config()).c_str());
+        ini.SetValue("FX", "Temperature", GetFloatValue(Instance()->FxTemperature.value_for_config()).c_str());
+        ini.SetValue("FX", "Tint", GetFloatValue(Instance()->FxTint.value_for_config()).c_str());
+        ini.SetValue("FX", "Shadows", GetFloatValue(Instance()->FxShadows.value_for_config()).c_str());
+        ini.SetValue("FX", "Midtones", GetFloatValue(Instance()->FxMidtones.value_for_config()).c_str());
+        ini.SetValue("FX", "Highlights", GetFloatValue(Instance()->FxHighlights.value_for_config()).c_str());
+        ini.SetValue("FX", "Whites", GetFloatValue(Instance()->FxWhites.value_for_config()).c_str());
+        ini.SetValue("FX", "Blacks", GetFloatValue(Instance()->FxBlacks.value_for_config()).c_str());
+        ini.SetValue("FX", "Vignette", GetFloatValue(Instance()->FxVignette.value_for_config()).c_str());
+        ini.SetValue("FX", "Sharpen", GetFloatValue(Instance()->FxSharpen.value_for_config()).c_str());
+        ini.SetValue("FX", "FilmGrain", GetFloatValue(Instance()->FxFilmGrain.value_for_config()).c_str());
+        ini.SetValue("FX", "ChromaticAberration",
+                     GetFloatValue(Instance()->FxChromaticAberration.value_for_config()).c_str());
+    }
+
     // Menu
     {
         ini.SetValue("Menu", "Language", GetIntValue(Instance()->MenuLanguageSetting.value_for_config()).c_str());
@@ -2032,7 +2096,7 @@ std::optional<float> Config::readFloat(std::string section, std::string key)
     {
         float result;
 
-        if (value.has_value() && isFloat(value.value(), result))
+        if (value.has_value() && isFloat(value.value(), result) && std::isfinite(result))
             return result;
 
         return std::nullopt;
