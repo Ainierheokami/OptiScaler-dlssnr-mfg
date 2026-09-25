@@ -200,7 +200,7 @@ bool HasRequiredFormatSupport(ID3D12Device* device, DXGI_FORMAT format)
         return false;
 
     D3D12_FEATURE_DATA_FORMAT_SUPPORT support { format };
-    const HRESULT result = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, sizeof(support), &support);
+    const HRESULT result = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
     if (FAILED(result))
     {
         LOG_WARN("FX: CheckFeatureSupport failed for format {}: {:08X}", static_cast<int>(format),
