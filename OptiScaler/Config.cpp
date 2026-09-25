@@ -538,6 +538,8 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             if (auto setting = readFloat("FX", "Intensity"); setting.has_value())
                 FxIntensity.set_from_config(std::clamp(setting.value(), 0.0f, 1.0f));
+            if (auto setting = readFloat("FX", "TemporalSmoothing"); setting.has_value())
+                FxTemporalSmoothing.set_from_config(std::clamp(setting.value(), 0.0f, 0.90f));
             if (auto setting = readFloat("FX", "Brightness"); setting.has_value())
                 FxBrightness.set_from_config(std::clamp(setting.value(), -1.0f, 1.0f));
             if (auto setting = readFloat("FX", "Exposure"); setting.has_value())
@@ -1592,6 +1594,8 @@ bool Config::SaveIni()
     {
         ini.SetValue("FX", "Enabled", GetBoolValue(Instance()->FxEnabled.value_for_config()).c_str());
         ini.SetValue("FX", "Intensity", GetFloatValue(Instance()->FxIntensity.value_for_config()).c_str());
+        ini.SetValue("FX", "TemporalSmoothing",
+                     GetFloatValue(Instance()->FxTemporalSmoothing.value_for_config()).c_str());
         ini.SetValue("FX", "Brightness", GetFloatValue(Instance()->FxBrightness.value_for_config()).c_str());
         ini.SetValue("FX", "Exposure", GetFloatValue(Instance()->FxExposure.value_for_config()).c_str());
         ini.SetValue("FX", "Contrast", GetFloatValue(Instance()->FxContrast.value_for_config()).c_str());

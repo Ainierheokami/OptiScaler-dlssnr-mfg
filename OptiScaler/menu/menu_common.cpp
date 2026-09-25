@@ -6276,6 +6276,8 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
         };
 
         slider("Intensity", config->FxIntensity, 0.0f, 1.0f);
+        slider("Temporal Smoothing", config->FxTemporalSmoothing, 0.0f, 0.90f);
+        ShowHelpMarker("Blends with the previous filtered frame to reduce colour pumping. Higher values can ghost during camera movement.");
 
         ImGui::SeparatorText(MENU_AUTO("Light and Contrast"));
         slider("Brightness", config->FxBrightness, -1.0f, 1.0f);

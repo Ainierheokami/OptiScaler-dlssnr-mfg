@@ -60,6 +60,8 @@ struct alignas(256) FxConstants
     float Bloom = 0.0f;
     float Denoise = 0.0f;
     float FrameSeed = 0.0f;
+    float TemporalSmoothing = 0.0f;
+    float HistoryValid = 0.0f;
 
     float InvResolution[2] {};
     float Padding[2] {};
@@ -112,10 +114,16 @@ struct Runtime
     ComPtr<IUnknown> commandQueueIdentity;
     ComPtr<ID3D12RootSignature> rootSignature;
     ComPtr<ID3D12PipelineState> pipeline;
+    ComPtr<ID3D12Resource> history;
     std::array<Slot, kSlotCount> slots;
+    UINT historyWidth = 0;
+    UINT historyHeight = 0;
+    DXGI_FORMAT historyResourceFormat = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT historyViewFormat = DXGI_FORMAT_UNKNOWN;
     UINT64 nextFenceValue = 0;
     UINT64 frameCounter = 0;
     std::string status;
+    bool historyValid = false;
     bool disabled = false;
 };
 
@@ -245,7 +253,7 @@ HRESULT CreateRootSignature(ID3D12Device* device, ID3D12RootSignature** rootSign
 
     D3D12_DESCRIPTOR_RANGE ranges[3] {};
     ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    ranges[0].NumDescriptors = 1;
+    ranges[0].NumDescriptors = 2;
     ranges[0].BaseShaderRegister = 0;
     ranges[0].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
     ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
@@ -301,10 +309,13 @@ HRESULT CreateTexture(ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDes
                                            IID_PPV_ARGS(resource));
 }
 
-HRESULT CreateDescriptors(ID3D12Device* device, Slot& slot)
+HRESULT CreateDescriptors(ID3D12Device* device, Slot& slot, ID3D12Resource* history)
 {
+    if (device == nullptr || history == nullptr)
+        return E_INVALIDARG;
+
     D3D12_DESCRIPTOR_HEAP_DESC heapDescription {};
-    heapDescription.NumDescriptors = 3;
+    heapDescription.NumDescriptors = 4;
     heapDescription.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     heapDescription.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
@@ -323,6 +334,9 @@ HRESULT CreateDescriptors(ID3D12Device* device, Slot& slot)
     device->CreateShaderResourceView(slot.input.Get(), &srv, cpu);
 
     cpu.ptr += descriptorSize;
+    device->CreateShaderResourceView(history, &srv, cpu);
+
+    cpu.ptr += descriptorSize;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav {};
     uav.Format = slot.viewFormat;
     uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
@@ -338,7 +352,7 @@ HRESULT CreateDescriptors(ID3D12Device* device, Slot& slot)
 }
 
 bool CreateSlot(ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDesc,
-                DXGI_FORMAT viewFormat, Slot& slot)
+                DXGI_FORMAT viewFormat, ID3D12Resource* history, Slot& slot)
 {
     if (device == nullptr)
         return false;
@@ -395,7 +409,7 @@ bool CreateSlot(ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDesc,
     slot.height = sourceDesc.Height;
     slot.resourceFormat = sourceDesc.Format;
     slot.viewFormat = viewFormat;
-    result = CreateDescriptors(device, slot);
+    result = CreateDescriptors(device, slot, history);
     if (FAILED(result))
     {
         LOG_ERROR("FX: descriptor creation failed: {:08X}", static_cast<unsigned>(result));
@@ -473,6 +487,61 @@ bool EnsureRuntime(Runtime& runtime, ID3D12Device* device, ID3D12CommandQueue* q
     return true;
 }
 
+bool AllSlotsComplete(const Runtime& runtime)
+{
+    for (const auto& slot : runtime.slots)
+    {
+        if (!IsFenceComplete(slot))
+            return false;
+    }
+
+    return true;
+}
+
+bool EnsureHistory(Runtime& runtime, ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDesc,
+                   DXGI_FORMAT viewFormat)
+{
+    const UINT width = static_cast<UINT>(sourceDesc.Width);
+    const UINT height = static_cast<UINT>(sourceDesc.Height);
+    const bool shapeMatches = runtime.history != nullptr && runtime.historyWidth == width &&
+                               runtime.historyHeight == height &&
+                               runtime.historyResourceFormat == sourceDesc.Format &&
+                               runtime.historyViewFormat == viewFormat;
+    if (shapeMatches)
+        return true;
+
+    // Do not release a history texture while a previously submitted FX list can still sample or
+    // copy it. ResizeBuffers normally waits for the queue, but keeping this guard here also covers
+    // games that change the swapchain dimensions without an explicit idle point.
+    if (!AllSlotsComplete(runtime))
+    {
+        SetStatus(runtime, "Waiting for previous FX frames before recreating temporal history.");
+        return false;
+    }
+
+    runtime.history.Reset();
+    runtime.historyValid = false;
+    runtime.historyWidth = 0;
+    runtime.historyHeight = 0;
+    runtime.historyResourceFormat = DXGI_FORMAT_UNKNOWN;
+    runtime.historyViewFormat = DXGI_FORMAT_UNKNOWN;
+
+    const HRESULT result = CreateTexture(device, sourceDesc, D3D12_RESOURCE_FLAG_NONE, &runtime.history);
+    if (FAILED(result))
+    {
+        SetStatus(runtime, "Could not allocate temporal FX history; FX skipped.");
+        LOG_ERROR("FX: temporal history texture creation failed: {:08X}", static_cast<unsigned>(result));
+        return false;
+    }
+
+    runtime.history->SetName(L"FX_TemporalHistory");
+    runtime.historyWidth = width;
+    runtime.historyHeight = height;
+    runtime.historyResourceFormat = sourceDesc.Format;
+    runtime.historyViewFormat = viewFormat;
+    return true;
+}
+
 Slot* AcquireSlot(Runtime& runtime, ID3D12Device* device, const D3D12_RESOURCE_DESC& sourceDesc,
                   DXGI_FORMAT viewFormat)
 {
@@ -488,7 +557,7 @@ Slot* AcquireSlot(Runtime& runtime, ID3D12Device* device, const D3D12_RESOURCE_D
             slot.ReleaseAll();
 
         if (slot.commands == nullptr &&
-            !CreateSlot(device, sourceDesc, viewFormat, slot))
+            !CreateSlot(device, sourceDesc, viewFormat, runtime.history.Get(), slot))
         {
             SetStatus(runtime, "Could not allocate an FX frame slot.");
             continue;

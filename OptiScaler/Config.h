@@ -621,6 +621,9 @@ class Config
     // the default startup path remain byte-for-byte equivalent until the user opts in.
     CustomOptional<bool> FxEnabled { false };
     CustomOptional<float> FxIntensity { 1.0f };
+    // Temporal accumulation for the final filter. Zero keeps the filter purely per-frame; higher
+    // values reduce frame-to-frame colour pumping at the cost of motion ghosting.
+    CustomOptional<float> FxTemporalSmoothing { 0.0f };
     CustomOptional<float> FxBrightness { 0.0f };
     CustomOptional<float> FxExposure { 0.0f };
     CustomOptional<float> FxContrast { 0.0f };

@@ -2,6 +2,7 @@
 { "Menu", reinterpret_cast<const char*>(u8"\u83DC\u5355") },
 { "FX (Final Filter)", reinterpret_cast<const char*>(u8"FX\uFF08\u6700\u7EC8\u6EE4\u955C\uFF09") },
 { "Intensity", reinterpret_cast<const char*>(u8"\u5F3A\u5EA6") },
+{ "Temporal Smoothing", reinterpret_cast<const char*>(u8"\u65F6\u95F4\u5E73\u6ED1") },
 { "Brightness", reinterpret_cast<const char*>(u8"\u63D0\u4EAE") },
 { "Saturation", reinterpret_cast<const char*>(u8"\u9971\u548C\u5EA6") },
 { "Hue Shift", reinterpret_cast<const char*>(u8"\u8272\u76F8\u504F\u79FB") },
