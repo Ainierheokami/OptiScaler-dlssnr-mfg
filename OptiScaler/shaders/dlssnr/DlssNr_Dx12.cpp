@@ -3565,11 +3565,21 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     {
         g_autoCaptureDone = true;
 
-        if (activePipeline.requiresStageIsolation)
+        // Capture records readback copies and resource barriers on the game's command list.  The
+        // runtime layout may fall back to the legacy execution path for a stage, but the configured
+        // layout still describes the resource topology that caused the split.  Guard on both so a
+        // configured NR -> SR/RR -> NR pipeline can never enable capture merely because one runtime
+        // context reports the legacy layout.
+        const auto configuredPipeline = DlssNr::PipelineFromConfig(cfg);
+        const bool captureRequiresIsolation = configuredPipeline.requiresStageIsolation ||
+                                              activePipeline.requiresStageIsolation;
+        if (captureRequiresIsolation)
         {
             LOG_WARN(
                 "DLSS-NR automatic capture skipped for stage-isolated pipeline {}; "
-                "capture is disabled on this command-list topology to avoid unsafe D3D12 copy/barrier commands",
+                "configured={} active={}; capture is disabled on this command-list topology to avoid unsafe D3D12 copy/barrier commands",
+                DlssNr::PipelineDescription(configuredPipeline),
+                DlssNr::PipelineDescription(configuredPipeline),
                 DlssNr::PipelineDescription(activePipeline));
         }
         else
@@ -6129,16 +6139,19 @@ std::optional<double> LastGpuTime() { return g_lastGpuTime; }
 
 void RequestCapture(unsigned int frames)
 {
-    const auto pipeline = ActivePipeline();
-    if (pipeline.requiresStageIsolation)
+    const auto configuredPipeline = PipelineFromConfig(*Config::Instance());
+    const auto activePipeline = ActivePipeline();
+    if (configuredPipeline.requiresStageIsolation || activePipeline.requiresStageIsolation)
     {
         static bool warned = false;
         if (!warned)
         {
             warned = true;
-            LOG_WARN("DLSS-NR capture skipped for stage-isolated pipeline {}; "
+            LOG_WARN("DLSS-NR capture skipped for stage-isolated pipeline {}; configured={} active={}; "
                      "capture is disabled on this command-list topology",
-                     PipelineDescription(pipeline));
+                     PipelineDescription(configuredPipeline),
+                     PipelineDescription(configuredPipeline),
+                     PipelineDescription(activePipeline));
         }
         return;
     }
