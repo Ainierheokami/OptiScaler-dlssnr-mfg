@@ -3573,12 +3573,27 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         const auto configuredPipeline = DlssNr::PipelineFromConfig(cfg);
         const bool captureRequiresIsolation = configuredPipeline.requiresStageIsolation ||
                                               activePipeline.requiresStageIsolation;
+        static bool reportedCaptureTopology = false;
+        if (!reportedCaptureTopology)
+        {
+            reportedCaptureTopology = true;
+            const auto configuredText = cfg.DlssNrPipeline.has_value()
+                ? cfg.DlssNrPipeline.value() : std::string { "<unset>" };
+            LOG_INFO(
+                "DLSS-NR capture topology: config='{}'; configured='{}' valid={} supported={} isolated={} "
+                "before={} between={} after={}; active='{}' valid={} supported={} isolated={} before={} between={} after={}",
+                configuredText, DlssNr::PipelineDescription(configuredPipeline), configuredPipeline.valid,
+                configuredPipeline.runtimeSupported, configuredPipeline.requiresStageIsolation,
+                configuredPipeline.beforeSr, configuredPipeline.betweenSrFg, configuredPipeline.afterFg,
+                DlssNr::PipelineDescription(activePipeline), activePipeline.valid,
+                activePipeline.runtimeSupported, activePipeline.requiresStageIsolation,
+                activePipeline.beforeSr, activePipeline.betweenSrFg, activePipeline.afterFg);
+        }
         if (captureRequiresIsolation)
         {
             LOG_WARN(
-                "DLSS-NR automatic capture skipped for stage-isolated pipeline {}; "
-                "configured={} active={}; capture is disabled on this command-list topology to avoid unsafe D3D12 copy/barrier commands",
-                DlssNr::PipelineDescription(configuredPipeline),
+                "DLSS-NR automatic capture skipped for stage-isolated pipeline; configured='{}' active='{}'; "
+                "capture is disabled on this command-list topology to avoid unsafe D3D12 copy/barrier commands",
                 DlssNr::PipelineDescription(configuredPipeline),
                 DlssNr::PipelineDescription(activePipeline));
         }
@@ -6147,9 +6162,8 @@ void RequestCapture(unsigned int frames)
         if (!warned)
         {
             warned = true;
-            LOG_WARN("DLSS-NR capture skipped for stage-isolated pipeline {}; configured={} active={}; "
+            LOG_WARN("DLSS-NR capture skipped for stage-isolated pipeline; configured='{}' active='{}'; "
                      "capture is disabled on this command-list topology",
-                     PipelineDescription(configuredPipeline),
                      PipelineDescription(configuredPipeline),
                      PipelineDescription(activePipeline));
         }
