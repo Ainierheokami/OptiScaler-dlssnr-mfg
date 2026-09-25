@@ -3564,8 +3564,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_frames >= kAutoCaptureAfterFrames)
     {
         g_autoCaptureDone = true;
-        DlssNr::RequestCapture(capture::kMaxFrames);
-        LOG_INFO("DLSS-NR automatic capture requested after {} settled frames", kAutoCaptureAfterFrames);
+
+        if (activePipeline.requiresStageIsolation)
+        {
+            LOG_WARN(
+                "DLSS-NR automatic capture skipped for stage-isolated pipeline {}; "
+                "capture is disabled on this command-list topology to avoid unsafe D3D12 copy/barrier commands",
+                DlssNr::PipelineDescription(activePipeline));
+        }
+        else
+        {
+            DlssNr::RequestCapture(capture::kMaxFrames);
+            LOG_INFO("DLSS-NR automatic capture requested after {} settled frames", kAutoCaptureAfterFrames);
+        }
     }
 
     CheckCaptureTrigger();
@@ -4945,7 +4956,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                 g_capture.record(cmdList, device, g_nr.colorCopy,
                                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, target, targetState);
 
-            if (captureResult == capture::RecordResult::DescriptorMismatch)
+            if (captureResult == capture::RecordResult::DescriptorMismatch &&
+                g_nr.colorCopy != nullptr && target != nullptr)
             {
                 const auto currentBefore = g_nr.colorCopy->GetDesc();
                 const auto currentAfter = target->GetDesc();
@@ -4959,6 +4971,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                     g_capture.capturedAfterDesc().Height, (int) g_capture.capturedAfterDesc().Format,
                     (unsigned long long) currentBefore.Width, currentBefore.Height, (int) currentBefore.Format,
                     (unsigned long long) currentAfter.Width, currentAfter.Height, (int) currentAfter.Format);
+            }
+            else if (captureResult == capture::RecordResult::InvalidCandidate)
+            {
+                LOG_WARN("DLSS-NR capture disabled after rejecting an unsafe resource candidate: {}",
+                         g_capture.failureReason());
             }
 
             if (g_capture.readyToWrite() && g_captureWriteAtFrame == 0)
@@ -6112,6 +6129,20 @@ std::optional<double> LastGpuTime() { return g_lastGpuTime; }
 
 void RequestCapture(unsigned int frames)
 {
+    const auto pipeline = ActivePipeline();
+    if (pipeline.requiresStageIsolation)
+    {
+        static bool warned = false;
+        if (!warned)
+        {
+            warned = true;
+            LOG_WARN("DLSS-NR capture skipped for stage-isolated pipeline {}; "
+                     "capture is disabled on this command-list topology",
+                     PipelineDescription(pipeline));
+        }
+        return;
+    }
+
     ClearCaptureDirectory();
     g_capture.request(frames);
 }
