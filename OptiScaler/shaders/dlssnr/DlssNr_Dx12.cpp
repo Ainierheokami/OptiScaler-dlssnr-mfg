@@ -513,8 +513,28 @@ struct NrState
     const char* reason = "";
 };
 
+// ResidualAcrossRR crosses the Ray Reconstruction seam. It must not live in an isolated NR
+// context: NR1 records the residual in BeforeSr while NR2 consumes it in BetweenSrFg. Keeping the
+// pair and its resources in one bridge state makes that hand-off explicit and prevents a stage switch
+// from silently losing the residual.
+struct NrResidualState
+{
+    ID3D12Resource* residualEdited = nullptr;
+    ID3D12Resource* residualHistory[2] = {};
+    ID3D12Resource* residualComposed = nullptr;
+    unsigned int residualHistoryIndex = 0;
+    bool residualHistoryPrimed = false;
+    bool residualStoreValid = false;
+    bool residualModeActive = false;
+    unsigned residualOutputWidth = 0;
+    unsigned residualOutputHeight = 0;
+    DXGI_FORMAT residualOutputFormat = DXGI_FORMAT_UNKNOWN;
+    DlssNrResidualPair residualPair;
+};
+
 NrState g_nrDefault;
 std::array<NrState, 3> g_nrIsolated;
+NrResidualState g_nrResidual;
 NrState* g_activeNr = &g_nrDefault;
 NrState* g_lastNr = &g_nrDefault;
 DlssNr::NrFeatureCreateClaim g_nrFeatureCreateClaim;
@@ -1202,14 +1222,14 @@ void ReleaseSurfacesIfFormatChanged(DXGI_FORMAT needed)
 
     for (ID3D12Resource** r :
          { &g_nr.output, &g_nr.passScratch, &g_nr.colorCopy, &g_nr.hdrCopy, &g_nr.colorSmall,
-           &g_nr.outputNative, &g_nr.activeColor, &g_nr.residualEdited,
+           &g_nr.outputNative, &g_nr.activeColor, &g_nrResidual.residualEdited,
            &g_nr.preOut, &g_nr.preOriginal,
-           &g_nr.residualHistory[0], &g_nr.residualHistory[1],
-           &g_nr.residualComposed })
+           &g_nrResidual.residualHistory[0], &g_nrResidual.residualHistory[1],
+           &g_nrResidual.residualComposed })
         ParkNrResource(*r);
-    g_nr.residualStoreValid = false;
-    g_nr.residualHistoryPrimed = false;
-    g_nr.residualHistoryIndex = 0;
+    g_nrResidual.residualStoreValid = false;
+    g_nrResidual.residualHistoryPrimed = false;
+    g_nrResidual.residualHistoryIndex = 0;
     g_nr.preWidth = 0;
     g_nr.preHeight = 0;
     g_nr.preFormat = DXGI_FORMAT_UNKNOWN;
@@ -2844,8 +2864,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     {
         g_nr.reset = true;
         // Drop the accumulated enhancement layer: a cut invalidates the reprojection history.
-        g_nr.residualHistoryPrimed = false;
-        g_nr.residualStoreValid = false;
+        g_nrResidual.residualHistoryPrimed = false;
+        g_nrResidual.residualStoreValid = false;
 
         static unsigned long long resets = 0;
         ++resets;
@@ -3130,7 +3150,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     ReleaseSurfacesIfFormatChanged(desc.Format);
     if (tuningChanged)
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
     }
 
     if (g_nr.feature != nullptr && (resolutionChanged || tuningChanged || placementChanged))
@@ -3159,15 +3179,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             ParkNrResource(g_nr.colorSmall);
             ParkNrResource(g_nr.outputNative);
             ParkNrResource(g_nr.activeColor);
-            ParkNrResource(g_nr.residualEdited);
+            ParkNrResource(g_nrResidual.residualEdited);
             ParkNrResource(g_nr.preOut);
             ParkNrResource(g_nr.preOriginal);
-            ParkNrResource(g_nr.residualHistory[0]);
-            ParkNrResource(g_nr.residualHistory[1]);
-            ParkNrResource(g_nr.residualComposed);
-            g_nr.residualStoreValid = false;
-            g_nr.residualHistoryIndex = 0;
-            g_nr.residualHistoryPrimed = false;
+            ParkNrResource(g_nrResidual.residualHistory[0]);
+            ParkNrResource(g_nrResidual.residualHistory[1]);
+            ParkNrResource(g_nrResidual.residualComposed);
+            g_nrResidual.residualStoreValid = false;
+            g_nrResidual.residualHistoryIndex = 0;
+            g_nrResidual.residualHistoryPrimed = false;
             g_nr.passScratchFailed = false;
             g_nr.preWidth = 0;
             g_nr.preHeight = 0;
@@ -3237,15 +3257,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             return resource != nullptr;
         };
         if (_residualPipelineState == nullptr ||
-            !ensureReadable(g_nr.residualEdited, desc.Format, width, height) ||
-            !ensureReadable(g_nr.residualHistory[0], DXGI_FORMAT_R16G16B16A16_FLOAT, width, height) ||
-            !ensureReadable(g_nr.residualHistory[1], DXGI_FORMAT_R16G16B16A16_FLOAT, width, height) ||
-            !ensureReadable(g_nr.residualComposed, g_nr.residualOutputFormat,
-                            g_nr.residualOutputWidth, g_nr.residualOutputHeight))
+            !ensureReadable(g_nrResidual.residualEdited, desc.Format, width, height) ||
+            !ensureReadable(g_nrResidual.residualHistory[0], DXGI_FORMAT_R16G16B16A16_FLOAT, width, height) ||
+            !ensureReadable(g_nrResidual.residualHistory[1], DXGI_FORMAT_R16G16B16A16_FLOAT, width, height) ||
+            !ensureReadable(g_nrResidual.residualComposed, g_nrResidual.residualOutputFormat,
+                            g_nrResidual.residualOutputWidth, g_nrResidual.residualOutputHeight))
         {
             ReportSkipOnce("RR residual resources unavailable; preserving the game's colour");
-            g_nr.residualStoreValid = false;
-            g_nr.residualHistoryPrimed = false;
+            g_nrResidual.residualStoreValid = false;
+            g_nrResidual.residualHistoryPrimed = false;
             device->Release();
             return;
         }
@@ -4629,7 +4649,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
         if (residualHistoryCurUav)
         {
-            if (Barrier(cmdList, g_nr.residualHistory[residualHistoryCur],
+            if (Barrier(cmdList, g_nrResidual.residualHistory[residualHistoryCur],
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                 residualHistoryCurUav = false;
@@ -4638,7 +4658,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
         if (residualEditedUav)
         {
-            if (Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            if (Barrier(cmdList, g_nrResidual.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                 residualEditedUav = false;
             else
@@ -4787,12 +4807,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         ID3D12Resource* resolveOriginal =
             residualAcrossRr ? g_nr.hdrCopy : (targetSupportsUav ? g_nr.hdrCopy : target);
         ID3D12Resource* resolveTarget =
-            residualAcrossRr ? g_nr.residualEdited : (targetSupportsUav ? target : g_nr.hdrCopy);
+            residualAcrossRr ? g_nrResidual.residualEdited : (targetSupportsUav ? target : g_nr.hdrCopy);
 
         bool resolveReady = true;
         if (residualAcrossRr)
         {
-            resolveReady = Barrier(cmdList, g_nr.residualEdited,
+            resolveReady = Barrier(cmdList, g_nrResidual.residualEdited,
                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (resolveReady)
@@ -4836,21 +4856,21 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             {
                 if (residualEditedUav)
                 {
-                    if (Barrier(cmdList, g_nr.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    if (Barrier(cmdList, g_nrResidual.residualEdited, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                         residualEditedUav = false;
                     else
                         result = NVSDK_NGX_Result_Fail;
                 }
 
-                const unsigned prev = g_nr.residualHistoryIndex & 1u;
+                const unsigned prev = g_nrResidual.residualHistoryIndex & 1u;
                 const unsigned cur = prev ^ 1u;
                 residualHistoryCur = cur;
                 bool accumulated = false;
                 if (resolved && result == NVSDK_NGX_Result_Success)
                 {
                     bool historyReady = Barrier(
-                        cmdList, g_nr.residualHistory[cur],
+                        cmdList, g_nrResidual.residualHistory[cur],
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                     if (historyReady)
@@ -4862,7 +4882,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                     accum.Height = height;
                     accum.ResidualBlend = std::clamp(
                         cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f);
-                    accum.ResidualHistoryValid = g_nr.residualHistoryPrimed ? 1u : 0u;
+                    accum.ResidualHistoryValid = g_nrResidual.residualHistoryPrimed ? 1u : 0u;
                     accum.GuideWidth = motionWidth;
                     accum.GuideHeight = motionHeight;
                     accum.ResidualMotionBaseX = motionBaseX;
@@ -4872,8 +4892,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                     if (historyReady)
                     {
                         accumulated = DispatchResidualPass(
-                            cmdList, accum, g_nr.hdrCopy, g_nr.residualEdited,
-                            g_nr.residualHistory[prev], motionIn, g_nr.residualHistory[cur]);
+                            cmdList, accum, g_nr.hdrCopy, g_nrResidual.residualEdited,
+                            g_nrResidual.residualHistory[prev], motionIn, g_nrResidual.residualHistory[cur]);
                         if (!accumulated)
                         {
                             result = NVSDK_NGX_Result_Fail;
@@ -4888,7 +4908,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
                     if (residualHistoryCurUav)
                     {
-                        if (Barrier(cmdList, g_nr.residualHistory[cur],
+                        if (Barrier(cmdList, g_nrResidual.residualHistory[cur],
                                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                             residualHistoryCurUav = false;
@@ -4899,14 +4919,14 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
                 if (result == NVSDK_NGX_Result_Success && accumulated)
                 {
-                    g_nr.residualHistoryPrimed = true;
-                    g_nr.residualStoreValid = true;
-                    g_nr.residualHistoryIndex = cur;
+                    g_nrResidual.residualHistoryPrimed = true;
+                    g_nrResidual.residualStoreValid = true;
+                    g_nrResidual.residualHistoryIndex = cur;
                 }
                 else
                 {
-                    g_nr.residualHistoryPrimed = false;
-                    g_nr.residualStoreValid = false;
+                    g_nrResidual.residualHistoryPrimed = false;
+                    g_nrResidual.residualStoreValid = false;
                 }
             }
             else if (!targetSupportsUav && resolved && result == NVSDK_NGX_Result_Success)
@@ -5232,35 +5252,35 @@ bool ConsumePendingDlssReset()
 void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params)
 {
     auto* output = GetResource(params, NVSDK_NGX_Parameter_Output, "DLSSD.Output");
-    const bool paired = g_nr.residualPair.Take(cmdList, params, output);
-    const bool ready = g_nr.residualStoreValid;
-    g_nr.residualStoreValid = false;
-    if (!paired || !ready || !g_compose || !output || !g_nr.residualComposed)
+    const bool paired = g_nrResidual.residualPair.Take(cmdList, params, output);
+    const bool ready = g_nrResidual.residualStoreValid;
+    g_nrResidual.residualStoreValid = false;
+    if (!paired || !ready || !g_compose || !output || !g_nrResidual.residualComposed)
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     const auto& cfg = *Config::Instance();
     const float strength = cfg.DlssNrTransferStrength.value_or_default();
     if (!cfg.DlssNrApplyModel.value_or_default() || !std::isfinite(strength) || strength <= 0.0f)
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     if ((cfg.RestoreComputeSignature.value_or_default() || cfg.RestoreGraphicSignature.value_or_default()) &&
         !D3D12Hooks::CanRestoreRootSignature(cmdList))
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     ScopedNrStateEnvelope stateEnvelope(cmdList);
     const auto desc = output->GetDesc();
-    const auto carrier = g_nr.residualComposed->GetDesc();
+    const auto carrier = g_nrResidual.residualComposed->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
         desc.Width != carrier.Width || desc.Height != carrier.Height || desc.Format != carrier.Format ||
         desc.DepthOrArraySize != 1 || desc.MipLevels != 1)
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     const auto arrival = SanitizedConfiguredState(
@@ -5290,7 +5310,7 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
         }
         if (composedCopySource)
         {
-            if (Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            if (Barrier(cmdList, g_nrResidual.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                 composedCopySource = false;
             else
@@ -5298,7 +5318,7 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
         }
         else if (composedUav)
         {
-            if (Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            if (Barrier(cmdList, g_nrResidual.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
                 composedUav = false;
             else
@@ -5309,15 +5329,15 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
 
     if (!Barrier(cmdList, output, arrival, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     outputReadable = true;
-    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+    if (!Barrier(cmdList, g_nrResidual.residualComposed, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     composedUav = true;
@@ -5327,19 +5347,19 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     apply.Height = desc.Height;
     apply.TransferStrength = std::clamp(strength, 0.0f, 1.0f);
     const bool composed = g_compose->DispatchResidualPass(cmdList, apply, output,
-        g_nr.residualHistory[g_nr.residualHistoryIndex & 1u], nullptr, nullptr, g_nr.residualComposed);
+        g_nrResidual.residualHistory[g_nrResidual.residualHistoryIndex & 1u], nullptr, nullptr, g_nrResidual.residualComposed);
     if (!composed)
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
 
-    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+    if (!Barrier(cmdList, g_nrResidual.residualComposed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                  D3D12_RESOURCE_STATE_COPY_SOURCE))
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     composedUav = false;
@@ -5349,33 +5369,33 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
                  D3D12_RESOURCE_STATE_COPY_DEST))
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     outputReadable = false;
     outputCopyDest = true;
-    cmdList->CopyResource(output, g_nr.residualComposed);
+    cmdList->CopyResource(output, g_nrResidual.residualComposed);
 
     if (!Barrier(cmdList, output, D3D12_RESOURCE_STATE_COPY_DEST, arrival))
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     outputCopyDest = false;
 
-    if (!Barrier(cmdList, g_nr.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
+    if (!Barrier(cmdList, g_nrResidual.residualComposed, D3D12_RESOURCE_STATE_COPY_SOURCE,
                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
     {
         restoreApplyStates();
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         return;
     }
     composedCopySource = false;
 
     if (!restoreApplyStates())
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
     }
 }
 
@@ -5431,9 +5451,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nr.reset = true;
         g_nr.wroteTarget = false;
         g_nr.preOriginalReady = false;
-        g_nr.residualPair.Cancel();
-        g_nr.residualStoreValid = false;
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualPair.Cancel();
+        g_nrResidual.residualStoreValid = false;
+        g_nrResidual.residualHistoryPrimed = false;
         g_nr.temporalContext.valid = false;
         Late::Cancel();
         DeferredSr::Cancel();
@@ -5444,9 +5464,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     {
         g_nr.frameGenerationPaused = false;
         g_nr.reset = true;
-        g_nr.residualPair.Cancel();
-        g_nr.residualStoreValid = false;
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualPair.Cancel();
+        g_nrResidual.residualStoreValid = false;
+        g_nrResidual.residualHistoryPrimed = false;
         Late::Cancel();
         DeferredSr::Cancel();
         g_nr.temporalContext.valid = false;
@@ -5474,9 +5494,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     }
     if (finishedMode)
     {
-        g_nr.residualPair.Cancel();
-        g_nr.residualStoreValid = false;
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualPair.Cancel();
+        g_nrResidual.residualStoreValid = false;
+        g_nrResidual.residualHistoryPrimed = false;
         if (!cfg.DlssNrEnabled.value_or_default())
         { DeferredSr::Cancel(); Late::Cancel(); return; }
         if (timingQueue || State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
@@ -5550,19 +5570,19 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     if (beforeUpscale)
     {
         // Even a disabled/skipped pre pass must invalidate the previous result.
-        if (g_nr.residualStoreValid)
-            g_nr.residualHistoryPrimed = false;
-        g_nr.residualPair.Cancel();
-        g_nr.residualStoreValid = false;
+        if (g_nrResidual.residualStoreValid)
+            g_nrResidual.residualHistoryPrimed = false;
+        g_nrResidual.residualPair.Cancel();
+        g_nrResidual.residualStoreValid = false;
     }
     const bool residualMode = cfg.DlssNrEnabled.value_or_default() &&
         runBeforeSr && cfg.DlssNrResidualAcrossRr.value_or_default() && rayReconstruction;
-    if (residualMode != g_nr.residualModeActive)
+    if (residualMode != g_nrResidual.residualModeActive)
     {
-        g_nr.residualPair.Cancel();
-        g_nr.residualHistoryPrimed = false;
-        g_nr.residualStoreValid = false;
-        g_nr.residualModeActive = residualMode;
+        g_nrResidual.residualPair.Cancel();
+        g_nrResidual.residualHistoryPrimed = false;
+        g_nrResidual.residualStoreValid = false;
+        g_nrResidual.residualModeActive = residualMode;
     }
     if (!cfg.DlssNrEnabled.value_or_default() || !deferredPipeline || rayReconstruction || runAfterFg)
     {
@@ -5667,7 +5687,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         (cfg.DlssNrHoldFrame.value_or_default() || cfg.DlssNrDebugView.value_or_default() != 0 ||
          cfg.DlssNrCompare.value_or_default() != 0 || cfg.DlssNrShowSkinMask.value_or_default()))
     {
-        g_nr.residualHistoryPrimed = false;
+        g_nrResidual.residualHistoryPrimed = false;
         ReportSkipOnce("disable Hold frame, Compare and Debug view for residual-across-RR");
         return;
     }
@@ -5752,14 +5772,14 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         if (outDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || outDesc.SampleDesc.Count != 1 ||
             outDesc.DepthOrArraySize != 1 || outDesc.MipLevels != 1)
             return;
-        if (g_nr.residualOutputWidth != outDesc.Width || g_nr.residualOutputHeight != outDesc.Height ||
-            g_nr.residualOutputFormat != outDesc.Format)
+        if (g_nrResidual.residualOutputWidth != outDesc.Width || g_nrResidual.residualOutputHeight != outDesc.Height ||
+            g_nrResidual.residualOutputFormat != outDesc.Format)
         {
-            ParkNrResource(g_nr.residualComposed);
-            g_nr.residualHistoryPrimed = false;
-            g_nr.residualOutputWidth = (unsigned) outDesc.Width;
-             g_nr.residualOutputHeight = outDesc.Height;
-             g_nr.residualOutputFormat = outDesc.Format;
+            ParkNrResource(g_nrResidual.residualComposed);
+            g_nrResidual.residualHistoryPrimed = false;
+            g_nrResidual.residualOutputWidth = (unsigned) outDesc.Width;
+             g_nrResidual.residualOutputHeight = outDesc.Height;
+             g_nrResidual.residualOutputFormat = outDesc.Format;
          }
     }
     frame.SubmissionEpoch = timingQueue != nullptr ? submissionEpoch : State::Instance().frameCount;
@@ -5926,8 +5946,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     }
 
     g_compose->Dispatch(cmdList, target, depth, motion, target, frame, timingQueue);
-    if (residualAcrossRr && g_nr.residualStoreValid)
-        g_nr.residualPair.Arm(cmdList, params, output);
+    if (residualAcrossRr && g_nrResidual.residualStoreValid)
+        g_nrResidual.residualPair.Arm(cmdList, params, output);
 }
 
 void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
@@ -6280,17 +6300,17 @@ void ShutdownNrContext()
         g_nr.superDown = nullptr;
     }
 
-    for (ID3D12Resource** r : { &g_nr.residualEdited, &g_nr.residualHistory[0],
-                               &g_nr.residualHistory[1], &g_nr.residualComposed })
+    for (ID3D12Resource** r : { &g_nrResidual.residualEdited, &g_nrResidual.residualHistory[0],
+                               &g_nrResidual.residualHistory[1], &g_nrResidual.residualComposed })
         if (*r != nullptr)
         {
             (*r)->Release();
             *r = nullptr;
         }
-    g_nr.residualPair.Cancel();
-    g_nr.residualStoreValid = false;
-    g_nr.residualHistoryPrimed = false;
-    g_nr.residualHistoryIndex = 0;
+    g_nrResidual.residualPair.Cancel();
+    g_nrResidual.residualStoreValid = false;
+    g_nrResidual.residualHistoryPrimed = false;
+    g_nrResidual.residualHistoryIndex = 0;
 
     if (g_nr.outputNative != nullptr)
     {
