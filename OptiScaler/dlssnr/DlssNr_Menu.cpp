@@ -979,6 +979,34 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::InsertNotification(resetNotice);
         }
 
+        // 快速配置预设 (Quick Style Presets)
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"快速配置预设："));
+        if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"💎 极致画质##nr")))
+        {
+            config->DlssNrPasses = 2;
+            config->DlssNrWorkingScale = 1.0f;
+            config->DlssNrApplyAfterRR = true;
+            ApplyPipelinePassCount(config, 2);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"⚖️ 平衡推荐##nr")))
+        {
+            config->DlssNrPasses = 1;
+            config->DlssNrWorkingScale.reset();
+            config->DlssNrApplyAfterRR = true;
+            ApplyPipelinePassCount(config, 1);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"⚡ 竞技性能##nr")))
+        {
+            config->DlssNrPasses = 1;
+            config->DlssNrWorkingScale = 0.75f;
+            config->DlssNrApplyAfterRR = false;
+            ApplyPipelinePassCount(config, 1);
+        }
+        ImGui::Spacing();
+
         HelpMarker(MENU_TEXT("Synthesises detail in the upscaler's frame, before frame generation sees it."
                              "\n\nNeeds two similarly named files beside OptiScaler, one character apart:"
                              "\n  nvngx_dlssnr.dll       NVIDIA's model (~165 MB) -- you supply it"
@@ -989,8 +1017,6 @@ void RenderMenu(Config* config, float menuResScale)
                              u8"\n  nvngx_dlssnr.dll       NVIDIA \u6a21\u578b\uff08\u7ea6 165 MB\uff0c\u9700\u81ea\u884c\u63d0\u4f9b\uff09"
                              u8"\n  nvngx.dll_dlssnr.dll   \u8f6c\u53d1\u5668\uff08\u7ea6 13 KB\uff0c\u968f\u5305\u63d0\u4f9b\uff09"
                              u8"\n\u8be5\u63a5\u53e3\u672a\u516c\u5f00\u6587\u6863\uff0c\u529f\u80fd\u901a\u8fc7\u76f4\u63a5\u8c03\u7528\u5b9e\u73b0\uff0c\u56e0\u6b64\u4e0d\u5c5e\u4e8e\u5b98\u65b9\u652f\u6301\u3002"));
-
-        RenderPipelineEditor(config);
 
         const auto activeFeature = State::Instance().currentFeature;
         const bool nativeDx12 = activeFeature == nullptr ||
@@ -1032,12 +1058,20 @@ void RenderMenu(Config* config, float menuResScale)
             }
         }
 
-
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
         const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
         ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
                            MenuText::Get(order, orderChinese.c_str()));
+
+        // 专家级神经管线与多层堆叠收纳抽屉 (收起数千行复杂拖拽编辑器)
+        ImGui::Spacing();
+        if (ImGui::TreeNode(MENU_AUTO("进阶神经管线与多层定制 (Advanced Pipeline & Layers)")))
+        {
+            RenderPipelineEditor(config);
+            RenderNrLayerEditor(config);
+            ImGui::TreePop();
+        }
         if (afterFgConfigured && !afterFgActive)
             ImGui::TextWrapped("%s", MENU_TEXT(
                 "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",
@@ -1169,8 +1203,6 @@ void RenderMenu(Config* config, float menuResScale)
         else
             HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
                                  u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
-
-        RenderNrLayerEditor(config);
 
         if (!showPass2)
             ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));

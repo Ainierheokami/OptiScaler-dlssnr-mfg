@@ -6264,140 +6264,171 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
 void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
 {
     auto config = ctx.config;
+    const float scale = ctx.menuResScale;
 
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader("FX (Final Filter)", ImGuiTreeNodeFlags_DefaultOpen); ch.IsHeaderOpen())
+
+    bool enabled = config->FxEnabled.value_or_default();
+    if (ImGui::Checkbox(MENU_AUTO("启用 FX 滤镜 (Enable FX Shaders)"), &enabled))
+        config->FxEnabled = enabled;
+    ShowHelpMarker("Runs after FG or finished-picture NR and before the overlay. Disabled by default.");
+
+    ImGui::BeginDisabled(!enabled);
+
+    // 1. 现代化一键风格预设卡片 (Quick Style Presets)
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Style Presets:", u8"风格预设："));
+
+    if (ImGui::Button(MENU_TEXT("Default##fx", u8"↺ 原画##fx")))
     {
-        ScopedIndent indent {};
-        ImGui::Spacing();
-
-        bool enabled = config->FxEnabled.value_or_default();
-        if (ImGui::Checkbox(MENU_AUTO("Enabled"), &enabled))
-            config->FxEnabled = enabled;
-        ShowHelpMarker("Runs after FG or finished-picture NR and before the overlay. Disabled by default.");
-
-        ImGui::BeginDisabled(!enabled);
-
-        auto slider = [](const char* label, CustomOptional<float>& setting, float minimum, float maximum,
-                         const char* format = "%.2f") {
-            float value = setting.value_or_default();
-            if (ImGui::SliderFloat(MENU_AUTO(label), &value, minimum, maximum, format))
-                setting = value;
-        };
-
-        slider("Intensity", config->FxIntensity, 0.0f, 1.0f);
-        slider("Temporal Smoothing", config->FxTemporalSmoothing, 0.0f, 0.90f);
-        ShowHelpMarker("Blends with the previous filtered frame to reduce colour pumping. Higher values can ghost during camera movement.");
-
-        ImGui::SeparatorText(MENU_AUTO("Light and Contrast"));
-        slider("Brightness", config->FxBrightness, -1.0f, 1.0f);
-        slider("Exposure", config->FxExposure, -4.0f, 4.0f);
-        slider("Contrast", config->FxContrast, -1.0f, 1.0f);
-        slider("Shadows", config->FxShadows, -1.0f, 1.0f);
-        slider("Midtones", config->FxMidtones, -1.0f, 1.0f);
-        slider("Highlights", config->FxHighlights, -1.0f, 1.0f);
-        slider("Whites", config->FxWhites, -1.0f, 1.0f);
-        slider("Blacks", config->FxBlacks, -1.0f, 1.0f);
-
-        ImGui::SeparatorText(MENU_AUTO("Color and White Balance"));
-        slider("Saturation", config->FxSaturation, -1.0f, 1.0f);
-        slider("Hue Shift", config->FxHueShift, -180.0f, 180.0f, "%.0f deg");
-        slider("Temperature", config->FxTemperature, -1.0f, 1.0f);
-        slider("Tint", config->FxTint, -1.0f, 1.0f);
-        slider("Vibrance", config->FxVibrance, -1.0f, 1.0f);
-
-        ImGui::SeparatorText(MENU_AUTO("Detail and Texture"));
-        slider("Clarity", config->FxClarity, 0.0f, 1.0f);
-        slider("Texture", config->FxTexture, -1.0f, 1.0f);
-        slider("Dehaze", config->FxDehaze, -1.0f, 1.0f);
-        slider("Sharpen", config->FxSharpen, 0.0f, 1.0f);
-        slider("Denoise", config->FxDenoise, 0.0f, 1.0f);
-
-        ImGui::SeparatorText(MENU_AUTO("Lens and Film"));
-        slider("Vignette", config->FxVignette, -1.0f, 1.0f);
-        slider("Blur", config->FxBlur, 0.0f, 1.0f);
-        slider("Bloom", config->FxBloom, 0.0f, 1.0f);
-        slider("Chromatic Aberration", config->FxChromaticAberration, 0.0f, 1.0f);
-        slider("Film Grain", config->FxFilmGrain, 0.0f, 1.0f);
-
-        ImGui::EndDisabled();
-
-        ImGui::TextDisabled(MENU_AUTO("Curves, HSL and LUT are not implemented in this build."));
+        config->FxBrightness = 0.0f;
+        config->FxExposure = 0.0f;
+        config->FxContrast = 0.0f;
+        config->FxShadows = 0.0f;
+        config->FxMidtones = 0.0f;
+        config->FxHighlights = 0.0f;
+        config->FxWhites = 0.0f;
+        config->FxBlacks = 0.0f;
+        config->FxSaturation = 0.0f;
+        config->FxHueShift = 0.0f;
+        config->FxTemperature = 0.0f;
+        config->FxTint = 0.0f;
+        config->FxVibrance = 0.0f;
+        config->FxClarity = 0.0f;
+        config->FxTexture = 0.0f;
+        config->FxDehaze = 0.0f;
+        config->FxSharpen = 0.0f;
+        config->FxDenoise = 0.0f;
+        config->FxVignette = 0.0f;
+        config->FxBlur = 0.0f;
+        config->FxBloom = 0.0f;
+        config->FxChromaticAberration = 0.0f;
+        config->FxFilmGrain = 0.0f;
     }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Cinematic##fx", u8"🎬 电影质感##fx")))
+    {
+        config->FxContrast = 0.20f;
+        config->FxTemperature = -0.15f;
+        config->FxVignette = 0.25f;
+        config->FxFilmGrain = 0.12f;
+        config->FxShadows = -0.08f;
+        config->FxHighlights = -0.05f;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Vibrant##fx", u8"🌿 通透鲜明##fx")))
+    {
+        config->FxContrast = 0.15f;
+        config->FxVibrance = 0.30f;
+        config->FxDehaze = 0.22f;
+        config->FxClarity = 0.18f;
+        config->FxSharpen = 0.15f;
+        config->FxVignette = 0.0f;
+        config->FxFilmGrain = 0.0f;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Cyberpunk##fx", u8"🌌 赛博冷调##fx")))
+    {
+        config->FxTemperature = -0.32f;
+        config->FxTint = 0.18f;
+        config->FxContrast = 0.24f;
+        config->FxBloom = 0.20f;
+        config->FxVignette = 0.28f;
+        config->FxSharpen = 0.20f;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Warm Film##fx", u8"🎞️ 暖调胶片##fx")))
+    {
+        config->FxTemperature = 0.26f;
+        config->FxFilmGrain = 0.22f;
+        config->FxVignette = 0.20f;
+        config->FxShadows = 0.12f;
+        config->FxContrast = -0.05f;
+    }
+
+    ImGui::Spacing();
+
+    // 2. 主控调节区 (Master Sliders - 仅 4 根最高频调节条)
+    auto slider = [](const char* label, CustomOptional<float>& setting, float minimum, float maximum,
+                     const char* format = "%.2f") {
+        float value = setting.value_or_default();
+        if (ImGui::SliderFloat(MENU_AUTO(label), &value, minimum, maximum, format))
+            setting = value;
+    };
+
+    slider("滤镜总强度 (Intensity)", config->FxIntensity, 0.0f, 1.0f);
+    slider("画面反差 (Contrast)", config->FxContrast, -1.0f, 1.0f);
+    slider("色温冷暖 (Temperature)", config->FxTemperature, -1.0f, 1.0f);
+    slider("电影暗角 (Vignette)", config->FxVignette, -1.0f, 1.0f);
+
+    ImGui::Spacing();
+
+    // 3. 专业参数抽屉 (折叠收纳 15+ 项微调参数，默认收起，杜绝滑块轰炸)
+    if (ImGui::TreeNode(MENU_AUTO("专业色彩与光学微调 (Pro Colorist Suite)")))
+    {
+        slider("时间平滑防闪烁 (Smoothing)", config->FxTemporalSmoothing, 0.0f, 0.90f);
+        slider("胶片颗粒质感 (Film Grain)", config->FxFilmGrain, 0.0f, 1.0f);
+        slider("通透去薄雾 (Dehaze)", config->FxDehaze, -1.0f, 1.0f);
+        slider("自然饱和度 (Vibrance)", config->FxVibrance, -1.0f, 1.0f);
+        slider("饱和度 (Saturation)", config->FxSaturation, -1.0f, 1.0f);
+        slider("色调 (Tint)", config->FxTint, -1.0f, 1.0f);
+        slider("曝光 (Exposure)", config->FxExposure, -4.0f, 4.0f);
+        slider("亮度 (Brightness)", config->FxBrightness, -1.0f, 1.0f);
+        slider("高光 (Highlights)", config->FxHighlights, -1.0f, 1.0f);
+        slider("阴影 (Shadows)", config->FxShadows, -1.0f, 1.0f);
+        slider("中间调 (Midtones)", config->FxMidtones, -1.0f, 1.0f);
+        slider("白色阶 (Whites)", config->FxWhites, -1.0f, 1.0f);
+        slider("黑色阶 (Blacks)", config->FxBlacks, -1.0f, 1.0f);
+        slider("清晰度 (Clarity)", config->FxClarity, 0.0f, 1.0f);
+        slider("纹理细节 (Texture)", config->FxTexture, -1.0f, 1.0f);
+        slider("锐化 (Sharpen)", config->FxSharpen, 0.0f, 1.0f);
+        slider("降噪 (Denoise)", config->FxDenoise, 0.0f, 1.0f);
+        slider("辉光 (Bloom)", config->FxBloom, 0.0f, 1.0f);
+        slider("色差弥散 (Chromatic Aberration)", config->FxChromaticAberration, 0.0f, 1.0f);
+        slider("模糊 (Blur)", config->FxBlur, 0.0f, 1.0f);
+        ImGui::TreePop();
+    }
+
+    ImGui::EndDisabled();
 }
 
 void MenuCommon::RenderMagnifierSettings(RenderMenuContext& ctx)
 {
-    auto& state = ctx.state;
     auto config = ctx.config;
+    const float scale = ctx.menuResScale;
 
-    // Magnifier -----------------------------
-    ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader("Magnifier", ImGuiTreeNodeFlags_DefaultOpen); ch.IsHeaderOpen())
+    // 轻量化画质微观辅助小挂件 (Compact Inspection Widget)
+    bool magnifierEnabled = config->MagnifierEnabled.value_or_default();
+    if (ImGui::Checkbox(MENU_AUTO("启用像素显微镜 (Magnifier)"), &magnifierEnabled))
+        config->MagnifierEnabled = magnifierEnabled;
+
+    if (magnifierEnabled)
     {
-        ScopedIndent indent {};
-        ImGui::Spacing();
-
-        bool magnifierEnabled = config->MagnifierEnabled.value_or_default();
-        if (ImGui::Checkbox(MENU_AUTO("Enable Magnifier"), &magnifierEnabled))
-            config->MagnifierEnabled = magnifierEnabled;
-
-        ImGui::BeginDisabled(!magnifierEnabled);
-
-        float magnifierSize = config->MagnifierSize.value_or_default();
-        if (ImGui::SliderFloat(MENU_AUTO("Size"), &magnifierSize, 5.0f, 50.0f, "%.1f%% of screen"))
-            config->MagnifierSize = magnifierSize;
-
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f * scale);
         int zoomFactor = config->MagnifierZoomFactor.value_or_default();
-        if (ImGui::SliderInt(MENU_AUTO("Zoom Factor"), &zoomFactor, 2, 20, "%dx"))
-            config->MagnifierZoomFactor = zoomFactor;
-
-        float borderSize = config->MagnifierBorderSize.value_or_default();
-        if (ImGui::SliderFloat(MENU_AUTO("Border Size"), &borderSize, 0.0f, 2.0f, "%.2f%% of screen"))
-            config->MagnifierBorderSize = borderSize;
-
-        ImGui::Separator();
-        ImGui::Text(MENU_AUTO("Positioning"));
+        int magIdx = (zoomFactor >= 8) ? 2 : ((zoomFactor >= 4) ? 1 : 0);
+        const char* magNames[] = { "2X 变焦", "4X 细节", "8X 微观" };
+        if (ImGui::Combo("##magScale", &magIdx, magNames, 3))
+        {
+            config->MagnifierZoomFactor = (magIdx == 2) ? 8 : ((magIdx == 1) ? 4 : 2);
+        }
 
         bool staticMode = config->MagnifierStaticPosX.has_value() && config->MagnifierStaticPosY.has_value();
-        if (staticMode)
+        ImGui::SameLine();
+        if (ImGui::Checkbox(MENU_AUTO("固定中心"), &staticMode))
         {
-            float staticX = config->MagnifierStaticPosX.value();
-            if (ImGui::SliderFloat(MENU_AUTO("Static Pos X"), &staticX, 0.0f, 100.0f, "%.1f%%"))
-                config->MagnifierStaticPosX = staticX;
-
-            float staticY = config->MagnifierStaticPosY.value();
-            if (ImGui::SliderFloat(MENU_AUTO("Static Pos Y"), &staticY, 0.0f, 100.0f, "%.1f%%"))
-                config->MagnifierStaticPosY = staticY;
-
-            if (ImGui::Button(MENU_AUTO("Reset Static Position (Follow Cursor)")))
+            if (staticMode)
+            {
+                config->MagnifierStaticPosX = 50.0f;
+                config->MagnifierStaticPosY = 50.0f;
+            }
+            else
             {
                 config->MagnifierStaticPosX.reset();
                 config->MagnifierStaticPosY.reset();
             }
         }
-        else
-        {
-            // Button to initialize static position mode
-            if (ImGui::Button(MENU_AUTO("Set Static Position")))
-            {
-                config->MagnifierStaticPosX = 50.0f;
-                config->MagnifierStaticPosY = 50.0f;
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled(MENU_AUTO("(Currently following cursor)"));
-
-            float offsetX = config->MagnifierCursorOffsetX.value_or_default();
-            if (ImGui::SliderFloat(MENU_AUTO("Cursor Offset X"), &offsetX, -300.0f, 300.0f, "%.0f px"))
-                config->MagnifierCursorOffsetX = offsetX;
-
-            float offsetY = config->MagnifierCursorOffsetY.value_or_default();
-            if (ImGui::SliderFloat(MENU_AUTO("Cursor Offset Y"), &offsetY, -300.0f, 300.0f, "%.0f px"))
-                config->MagnifierCursorOffsetY = offsetY;
-        }
-
-        ImGui::EndDisabled();
-        ImGui::Spacing();
     }
 }
 void MenuCommon::RenderQuirksSettings(RenderMenuContext& ctx)
@@ -8023,7 +8054,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
     {
         ImGui::TableNextColumn();
 
-        // ◀ 左列：核心神经与生成计算枢纽 (Compute & Neural Matrix)
+        // ◀ 左列：AI 神经算力与多帧生成中枢 (Compute & Neural Matrix)
 
         // 🧠 核心 1：DLSS 5 (NR) 神经渲染矩阵 (置顶旗舰)
         {
@@ -8043,32 +8074,11 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
                                    nrActive ? IM_COL32(0, 240, 160, 255) : IM_COL32(110, 125, 145, 200),
                                    menuResScale);
 
-            // 直接调用真实的 DLSS 5 (NR) 控制面板（管线顺序、最终画面去噪、模型强度与细节、Pass预设）
+            // 直接调用真实的 DLSS 5 (NR) 控制面板（预设卡片、执行时机、核心调节、高级专家抽屉）
             DlssNr::RenderMenu(config, menuResScale);
         }
 
-        // ⚡ 核心 2：SR / RR 超分辨率与光线重建
-        {
-            std::string srBadge = "SR STANDBY";
-            if (currentFeature != nullptr && !currentFeature->IsFrozen())
-            {
-                if (currentFeature->GetUpscalerType() == Upscaler::DLSSD)
-                    srBadge = "DLSS-RR (RayRecon)";
-                else
-                    srBadge = "SR: " + currentFeature->ShortName();
-            }
-
-            ScopedSciFiSection sec(MENU_TEXT("SUPER RESOLUTION & RAY RECON", u8"SR / RR \u8D85\u5206\u8FA8\u7387\u4E0E\u5149\u7EBF\u91CD\u5EFA"),
-                                   MENU_TEXT("[Core Scaler]", u8"[核心超分引擎]"),
-                                   srBadge.c_str(),
-                                   IM_COL32(0, 200, 255, 255),
-                                   menuResScale);
-
-            // 直接呈现真实的超分后端选择与切换（DLSS / DLSS-RR / XeSS / FSR）
-            RenderActiveUpscalerSettings(ctx);
-        }
-
-        // 🚀 核心 3：MFG 多帧生成矩阵
+        // 🚀 核心 2：MFG 多帧生成矩阵
         {
             bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
             ScopedSciFiSection sec(MENU_TEXT("MULTI-FRAME GENERATION (MFG)", u8"MFG \u591A\u5E27\u751F\u6210\u77E9\u9635"),
@@ -8082,7 +8092,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
             RenderFrameGenerationRuntimeSettings(ctx);
         }
 
-        // 📦 左侧收纳抽屉 (系统底层兼容与低延迟)
+        // 📦 左侧底层收纳抽屉 (系统底层兼容与低延迟)
         ImGui::Spacing();
         if (auto ch = ScopedCollapsingHeader(MENU_TEXT("System & Engine Vault (Reflex / Quirks / Advanced)",
                                                        u8"\u7CFB\u7EDF\u4E0E\u5E95\u5C42\u6536\u7EB3\uFF08Reflex\u4F4E\u5EF6\u8FDF / \u517C\u5BB9\u4FEE\u590D / \u9AD8\u7EA7\uFF09"));
@@ -8102,7 +8112,29 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         ImGui::TableNextColumn();
 
-        // ▶ 右列：视觉重构、滤镜特效与高清观测 (Visual Fidelity, FX & Inspection)
+        // ▶ 右列：超分辨率渲染与视觉后处理流 (Render Engine & Visual Shaders)
+
+        // ⚡ 核心 3：SR / RR 超分辨率与光线重建
+        {
+            std::string srBadge = "SR STANDBY";
+            if (currentFeature != nullptr && !currentFeature->IsFrozen())
+            {
+                if (currentFeature->GetUpscalerType() == Upscaler::DLSSD)
+                    srBadge = "DLSS-RR (RayRecon)";
+                else
+                    srBadge = "SR: " + currentFeature->ShortName();
+            }
+
+            ScopedSciFiSection sec(MENU_TEXT("SUPER RESOLUTION & RAY RECON", u8"SR / RR \u8D85\u5206\u8FA8\u7387\u4E0E\u5149\u7EBF\u91CD\u5EFA"),
+                                   MENU_TEXT("[Core Scaler]", u8"[核心超分引擎]"),
+                                   srBadge.c_str(),
+                                   IM_COL32(0, 200, 255, 255),
+                                   menuResScale);
+
+            // 直接呈现真实的超分后端选择与切换（DLSS / DLSS-RR / XeSS / FSR）
+            RenderActiveUpscalerSettings(ctx);
+            RenderActiveImageSettings(ctx);
+        }
 
         // 🎨 核心 4：FX 画面特效引擎与色彩滤镜
         {
@@ -8113,34 +8145,13 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
                                    fxActive ? IM_COL32(255, 175, 40, 255) : IM_COL32(110, 125, 145, 200),
                                    menuResScale);
 
-            // 直接呈现真实的 FX 滤镜调色控制（光影/对比度/色彩/纹理/暗角/颗粒）
+            // 现代化一键风格滤镜预设、4大主控滑块与折叠专业调色抽屉
             RenderFxSettings(ctx);
         }
 
-        // 🔍 核心 5：MAGNIFIER 高清实时显微镜
-        {
-            bool magActive = config->MagnifierEnabled.value_or_default();
-            ScopedSciFiSection sec(MENU_TEXT("PIXEL MAGNIFIER", u8"\u9AD8\u6E05\u653E\u5927\u4E0E\u50CF\u7D20\u663E\u5FAE\u955C"),
-                                   MENU_TEXT("[Real-time Zoom]", u8"[实时画质变焦]"),
-                                   magActive ? "● MAGNIFYING" : "○ STANDBY",
-                                   magActive ? IM_COL32(0, 230, 240, 255) : IM_COL32(110, 125, 145, 200),
-                                   menuResScale);
-
-            // 直接呈现真实的放大镜变焦控制与十字准星
-            RenderMagnifierSettings(ctx);
-        }
-
-        // 📐 核心 6：OPTICAL DETAIL 图像细节与几何纹理
-        {
-            ScopedSciFiSection sec(MENU_TEXT("IMAGE FIDELITY & TEXTURE", u8"\u56FE\u50CF\u9510\u5316\u4E0E\u7EB9\u7406\u7EC6\u8282"),
-                                   MENU_TEXT("[CAS / Mipmap]", u8"[锐化与贴图偏置]"),
-                                   "FIDELITY",
-                                   IM_COL32(150, 175, 205, 255),
-                                   menuResScale);
-
-            // 直接呈现真实的锐化、Mipmap 偏置与贴图过滤
-            RenderActiveImageSettings(ctx);
-        }
+        // 🔍 轻量化画质微观观测挂件 (Magnifier Mini-Widget - 紧凑不占大篇幅)
+        ImGui::Spacing();
+        RenderMagnifierSettings(ctx);
 
         // 📦 右侧收纳抽屉 (资源拦截、按键与日志管理)
         ImGui::Spacing();
