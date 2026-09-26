@@ -5708,6 +5708,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             LOG_INFO("DLSS-NR: residual-across-RR active -- MV-reprojected accumulator, blend {:.2f}",
                      std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f));
         }
+        return;
     }
     if (!stageConfigured)
         return;
@@ -5745,6 +5746,26 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
                        : depth == nullptr   ? "the parameters carried no depth"
                                             : "the parameters carried no motion vectors");
         return;
+    }
+
+    if (!beforeUpscale)
+    {
+        // Safe check: If this is an after-SR evaluate stage, guide resources (depth/motion) must
+        // match the target resolution or be compatible, otherwise model shader sampling causes GPU TDR crash.
+        const auto targetDesc = target->GetDesc();
+        const auto depthDesc = depth->GetDesc();
+        if (targetDesc.Width != depthDesc.Width || targetDesc.Height != depthDesc.Height)
+        {
+            static bool warnedResolutionMismatch = false;
+            if (!warnedResolutionMismatch)
+            {
+                warnedResolutionMismatch = true;
+                LOG_WARN("DLSS-NR after-SR stage skipped: guide resolution ({}x{}) does not match target ({}x{}). "
+                         "Full-res post-SR pass is unsafe without matching guides.",
+                         depthDesc.Width, depthDesc.Height, targetDesc.Width, targetDesc.Height);
+            }
+            return;
+        }
     }
 
     unsigned int createFlags = 0;
@@ -5960,28 +5981,51 @@ void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramete
                           bool afterRayReconstruction, unsigned long long submissionEpoch,
                           unsigned long long historyKey)
 {
-    EvaluateInternal(cmdList, params, false, timingQueue, rayReconstruction, afterRayReconstruction,
-                     submissionEpoch, historyKey);
+    try
+    {
+        std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+        EvaluateInternal(cmdList, params, false, timingQueue, rayReconstruction, afterRayReconstruction,
+                         submissionEpoch, historyKey);
+    }
+    catch (const std::exception& e)
+    {
+        LOG_ERROR("DLSS-NR EvaluateAfterUpscale exception: {}", e.what());
+    }
+    catch (...)
+    {
+        LOG_ERROR("DLSS-NR EvaluateAfterUpscale unknown exception caught");
+    }
 }
 
 void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
                            ID3D12CommandQueue* timingQueue, bool rayReconstruction,
                            unsigned long long submissionEpoch, unsigned long long historyKey)
 {
-    std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
-    const auto pipeline = RuntimePipeline(*Config::Instance());
-    const NrContextScope contextScope(PipelineContextFor(pipeline, true));
-    g_nr.wroteTarget = false;
-    g_nr.preOriginalReady = false;
-    const auto dispatchesBefore = g_nr.successfulDispatches;
-    EvaluateInternal(cmdList, params, true, timingQueue, rayReconstruction, false, submissionEpoch, historyKey);
+    try
+    {
+        std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
+        const auto pipeline = RuntimePipeline(*Config::Instance());
+        const NrContextScope contextScope(PipelineContextFor(pipeline, true));
+        g_nr.wroteTarget = false;
+        g_nr.preOriginalReady = false;
+        const auto dispatchesBefore = g_nr.successfulDispatches;
+        EvaluateInternal(cmdList, params, true, timingQueue, rayReconstruction, false, submissionEpoch, historyKey);
 
-    // EvaluateInternal's success counter is incremented only after the full model/resolve path has
-    // completed. That lets this wrapper distinguish a build-only or missing-input call from a result
-    // that is safe to hand to the game's upscaler.
-    g_nr.wroteTarget = g_nr.successfulDispatches != dispatchesBefore;
-    if (g_nr.wroteTarget)
-        g_nr.wroteTarget = StagePreUpscaleResult(cmdList, params);
+        // EvaluateInternal's success counter is incremented only after the full model/resolve path has
+        // completed. That lets this wrapper distinguish a build-only or missing-input call from a result
+        // that is safe to hand to the game's upscaler.
+        g_nr.wroteTarget = g_nr.successfulDispatches != dispatchesBefore;
+        if (g_nr.wroteTarget)
+            g_nr.wroteTarget = StagePreUpscaleResult(cmdList, params);
+    }
+    catch (const std::exception& e)
+    {
+        LOG_ERROR("DLSS-NR EvaluateBeforeUpscale exception: {}", e.what());
+    }
+    catch (...)
+    {
+        LOG_ERROR("DLSS-NR EvaluateBeforeUpscale unknown exception caught");
+    }
 }
 
 ID3D12Resource* PreUpscaleResult()

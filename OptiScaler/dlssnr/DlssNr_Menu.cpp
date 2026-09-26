@@ -956,7 +956,8 @@ void RenderMenu(Config* config, float menuResScale)
 
     // DLSS Neural Rendering -----------------------------
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader(MENU_TEXT("DLSS Neural Rendering", u8"DLSS \u795E\u7ECF\u6E32\u67D3"));
+    if (auto ch = ScopedCollapsingHeader(MENU_TEXT("DLSS Neural Controls", u8"DLSS \u795E\u7ECF\u6E32\u67D3\u6838\u5FC3\u63A7\u5236"),
+                                         ImGuiTreeNodeFlags_DefaultOpen);
         ch.IsHeaderOpen())
     {
         ScopedIndent indent {};

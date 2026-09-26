@@ -136,9 +136,14 @@ static const QuirkEntry quirkTable[] = {
     // Reflex hooking crashes the game
     QUIRK_ENTRY("endfield.exe", GameQuirk::ForceCreateD3D12Device, GameQuirk::DisableFakenvapi),
 
-    // Neverness to Everness
+    // Neverness to Everness (异环)
     // Kernel hooks required to unlock DLSS inputs
     QUIRK_ENTRY("htgame.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
+    QUIRK_ENTRY_UE(htgame, GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
+    QUIRK_ENTRY("ntegame.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
+    QUIRK_ENTRY_UE(ntegame, GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
+    QUIRK_ENTRY("nte.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
+    QUIRK_ENTRY_UE(nte, GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs, GameQuirk::DontUseNtDllHooks),
 
     // Wuthering Waves
     // Kernel hooks required to unlock DLSS inputs, DoNotPreserveFGSwapChain for fixing XeFG

@@ -1152,22 +1152,24 @@ void MenuCommon::ApplyThemeStyle()
     auto conf = Config::Instance();
     bool lightTheme = conf->LightTheme.value_or_default();
 
-    style.WindowRounding = 2.0f;
-    style.ChildRounding = 1.0f;
-    style.FrameRounding = 2.0f;
-    style.PopupRounding = 2.0f;
-    style.ScrollbarRounding = 2.0f;
-    style.GrabRounding = 2.0f;
-    style.TabRounding = 2.0f;
+    style.WindowRounding = 8.0f;
+    style.ChildRounding = 6.0f;
+    style.FrameRounding = 5.0f;
+    style.PopupRounding = 6.0f;
+    style.ScrollbarRounding = 8.0f;
+    style.GrabRounding = 4.0f;
+    style.TabRounding = 5.0f;
 
     style.WindowBorderSize = 1.0f;
     style.PopupBorderSize = 1.0f;
 
-    style.FrameBorderSize = lightTheme ? 1.0f : 0.0f;
-    style.TabBorderSize = lightTheme ? 1.0f : 0.0f;
+    style.FrameBorderSize = 0.5f;
+    style.TabBorderSize = 0.0f;
 
     style.ScrollbarSize = 10.0f;
     style.GrabMinSize = 10.0f;
+    style.ItemSpacing = ImVec2(8.0f, 6.0f);
+    style.FramePadding = ImVec2(7.0f, 4.0f);
 
     auto Clamp01 = [](float v) { return std::max(0.0f, std::min(v, 1.0f)); };
 
@@ -1187,21 +1189,27 @@ void MenuCommon::ApplyThemeStyle()
     ImVec4 accent = ImVec4(conf->MenuAccentColorR.value_or_default(), conf->MenuAccentColorG.value_or_default(),
                            conf->MenuAccentColorB.value_or_default(), 1.0f);
 
+    // 如果检测到老版本的默认土味深蓝，自动升级为现代未来极光青 (Electric Cyber Cyan)
+    if (std::abs(accent.x - 0.00f) < 0.02f && std::abs(accent.y - 0.40f) < 0.02f && std::abs(accent.z - 0.77f) < 0.02f)
+    {
+        accent = ImVec4(0.00f, 0.88f, 0.96f, 1.0f);
+    }
+
     ImVec4 bgAccent = ImVec4(conf->MenuBGColorR.value_or_default(), conf->MenuBGColorG.value_or_default(),
                              conf->MenuBGColorB.value_or_default(), 1.0f);
 
     float luminance = Luminance(accent);
 
-    const ImVec4 bgDark = lightTheme ? ImVec4(0.80f, 0.82f, 0.86f, 1.00f) : ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
-    const ImVec4 bgMid = lightTheme ? ImVec4(0.89f, 0.91f, 0.95f, 1.00f) : ImVec4(0.11f, 0.11f, 0.12f, 1.00f);
-    const ImVec4 bgLight = lightTheme ? ImVec4(0.96f, 0.97f, 0.99f, 1.00f) : ImVec4(0.14f, 0.14f, 0.15f, 1.00f);
+    const ImVec4 bgDark = lightTheme ? ImVec4(0.84f, 0.87f, 0.91f, 1.00f) : ImVec4(0.06f, 0.08f, 0.11f, 1.00f);
+    const ImVec4 bgMid = lightTheme ? ImVec4(0.91f, 0.93f, 0.96f, 1.00f) : ImVec4(0.09f, 0.12f, 0.16f, 1.00f);
+    const ImVec4 bgLight = lightTheme ? ImVec4(0.96f, 0.97f, 0.99f, 1.00f) : ImVec4(0.13f, 0.17f, 0.23f, 1.00f);
 
-    const ImVec4 textPrimary = lightTheme ? ImVec4(0.05f, 0.06f, 0.08f, 1.00f) : ImVec4(0.90f, 0.93f, 0.95f, 1.00f);
-    const ImVec4 textDim = lightTheme ? ImVec4(0.22f, 0.25f, 0.31f, 1.00f) : ImVec4(0.54f, 0.58f, 0.62f, 1.00f);
+    const ImVec4 textPrimary = lightTheme ? ImVec4(0.05f, 0.06f, 0.08f, 1.00f) : ImVec4(0.95f, 0.97f, 1.00f, 1.00f);
+    const ImVec4 textDim = lightTheme ? ImVec4(0.24f, 0.28f, 0.35f, 1.00f) : ImVec4(0.58f, 0.65f, 0.75f, 1.00f);
 
-    const ImVec4 borderCol = lightTheme ? ImVec4(0.35f, 0.40f, 0.50f, 1.00f) : ImVec4(0.24f, 0.24f, 0.26f, 1.00f);
-    const ImVec4 dimBg = lightTheme ? ImVec4(0.30f, 0.33f, 0.38f, 0.20f) : ImVec4(0.09f, 0.10f, 0.13f, 0.20f);
-    const ImVec4 modalDimBg = lightTheme ? ImVec4(0.22f, 0.24f, 0.28f, 0.55f) : ImVec4(0.04f, 0.04f, 0.07f, 0.55f);
+    const ImVec4 borderCol = lightTheme ? ImVec4(0.40f, 0.46f, 0.56f, 0.80f) : ImVec4(0.20f, 0.27f, 0.38f, 0.70f);
+    const ImVec4 dimBg = lightTheme ? ImVec4(0.30f, 0.33f, 0.38f, 0.25f) : ImVec4(0.05f, 0.07f, 0.10f, 0.40f);
+    const ImVec4 modalDimBg = lightTheme ? ImVec4(0.22f, 0.24f, 0.28f, 0.60f) : ImVec4(0.03f, 0.04f, 0.06f, 0.65f);
 
     // MenuBGColor: only background/surface tint.
     auto BgTint = [&](const ImVec4& base, float strength = 1.0f, float alpha = 1.0f)
@@ -1282,39 +1290,41 @@ void MenuCommon::ApplyThemeStyle()
     c[ImGuiCol_WindowBg] = BgTint(bgDark, 1.00f, Config::Instance()->MenuBGColorA.value_or_default());
     c[ImGuiCol_ChildBg] = BgTint(bgMid, 1.10f, minAlpha + 0.1f);
     c[ImGuiCol_PopupBg] =
-        lightTheme ? BgTint(bgLight, 0.90f) : BgTint(ImVec4(0.09f, 0.10f, 0.13f, 0.97f), 0.90f, 0.97f);
+        lightTheme ? BgTint(bgLight, 0.90f) : BgTint(ImVec4(0.08f, 0.10f, 0.14f, 0.98f), 0.90f, 0.98f);
     c[ImGuiCol_MenuBarBg] = BgTint(bgDark, 0.85f);
     c[ImGuiCol_DockingEmptyBg] = BgTint(bgDark, 0.75f);
 
     c[ImGuiCol_Border] = borderCol;
     c[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
 
-    // Neutral background, not MenuBGColor.
-    c[ImGuiCol_FrameBg] = BgTint(bgLight, 0.50f, minAlpha + 0.15f);
-    c[ImGuiCol_FrameBgHovered] = SurfaceHover();
-    c[ImGuiCol_FrameBgActive] = SurfaceActive();
+    // 控件背景 (输入框、滑块导轨): 暗黑科技微透底色
+    c[ImGuiCol_FrameBg] = lightTheme ? ImVec4(0.92f, 0.94f, 0.97f, 0.85f) : ImVec4(0.09f, 0.12f, 0.17f, 0.85f);
+    c[ImGuiCol_FrameBgHovered] = lightTheme ? Mix(c[ImGuiCol_FrameBg], accent, 0.15f) : Mix(c[ImGuiCol_FrameBg], accent, 0.18f);
+    c[ImGuiCol_FrameBgActive] = lightTheme ? Mix(c[ImGuiCol_FrameBg], accent, 0.25f) : Mix(c[ImGuiCol_FrameBg], accent, 0.30f);
 
-    c[ImGuiCol_TitleBg] = BgTint(bgTitle, 0.40f);
-    c[ImGuiCol_TitleBgActive] = TitleActive();
-    c[ImGuiCol_TitleBgCollapsed] = ImVec4(bgTitle.x, bgTitle.y, bgTitle.z, 0.75f);
+    c[ImGuiCol_TitleBg] = BgTint(bgDark, 0.95f);
+    c[ImGuiCol_TitleBgActive] = Mix(BgTint(bgDark, 0.95f), accent, 0.15f);
+    c[ImGuiCol_TitleBgCollapsed] = ImVec4(bgDark.x, bgDark.y, bgDark.z, 0.75f);
 
     c[ImGuiCol_ScrollbarBg] = BgTint(bgDark, 0.60f, minAlpha + 0.2f);
-    c[ImGuiCol_ScrollbarGrab] = AccentSoft();
-    c[ImGuiCol_ScrollbarGrabHovered] = AccentMed();
+    c[ImGuiCol_ScrollbarGrab] = AccentSoft(0.70f);
+    c[ImGuiCol_ScrollbarGrabHovered] = AccentMed(0.85f);
     c[ImGuiCol_ScrollbarGrabActive] = AccentStrong();
 
     c[ImGuiCol_CheckMark] = AccentReadable();
-    c[ImGuiCol_SliderGrab] = AccentMed();
+    c[ImGuiCol_SliderGrab] = AccentMed(0.85f);
     c[ImGuiCol_SliderGrabActive] = AccentReadable();
     c[ImGuiCol_InputTextCursor] = AccentReadable();
 
-    c[ImGuiCol_Button] = AccentSoft();
-    c[ImGuiCol_ButtonHovered] = AccentMed();
-    c[ImGuiCol_ButtonActive] = AccentStrong();
+    // Button: 柔和半透发光按钮，拒绝原版土味实心蓝
+    c[ImGuiCol_Button] = lightTheme ? Mix(bgLight, accent, 0.15f, 0.85f) : Mix(bgLight, accent, 0.14f, 0.78f);
+    c[ImGuiCol_ButtonHovered] = lightTheme ? Mix(bgLight, accent, 0.32f, 0.95f) : Mix(bgLight, accent, 0.28f, 0.90f);
+    c[ImGuiCol_ButtonActive] = AccentStrong(0.90f);
 
-    c[ImGuiCol_Header] = AccentSoft(0.90f);
-    c[ImGuiCol_HeaderHovered] = AccentMed(0.95f);
-    c[ImGuiCol_HeaderActive] = AccentStrong();
+    // Header: 现代暗黑卡片面板折叠条，杜绝大色块
+    c[ImGuiCol_Header] = lightTheme ? Mix(bgLight, accent, 0.14f, 0.85f) : Mix(bgMid, accent, 0.12f, 0.75f);
+    c[ImGuiCol_HeaderHovered] = lightTheme ? Mix(bgLight, accent, 0.28f, 0.92f) : Mix(bgLight, accent, 0.22f, 0.88f);
+    c[ImGuiCol_HeaderActive] = lightTheme ? Mix(bgLight, accent, 0.42f, 1.00f) : Mix(bgLight, accent, 0.35f, 0.95f);
 
     c[ImGuiCol_Separator] = borderCol;
     c[ImGuiCol_SeparatorHovered] = AccentMed(0.85f);
@@ -6256,7 +6266,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
     auto config = ctx.config;
 
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader("FX (Final Filter)"); ch.IsHeaderOpen())
+    if (auto ch = ScopedCollapsingHeader("FX (Final Filter)", ImGuiTreeNodeFlags_DefaultOpen); ch.IsHeaderOpen())
     {
         ScopedIndent indent {};
         ImGui::Spacing();
@@ -6323,7 +6333,7 @@ void MenuCommon::RenderMagnifierSettings(RenderMenuContext& ctx)
 
     // Magnifier -----------------------------
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader("Magnifier"); ch.IsHeaderOpen())
+    if (auto ch = ScopedCollapsingHeader("Magnifier", ImGuiTreeNodeFlags_DefaultOpen); ch.IsHeaderOpen())
     {
         ScopedIndent indent {};
         ImGui::Spacing();
@@ -6669,23 +6679,24 @@ void MenuCommon::RenderThemeSettings(RenderMenuContext& ctx)
         ImGui::Text(MENU_AUTO("Presets:"));
         ImGui::SameLine(0.0f, 6.0f);
 
+        ImVec4 colorCyan = { 0.00f, 0.88f, 0.96f, 1.0f };
         ImVec4 colorBlue = { 0.00f, 0.40f, 0.77f, 1.0f };
         ImVec4 colorTeal = { 0.00f, 1.00f, 0.91f, 1.0f };
         ImVec4 colorGray = { 0.54f, 0.54f, 0.54f, 1.0f };
         ImVec4 colorYellow = { 1.00f, 0.89f, 0.00f, 1.0f };
-        ImVec4 colorGreen = { 0.25f, 1.00f, 0.00f, 1.0f };
+        ImVec4 colorGreen = { 0.00f, 0.90f, 0.50f, 1.0f };
         ImVec4 colorRed = { 1.00f, 0.00f, 0.00f, 1.0f };
         ImVec4 colorOrange = { 1.00f, 0.52f, 0.00f, 1.0f };
         ImVec4 colorPurple = { 0.576f, 0.00f, 1.00f, 1.0f };
 
         ImVec4 color = {};
 
-        color = colorBlue;
+        color = colorCyan;
         ImGui::PushStyleColor(ImGuiCol_Button, AccentSoft(color));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, AccentMed(color));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, AccentStrong(color));
 
-        if (ImGui::Button(MENU_AUTO("Blue")))
+        if (ImGui::Button(MENU_AUTO("Cyan")))
         {
             ImGui::PopStyleColor(3);
 
@@ -7568,41 +7579,583 @@ void MenuCommon::RenderKeybindSettings(RenderMenuContext& ctx)
     }
 }
 
+void MenuCommon::RenderTelemetryDashboard(RenderMenuContext& ctx)
+{
+    auto& state = ctx.state;
+    auto config = ctx.config;
+    auto currentFeature = ctx.currentFeature;
+    const float menuResScale = ctx.menuResScale;
+
+    const float fps = (ctx.frameRate > 0.0 && std::isfinite(ctx.frameRate)) ? (float) ctx.frameRate : 0.0f;
+    const float frameTime = (ctx.frameTime > 0.0 && std::isfinite(ctx.frameTime)) ? (float) ctx.frameTime : 0.0f;
+
+    float upscaleTime = 0.0f;
+    if (!state.upscaleTimes.empty() && std::isfinite(state.upscaleTimes.back()))
+        upscaleTime = static_cast<float>(state.upscaleTimes.back());
+
+    float nrTime = 0.0f;
+    auto nrGpuTime = DlssNr::LastGpuTime();
+    if (nrGpuTime.has_value() && std::isfinite(nrGpuTime.value()))
+        nrTime = static_cast<float>(nrGpuTime.value());
+
+    const float totalUpscaleTime = upscaleTime + nrTime;
+
+    float scaleRatio = 1.0f;
+    uint32_t renderW = 0, renderH = 0, targetW = 0, targetH = 0;
+    const bool featureValid = (currentFeature != nullptr && !currentFeature->IsFrozen());
+    if (featureValid)
+    {
+        renderW = currentFeature->RenderWidth();
+        renderH = currentFeature->RenderHeight();
+        targetW = currentFeature->TargetWidth();
+        targetH = currentFeature->TargetHeight();
+        if (renderW > 0 && targetW > 0)
+            scaleRatio = (float) targetW / (float) renderW;
+    }
+
+    ImGui::Spacing();
+
+    const float cardHeight = 104.0f * menuResScale;
+    const float dialRadius = 30.0f * menuResScale;
+    const float strokeThickness = 5.0f * menuResScale;
+
+    if (ImGui::BeginTable("telemetry_dashboard", 4, ImGuiTableFlags_SizingStretchSame))
+    {
+        // --- 仪表盘 1: 实时 FPS 速度计 ---
+        ImGui::TableNextColumn();
+        {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            float availWidth = ImGui::GetContentRegionAvail().x;
+            if (availWidth < 120.0f * menuResScale)
+                availWidth = 120.0f * menuResScale;
+            ImVec2 p1 = ImVec2(p0.x + availWidth, p0.y + cardHeight);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(p0, p1, IM_COL32(18, 22, 30, 230), 8.0f * menuResScale);
+            drawList->AddRect(p0, p1, IM_COL32(45, 58, 78, 200), 8.0f * menuResScale, 0, 1.2f);
+
+            const char* title = MENU_TEXT("FPS SPEEDOMETER", u8"FPS \u901F\u5EA6\u8BA1");
+            drawList->AddText(ImVec2(p0.x + 8.0f * menuResScale, p0.y + 6.0f * menuResScale),
+                              IM_COL32(130, 160, 200, 230), title);
+
+            const ImVec2 center = ImVec2(p0.x + availWidth * 0.5f, p0.y + 56.0f * menuResScale);
+            const float startAngle = 2.35619449f; // 135 deg
+            const float endAngle = 7.06858347f;   // 405 deg
+            const float totalSpan = endAngle - startAngle;
+
+            drawList->PathArcTo(center, dialRadius, startAngle, endAngle, 32);
+            drawList->PathStroke(IM_COL32(35, 45, 62, 180), 0, strokeThickness);
+
+            for (int i = 0; i <= 4; ++i)
+            {
+                float tickAngle = startAngle + totalSpan * (i / 4.0f);
+                ImVec2 t1 = ImVec2(center.x + cosf(tickAngle) * (dialRadius - 7.0f * menuResScale),
+                                   center.y + sinf(tickAngle) * (dialRadius - 7.0f * menuResScale));
+                ImVec2 t2 = ImVec2(center.x + cosf(tickAngle) * (dialRadius - 3.0f * menuResScale),
+                                   center.y + sinf(tickAngle) * (dialRadius - 3.0f * menuResScale));
+                drawList->AddLine(t1, t2, IM_COL32(75, 95, 125, 200), 1.0f);
+            }
+
+            const float maxFps = (fps > 165.0f) ? (fps > 240.0f ? 360.0f : 240.0f) : 165.0f;
+            const float progress = std::clamp(fps / maxFps, 0.0f, 1.0f);
+            const float currentAngle = startAngle + totalSpan * progress;
+
+            ImU32 arcColor;
+            if (fps >= 120.0f)
+                arcColor = IM_COL32(0, 230, 255, 255);
+            else if (fps >= 60.0f)
+                arcColor = IM_COL32(46, 213, 115, 255);
+            else if (fps >= 40.0f)
+                arcColor = IM_COL32(255, 171, 0, 255);
+            else
+                arcColor = IM_COL32(255, 71, 87, 255);
+
+            if (progress > 0.005f)
+            {
+                drawList->PathArcTo(center, dialRadius, startAngle, currentAngle, 32);
+                drawList->PathStroke(arcColor, 0, strokeThickness);
+
+                ImVec2 tip = ImVec2(center.x + cosf(currentAngle) * dialRadius,
+                                    center.y + sinf(currentAngle) * dialRadius);
+                drawList->AddCircleFilled(tip, 4.0f * menuResScale, (arcColor & 0x00FFFFFF) | 0x66000000);
+                drawList->AddCircleFilled(tip, 2.0f * menuResScale, IM_COL32(255, 255, 255, 255));
+            }
+
+            char fpsBuf[16];
+            snprintf(fpsBuf, sizeof(fpsBuf), "%d", (int) std::round(fps));
+            ImVec2 fpsTextSize = ImGui::CalcTextSize(fpsBuf);
+            drawList->AddText(ImVec2(center.x - fpsTextSize.x * 0.5f, center.y - fpsTextSize.y * 0.65f),
+                              IM_COL32(255, 255, 255, 255), fpsBuf);
+
+            char ftBuf[32];
+            snprintf(ftBuf, sizeof(ftBuf), "%.1f ms", frameTime);
+            ImVec2 ftTextSize = ImGui::CalcTextSize(ftBuf);
+            drawList->AddText(ImVec2(center.x - ftTextSize.x * 0.5f, p1.y - 18.0f * menuResScale),
+                              IM_COL32(160, 185, 215, 230), ftBuf);
+
+            ImGui::Dummy(ImVec2(availWidth, cardHeight));
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s: %.2f FPS\n%s: %.2f ms\n%s: %d FPS",
+                                  MENU_TEXT("Instant Framerate", u8"\u77AC\u65F6\u5E27\u7387"), fps,
+                                  MENU_TEXT("Frametime", u8"\u5E27\u8017\u65F6"), frameTime,
+                                  MENU_TEXT("Target Scale", u8"\u8868\u76D8\u4E0A\u9650"), (int) maxFps);
+            }
+        }
+
+        // --- 仪表盘 2: 管线延迟与耗时双轨仪表 ---
+        ImGui::TableNextColumn();
+        {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            float availWidth = ImGui::GetContentRegionAvail().x;
+            if (availWidth < 120.0f * menuResScale)
+                availWidth = 120.0f * menuResScale;
+            ImVec2 p1 = ImVec2(p0.x + availWidth, p0.y + cardHeight);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(p0, p1, IM_COL32(18, 22, 30, 230), 8.0f * menuResScale);
+            drawList->AddRect(p0, p1, IM_COL32(45, 58, 78, 200), 8.0f * menuResScale, 0, 1.2f);
+
+            const char* title = MENU_TEXT("PIPELINE & LATENCY", u8"\u7BA1\u7EBF\u4E0E\u8D85\u5206\u8017\u65F6");
+            drawList->AddText(ImVec2(p0.x + 8.0f * menuResScale, p0.y + 6.0f * menuResScale),
+                              IM_COL32(130, 160, 200, 230), title);
+
+            const ImVec2 center = ImVec2(p0.x + availWidth * 0.5f, p0.y + 56.0f * menuResScale);
+            const float startAngle = 2.35619449f;
+            const float endAngle = 7.06858347f;
+            const float totalSpan = endAngle - startAngle;
+
+            const float ftProgress = std::clamp(frameTime / 33.33f, 0.0f, 1.0f);
+            drawList->PathArcTo(center, dialRadius, startAngle, endAngle, 32);
+            drawList->PathStroke(IM_COL32(35, 45, 62, 180), 0, strokeThickness);
+
+            ImU32 ftColor = frameTime <= 8.33f ? IM_COL32(0, 230, 255, 255) :
+                            (frameTime <= 16.67f ? IM_COL32(46, 213, 115, 255) :
+                            (frameTime <= 33.33f ? IM_COL32(255, 171, 0, 255) : IM_COL32(255, 71, 87, 255)));
+
+            if (ftProgress > 0.005f)
+            {
+                drawList->PathArcTo(center, dialRadius, startAngle, startAngle + totalSpan * ftProgress, 32);
+                drawList->PathStroke(ftColor, 0, strokeThickness);
+            }
+
+            const float innerRadius = dialRadius - 7.5f * menuResScale;
+            drawList->PathArcTo(center, innerRadius, startAngle, endAngle, 24);
+            drawList->PathStroke(IM_COL32(28, 35, 48, 160), 0, 3.0f * menuResScale);
+
+            const float workProgress = std::clamp(totalUpscaleTime / 16.67f, 0.0f, 1.0f);
+            if (workProgress > 0.005f)
+            {
+                drawList->PathArcTo(center, innerRadius, startAngle, startAngle + totalSpan * workProgress, 24);
+                drawList->PathStroke(IM_COL32(170, 85, 255, 255), 0, 3.0f * menuResScale);
+            }
+
+            char workBuf[16];
+            snprintf(workBuf, sizeof(workBuf), "%.1f", totalUpscaleTime);
+            ImVec2 workTextSize = ImGui::CalcTextSize(workBuf);
+            drawList->AddText(ImVec2(center.x - workTextSize.x * 0.5f, center.y - workTextSize.y * 0.65f),
+                              IM_COL32(215, 160, 255, 255), workBuf);
+
+            char detBuf[48];
+            snprintf(detBuf, sizeof(detBuf), "UP:%.1f|NR:%.1fms", upscaleTime, nrTime);
+            ImVec2 detTextSize = ImGui::CalcTextSize(detBuf);
+            drawList->AddText(ImVec2(center.x - detTextSize.x * 0.5f, p1.y - 18.0f * menuResScale),
+                              IM_COL32(160, 185, 215, 230), detBuf);
+
+            ImGui::Dummy(ImVec2(availWidth, cardHeight));
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s: %.2f ms\n%s: %.2f ms\n%s: %.2f ms\n%s: %.1f%%",
+                                  MENU_TEXT("Total FrameTime", u8"\u603B\u5E27\u8017\u65F6"), frameTime,
+                                  MENU_TEXT("Upscaler Pass", u8"\u8D85\u5206\u5904\u7406"), upscaleTime,
+                                  MENU_TEXT("Neural Rendering", u8"\u795E\u7ECF\u6E32\u67D3"), nrTime,
+                                  MENU_TEXT("Pipeline Load", u8"\u8D85\u5206\u7BA1\u7EBF\u5360\u6BD4"),
+                                  frameTime > 0.0f ? (totalUpscaleTime / frameTime) * 100.0f : 0.0f);
+            }
+        }
+
+        // --- 仪表盘 3: 超分辨率放大倍率仪表 ---
+        ImGui::TableNextColumn();
+        {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            float availWidth = ImGui::GetContentRegionAvail().x;
+            if (availWidth < 120.0f * menuResScale)
+                availWidth = 120.0f * menuResScale;
+            ImVec2 p1 = ImVec2(p0.x + availWidth, p0.y + cardHeight);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(p0, p1, IM_COL32(18, 22, 30, 230), 8.0f * menuResScale);
+            drawList->AddRect(p0, p1, IM_COL32(45, 58, 78, 200), 8.0f * menuResScale, 0, 1.2f);
+
+            const char* title = MENU_TEXT("SCALE RATIO", u8"\u8D85\u5206\u500D\u7387\u4E0E\u89E3\u6790\u5EA6");
+            drawList->AddText(ImVec2(p0.x + 8.0f * menuResScale, p0.y + 6.0f * menuResScale),
+                              IM_COL32(130, 160, 200, 230), title);
+
+            const ImVec2 center = ImVec2(p0.x + availWidth * 0.5f, p0.y + 56.0f * menuResScale);
+            const float startAngle = 2.35619449f;
+            const float endAngle = 7.06858347f;
+            const float totalSpan = endAngle - startAngle;
+
+            drawList->PathArcTo(center, dialRadius, startAngle, endAngle, 32);
+            drawList->PathStroke(IM_COL32(35, 45, 62, 180), 0, strokeThickness);
+
+            const float ratioNorm = std::clamp((scaleRatio - 1.0f) / 2.0f, 0.0f, 1.0f);
+            const float currentAngle = startAngle + totalSpan * ratioNorm;
+
+            ImU32 ratioColor;
+            const char* presetName = "CUSTOM";
+            if (scaleRatio <= 1.05f) {
+                ratioColor = IM_COL32(185, 115, 255, 255);
+                presetName = "DLAA 1.0X";
+            } else if (scaleRatio <= 1.35f) {
+                ratioColor = IM_COL32(65, 160, 255, 255);
+                presetName = "ULTRA Q";
+            } else if (scaleRatio <= 1.55f) {
+                ratioColor = IM_COL32(40, 220, 160, 255);
+                presetName = "QUALITY";
+            } else if (scaleRatio <= 1.75f) {
+                ratioColor = IM_COL32(250, 190, 45, 255);
+                presetName = "BALANCED";
+            } else if (scaleRatio <= 2.05f) {
+                ratioColor = IM_COL32(255, 130, 45, 255);
+                presetName = "PERF";
+            } else {
+                ratioColor = IM_COL32(255, 80, 140, 255);
+                presetName = "ULTRA PERF";
+            }
+
+            drawList->PathArcTo(center, dialRadius, startAngle, currentAngle, 32);
+            drawList->PathStroke(ratioColor, 0, strokeThickness);
+
+            ImVec2 tip = ImVec2(center.x + cosf(currentAngle) * dialRadius,
+                                center.y + sinf(currentAngle) * dialRadius);
+            drawList->AddCircleFilled(tip, 4.0f * menuResScale, (ratioColor & 0x00FFFFFF) | 0x66000000);
+            drawList->AddCircleFilled(tip, 2.0f * menuResScale, IM_COL32(255, 255, 255, 255));
+
+            char ratioBuf[16];
+            snprintf(ratioBuf, sizeof(ratioBuf), "%.2fx", scaleRatio);
+            ImVec2 ratioTextSize = ImGui::CalcTextSize(ratioBuf);
+            drawList->AddText(ImVec2(center.x - ratioTextSize.x * 0.5f, center.y - ratioTextSize.y * 0.65f),
+                              IM_COL32(255, 255, 255, 255), ratioBuf);
+
+            ImVec2 pNameSize = ImGui::CalcTextSize(presetName);
+            drawList->AddText(ImVec2(center.x - pNameSize.x * 0.5f, p1.y - 18.0f * menuResScale),
+                              ratioColor, presetName);
+
+            ImGui::Dummy(ImVec2(availWidth, cardHeight));
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s: %.2fx (%s)\n%s: %dx%d\n%s: %dx%d",
+                                  MENU_TEXT("Scale Multiplier", u8"\u653E\u5927\u500D\u7387"), scaleRatio, presetName,
+                                  MENU_TEXT("Render Resolution", u8"\u6E32\u67D3\u5206\u8FA8\u7387"), renderW, renderH,
+                                  MENU_TEXT("Target Resolution", u8"\u76EE\u6807\u5206\u8FA8\u7387"), targetW, targetH);
+            }
+        }
+
+        // --- 仪表盘 4: 管线状态矩阵卡 ---
+        ImGui::TableNextColumn();
+        {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            float availWidth = ImGui::GetContentRegionAvail().x;
+            if (availWidth < 120.0f * menuResScale)
+                availWidth = 120.0f * menuResScale;
+            ImVec2 p1 = ImVec2(p0.x + availWidth, p0.y + cardHeight);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(p0, p1, IM_COL32(18, 22, 30, 230), 8.0f * menuResScale);
+            drawList->AddRect(p0, p1, IM_COL32(45, 58, 78, 200), 8.0f * menuResScale, 0, 1.2f);
+
+            const char* title = MENU_TEXT("PIPELINE MATRIX", u8"\u7BA1\u7EBF\u72B6\u6001\u77E9\u9635");
+            drawList->AddText(ImVec2(p0.x + 8.0f * menuResScale, p0.y + 6.0f * menuResScale),
+                              IM_COL32(130, 160, 200, 230), title);
+
+            const float rowStartX = p0.x + 12.0f * menuResScale;
+            float rowY = p0.y + 25.0f * menuResScale;
+            const float rowSpacing = 18.0f * menuResScale;
+            const float ledRadius = 3.2f * menuResScale;
+
+            // 1. DLSS 5 (NR)
+            bool nrActive = config->DlssNrEnabled.value_or_default();
+            ImU32 nrLedColor = nrActive ? IM_COL32(46, 213, 115, 255) : IM_COL32(90, 100, 115, 180);
+            drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius, nrLedColor);
+            if (nrActive)
+                drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius * 1.8f, (nrLedColor & 0x00FFFFFF) | 0x44000000);
+            const char* nrText = nrActive ? "DLSS 5 (NR): ACTIVE" : "DLSS 5 (NR): OFF";
+            drawList->AddText(ImVec2(rowStartX + 10.0f * menuResScale, rowY - 6.0f * menuResScale),
+                              nrActive ? IM_COL32(230, 255, 240, 255) : IM_COL32(130, 140, 155, 200), nrText);
+
+            // 2. SR / RR
+            rowY += rowSpacing;
+            ImU32 srLedColor = IM_COL32(0, 210, 255, 255);
+            drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius, srLedColor);
+            drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius * 1.8f, (srLedColor & 0x00FFFFFF) | 0x44000000);
+            std::string srText = "SR: STANDBY";
+            if (featureValid)
+            {
+                if (currentFeature->GetUpscalerType() == Upscaler::DLSSD)
+                    srText = "SR/RR: DLSS-RR (RayRecon)";
+                else
+                    srText = "SR: " + currentFeature->ShortName();
+            }
+            drawList->AddText(ImVec2(rowStartX + 10.0f * menuResScale, rowY - 6.0f * menuResScale),
+                              IM_COL32(220, 245, 255, 255), srText.c_str());
+
+            // 3. MFG
+            rowY += rowSpacing;
+            bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
+            ImU32 mfgLedColor = mfgActive ? IM_COL32(255, 95, 215, 255) : IM_COL32(90, 100, 115, 180);
+            drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius, mfgLedColor);
+            if (mfgActive)
+                drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius * 1.8f, (mfgLedColor & 0x00FFFFFF) | 0x44000000);
+            const char* mfgText = mfgActive ? "MFG: MULTI-FRAME ON" : "MFG: OFF";
+            drawList->AddText(ImVec2(rowStartX + 10.0f * menuResScale, rowY - 6.0f * menuResScale),
+                              mfgActive ? IM_COL32(255, 230, 250, 255) : IM_COL32(130, 140, 155, 200), mfgText);
+
+            // 4. FX
+            rowY += rowSpacing;
+            bool fxActive = config->FxEnabled.value_or_default();
+            ImU32 fxLedColor = fxActive ? IM_COL32(255, 185, 45, 255) : IM_COL32(90, 100, 115, 180);
+            drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius, fxLedColor);
+            if (fxActive)
+                drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius * 1.8f, (fxLedColor & 0x00FFFFFF) | 0x44000000);
+            const char* fxText = fxActive ? "FX POST: ENHANCED" : "FX: BYPASS";
+            drawList->AddText(ImVec2(rowStartX + 10.0f * menuResScale, rowY - 6.0f * menuResScale),
+                              fxActive ? IM_COL32(255, 245, 220, 255) : IM_COL32(130, 140, 155, 200), fxText);
+
+            ImGui::Dummy(ImVec2(availWidth, cardHeight));
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s\n%s\n%s\n%s",
+                                  nrActive ? "● DLSS 5 Neural Rendering Online" : "○ Neural Rendering Disabled",
+                                  (featureValid && currentFeature->GetUpscalerType() == Upscaler::DLSSD) ? "● DLSS Ray Reconstruction Active" : "● Super Resolution Online",
+                                  mfgActive ? "● Multi-Frame Generation Active" : "○ Frame Generation Disabled",
+                                  fxActive ? "● Post-Processing Effects Filter Active" : "○ Effects Bypass");
+            }
+        }
+
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+}
+
+class ScopedSciFiSection
+{
+  public:
+    ScopedSciFiSection(const char* title, const char* subtitle, const char* badge, ImU32 accentCol, float menuResScale)
+        : _menuResScale(menuResScale)
+    {
+        ImGui::Spacing();
+        ImGui::PushID(title);
+
+        ImVec2 p0 = ImGui::GetCursorScreenPos();
+        float availW = ImGui::GetContentRegionAvail().x;
+        if (availW < 120.0f * menuResScale)
+            availW = 120.0f * menuResScale;
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+        // 垂直 Accent 色标条 (发光科技柱)
+        const float barWidth = 3.5f * menuResScale;
+        const float barHeight = 18.0f * menuResScale;
+        drawList->AddRectFilled(p0, ImVec2(p0.x + barWidth, p0.y + barHeight), accentCol, 1.5f * menuResScale);
+
+        // 主标题
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + barWidth + 6.0f * menuResScale);
+        ImGui::TextColored(ImVec4(0.96f, 0.98f, 1.00f, 1.00f), "%s", title);
+
+        // 副标题
+        if (subtitle != nullptr && subtitle[0] != '\0')
+        {
+            ImGui::SameLine(0.0f, 6.0f * menuResScale);
+            ImGui::TextColored(ImVec4(0.55f, 0.63f, 0.74f, 0.85f), "%s", subtitle);
+        }
+
+        // 右侧状态胶囊 Badge
+        if (badge != nullptr && badge[0] != '\0')
+        {
+            ImVec2 badgeSize = ImGui::CalcTextSize(badge);
+            float badgeW = badgeSize.x + 12.0f * menuResScale;
+            float badgeH = 18.0f * menuResScale;
+            float badgeX = p0.x + availW - badgeW;
+            if (badgeX < p0.x + 60.0f * menuResScale)
+                badgeX = p0.x + 60.0f * menuResScale;
+            float badgeY = p0.y;
+
+            ImU32 badgeBg = (accentCol & 0x00FFFFFF) | 0x24000000;
+            drawList->AddRectFilled(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH),
+                                    badgeBg, 4.0f * menuResScale);
+            drawList->AddRect(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH),
+                              accentCol, 4.0f * menuResScale, 0, 1.0f);
+            drawList->AddText(ImVec2(badgeX + 6.0f * menuResScale, badgeY + (badgeH - badgeSize.y) * 0.5f),
+                              accentCol, badge);
+        }
+
+        // 顶部分界光线
+        ImGui::Spacing();
+        ImVec2 lineP1 = ImVec2(p0.x, ImGui::GetCursorScreenPos().y);
+        ImVec2 lineP2 = ImVec2(p0.x + availW, lineP1.y);
+        drawList->AddLine(lineP1, lineP2, IM_COL32(45, 60, 80, 110), 1.0f);
+        ImGui::Spacing();
+
+        ImGui::Indent(4.0f * menuResScale);
+    }
+
+    ~ScopedSciFiSection()
+    {
+        ImGui::Unindent(4.0f * _menuResScale);
+        ImGui::PopID();
+        ImGui::Spacing();
+    }
+
+  private:
+    float _menuResScale;
+};
+
 void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 {
-    if (ImGui::BeginTable("main", 2, ImGuiTableFlags_SizingStretchSame))
+    auto config = ctx.config;
+    auto& state = ctx.state;
+    auto currentFeature = ctx.currentFeature;
+    const float menuResScale = ctx.menuResScale;
+
+    if (ImGui::BeginTable("main_workstation", 2, ImGuiTableFlags_SizingStretchSame))
     {
         ImGui::TableNextColumn();
 
-        // Left column: active upscaler state, frame generation, FSR common, latency and fakenvapi controls.
-        RenderActiveUpscalerSettings(ctx);
-        RenderFrameGenerationSelection(ctx);
-        RenderFrameGenerationRuntimeSettings(ctx);
-        // Keep the Neural Rendering entry in the left column with the frame-generation controls
-        // (stage 1 placement) so the section stays visible independently of the right column.
-        DlssNr::RenderMenu(ctx.config, ctx.menuResScale);
-        RenderFsrCommonSettings(ctx);
-        RenderFramerateSettings(ctx);
+        // ◀ 左列：核心神经与生成计算枢纽 (Compute & Neural Matrix)
+
+        // 🧠 核心 1：DLSS 5 (NR) 神经渲染矩阵 (置顶旗舰)
+        {
+            bool nrActive = config->DlssNrEnabled.value_or_default();
+            std::string nrBadge = nrActive ? "● ACTIVE" : "○ STANDBY";
+            auto nrGpuTime = DlssNr::LastGpuTime();
+            if (nrActive && nrGpuTime.has_value() && nrGpuTime.value() > 0.0)
+            {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "● NR %.2f ms", (float)nrGpuTime.value());
+                nrBadge = buf;
+            }
+
+            ScopedSciFiSection sec(MENU_TEXT("DLSS 5 NEURAL MATRIX", u8"DLSS 5 \u795E\u7ECF\u6E32\u67D3\u77E9\u9635"),
+                                   MENU_TEXT("[AI Denoise & Reconstruction]", u8"[AI \u964D\u566A\u91CD\u6784]"),
+                                   nrBadge.c_str(),
+                                   nrActive ? IM_COL32(0, 240, 160, 255) : IM_COL32(110, 125, 145, 200),
+                                   menuResScale);
+
+            // 直接调用真实的 DLSS 5 (NR) 控制面板（管线顺序、最终画面去噪、模型强度与细节、Pass预设）
+            DlssNr::RenderMenu(config, menuResScale);
+        }
+
+        // ⚡ 核心 2：SR / RR 超分辨率与光线重建
+        {
+            std::string srBadge = "SR STANDBY";
+            if (currentFeature != nullptr && !currentFeature->IsFrozen())
+            {
+                if (currentFeature->GetUpscalerType() == Upscaler::DLSSD)
+                    srBadge = "DLSS-RR (RayRecon)";
+                else
+                    srBadge = "SR: " + currentFeature->ShortName();
+            }
+
+            ScopedSciFiSection sec(MENU_TEXT("SUPER RESOLUTION & RAY RECON", u8"SR / RR \u8D85\u5206\u8FA8\u7387\u4E0E\u5149\u7EBF\u91CD\u5EFA"),
+                                   MENU_TEXT("[Core Scaler]", u8"[核心超分引擎]"),
+                                   srBadge.c_str(),
+                                   IM_COL32(0, 200, 255, 255),
+                                   menuResScale);
+
+            // 直接呈现真实的超分后端选择与切换（DLSS / DLSS-RR / XeSS / FSR）
+            RenderActiveUpscalerSettings(ctx);
+        }
+
+        // 🚀 核心 3：MFG 多帧生成矩阵
+        {
+            bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
+            ScopedSciFiSection sec(MENU_TEXT("MULTI-FRAME GENERATION (MFG)", u8"MFG \u591A\u5E27\u751F\u6210\u77E9\u9635"),
+                                   MENU_TEXT("[Frame Interpolation]", u8"[帧生成计算]"),
+                                   mfgActive ? "● MULTI-FRAME ON" : "○ STANDBY",
+                                   mfgActive ? IM_COL32(230, 60, 240, 255) : IM_COL32(110, 125, 145, 200),
+                                   menuResScale);
+
+            // 直接呈现真实的帧生成选择与运行时参数（FG Input/Output、智能 MFG 解锁、插帧调度）
+            RenderFrameGenerationSelection(ctx);
+            RenderFrameGenerationRuntimeSettings(ctx);
+        }
+
+        // 📦 左侧收纳抽屉 (系统底层兼容与低延迟)
+        ImGui::Spacing();
+        if (auto ch = ScopedCollapsingHeader(MENU_TEXT("System & Engine Vault (Reflex / Quirks / Advanced)",
+                                                       u8"\u7CFB\u7EDF\u4E0E\u5E95\u5C42\u6536\u7EB3\uFF08Reflex\u4F4E\u5EF6\u8FDF / \u517C\u5BB9\u4FEE\u590D / \u9AD8\u7EA7\uFF09"));
+            ch.IsHeaderOpen())
+        {
+            ScopedIndent indent {};
+            RenderFsrCommonSettings(ctx);
+            RenderFramerateSettings(ctx);
 #ifdef LOW_LATENCY_INPUTS
-        RenderLowLatencySettings(ctx);
+            RenderLowLatencySettings(ctx);
 #else
-        RenderFakenvapiSettings(ctx);
+            RenderFakenvapiSettings(ctx);
 #endif
+            RenderQuirksSettings(ctx);
+            RenderAdvancedSettings(ctx);
+        }
 
         ImGui::TableNextColumn();
 
-        // Right column: image quality, initialization, advanced options, appearance, overlay and input settings.
-        RenderActiveImageSettings(ctx);
-        RenderFxSettings(ctx);
-        RenderMagnifierSettings(ctx);
-        RenderQuirksSettings(ctx);
-        RenderAdvancedSettings(ctx);
-        RenderLoggingSettings(ctx);
-        RenderThemeSettings(ctx);
-        RenderFpsOverlaySettings(ctx);
-        RenderUpscalerInputsSettings(ctx);
-        RenderApiAndTextureSettings(ctx);
-        RenderKeybindSettings(ctx);
+        // ▶ 右列：视觉重构、滤镜特效与高清观测 (Visual Fidelity, FX & Inspection)
+
+        // 🎨 核心 4：FX 画面特效引擎与色彩滤镜
+        {
+            bool fxActive = config->FxEnabled.value_or_default();
+            ScopedSciFiSection sec(MENU_TEXT("FX POST-PROCESSING SHADERS", u8"FX \u753B\u9762\u7279\u6548\u4E0E\u8272\u5F69\u6EE4\u955C"),
+                                   MENU_TEXT("[Visual Enhancement]", u8"[画质滤镜强化]"),
+                                   fxActive ? "● FX ACTIVE" : "○ BYPASS",
+                                   fxActive ? IM_COL32(255, 175, 40, 255) : IM_COL32(110, 125, 145, 200),
+                                   menuResScale);
+
+            // 直接呈现真实的 FX 滤镜调色控制（光影/对比度/色彩/纹理/暗角/颗粒）
+            RenderFxSettings(ctx);
+        }
+
+        // 🔍 核心 5：MAGNIFIER 高清实时显微镜
+        {
+            bool magActive = config->MagnifierEnabled.value_or_default();
+            ScopedSciFiSection sec(MENU_TEXT("PIXEL MAGNIFIER", u8"\u9AD8\u6E05\u653E\u5927\u4E0E\u50CF\u7D20\u663E\u5FAE\u955C"),
+                                   MENU_TEXT("[Real-time Zoom]", u8"[实时画质变焦]"),
+                                   magActive ? "● MAGNIFYING" : "○ STANDBY",
+                                   magActive ? IM_COL32(0, 230, 240, 255) : IM_COL32(110, 125, 145, 200),
+                                   menuResScale);
+
+            // 直接呈现真实的放大镜变焦控制与十字准星
+            RenderMagnifierSettings(ctx);
+        }
+
+        // 📐 核心 6：OPTICAL DETAIL 图像细节与几何纹理
+        {
+            ScopedSciFiSection sec(MENU_TEXT("IMAGE FIDELITY & TEXTURE", u8"\u56FE\u50CF\u9510\u5316\u4E0E\u7EB9\u7406\u7EC6\u8282"),
+                                   MENU_TEXT("[CAS / Mipmap]", u8"[锐化与贴图偏置]"),
+                                   "FIDELITY",
+                                   IM_COL32(150, 175, 205, 255),
+                                   menuResScale);
+
+            // 直接呈现真实的锐化、Mipmap 偏置与贴图过滤
+            RenderActiveImageSettings(ctx);
+        }
+
+        // 📦 右侧收纳抽屉 (资源拦截、按键与日志管理)
+        ImGui::Spacing();
+        if (auto ch = ScopedCollapsingHeader(MENU_TEXT("Interface & Resource Vault (Inputs / Keybinds / Theme / Logs)",
+                                                       u8"\u8D44\u6E90\u4E0E\u754C\u9762\u6536\u7EB3\uFF08\u8F93\u5165\u540E\u7AEF / \u5FEB\u6377\u952E / \u4E3B\u9898\u914D\u8272 / \u65E5\u5FD7\uFF09"));
+            ch.IsHeaderOpen())
+        {
+            ScopedIndent indent {};
+            RenderUpscalerInputsSettings(ctx);
+            RenderApiAndTextureSettings(ctx);
+            RenderFpsOverlaySettings(ctx);
+            RenderKeybindSettings(ctx);
+            RenderThemeSettings(ctx);
+            RenderLoggingSettings(ctx);
+        }
 
         ImGui::EndTable();
     }
@@ -8236,6 +8789,9 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     {
         // Header/status messages shown above the two-column settings table.
         RenderMainMenuHeaderMessages(ctx);
+
+        // Telemetry Dashboard with styled gauges
+        RenderTelemetryDashboard(ctx);
 
         // Main two-column settings content.
         RenderMainMenuTable(ctx);
