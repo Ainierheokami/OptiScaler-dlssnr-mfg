@@ -5185,8 +5185,7 @@ bool IsFrameGenerationPaused()
     const auto& state = State::Instance();
 
     // Streamline deliberately deactivates FG while the game reports
-    // 
-otRenderingGameFrames` (menus, loading screens and similar UI).  In that
+    // `notRenderingGameFrames` (menus, loading screens and similar UI).  In that
     // state IsActive() is false, but UpdateTarget() leaves IsPaused() true so the
     // feature can be reactivated after the UI frame ends.  Requiring IsActive()
     // here missed exactly that path and allowed the temporal NR pass to keep
