@@ -3491,56 +3491,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
     if (state.activeFgInput != FGInput::ForceXeLL)
     {
-        ImGui::SeparatorText(MENU_AUTO("Frame Generation"));
-
-        if (ImGui::BeginTable("fgSelection", 2, ImGuiTableFlags_SizingStretchSame))
-        {
-            ImGui::TableNextColumn();
-
-            // Auto switch from FSR FG to DLSSG if user is selecting Ada MFG or on RTX with DLSSG
-            if (config->FGOutput == FGOutput::DLSSG &&
-                (config->FGInput == FGInput::FSRFG || config->FGInput == FGInput::FSRFG30))
-            {
-                if (state.streamlineVersion.major > 0)
-                    config->FGInput = FGInput::DLSSG;
-                else
-                    config->FGInput = FGInput::Upscaler;
-            }
-
-            PopulateCombo("FG Input", config->FGInput, inputOptions);
-            ShowTooltip("The data source to be used for FG\n"
-                        "The native FG which the game supports");
-
-            ImGui::TableNextColumn();
-
-            auto oldOutput = config->FGOutput.value_or_default();
-            PopulateCombo("FG Output", config->FGOutput, outputOptions);
-            ShowTooltip("The frame-generation backend that will actually be used");
-
-            // If user just switched to DLSSG Output, automatically ensure input is not FSRFG or NoFG
-            if (config->FGOutput == FGOutput::DLSSG && oldOutput != FGOutput::DLSSG)
-            {
-                if (config->FGInput == FGInput::FSRFG || config->FGInput == FGInput::FSRFG30)
-                {
-                    if (state.streamlineVersion.major > 0)
-                        config->FGInput = FGInput::DLSSG;
-                    else
-                        config->FGInput = FGInput::Upscaler;
-                }
-                else if (config->FGInput == FGInput::NoFG)
-                {
-                    if (state.streamlineVersion.major > 0)
-                        config->FGInput = FGInput::DLSSG;
-                    else
-                        config->FGInput = FGInput::Upscaler;
-                }
-            }
-
-            ImGui::EndTable();
-        }
-
-
-
+        const bool isNativeDlssgPresent = StreamlineHooks::isNativeDlssgAvailable();
         const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or_default() ||
                                 config->FGDLSSGUnlockAdaMFG.value_or_default();
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
@@ -3559,15 +3510,58 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::Spacing();
         }
 
-        // Show MFG settings ONLY if native DLSS-G is present in the game, and OptiFG DLSS-G is NOT selected
-        const bool isOtherFgOutput = (config->FGOutput == FGOutput::FSRFG || config->FGOutput == FGOutput::XeFG);
-        const bool isNativeDlssgPresent = StreamlineHooks::isNativeDlssgAvailable();
-        const bool isNativeDlssgMode = isNativeDlssgPresent && (config->FGOutput != FGOutput::DLSSG);
+        auto renderOptiFgTable = [&]() {
+            if (ImGui::BeginTable("fgSelection", 2, ImGuiTableFlags_SizingStretchSame))
+            {
+                ImGui::TableNextColumn();
 
-        if (isNativeDlssgMode)
+                // Auto switch from FSR FG to DLSSG if user is selecting Ada MFG or on RTX with DLSSG
+                if (config->FGOutput == FGOutput::DLSSG &&
+                    (config->FGInput == FGInput::FSRFG || config->FGInput == FGInput::FSRFG30))
+                {
+                    if (state.streamlineVersion.major > 0)
+                        config->FGInput = FGInput::DLSSG;
+                    else
+                        config->FGInput = FGInput::Upscaler;
+                }
+
+                PopulateCombo("FG Input", config->FGInput, inputOptions);
+                ShowTooltip("The data source to be used for FG\n"
+                            "The native FG which the game supports");
+
+                ImGui::TableNextColumn();
+
+                auto oldOutput = config->FGOutput.value_or_default();
+                PopulateCombo("FG Output", config->FGOutput, outputOptions);
+                ShowTooltip("The frame-generation backend that will actually be used");
+
+                // If user just switched to DLSSG Output, automatically ensure input is not FSRFG or NoFG
+                if (config->FGOutput == FGOutput::DLSSG && oldOutput != FGOutput::DLSSG)
+                {
+                    if (config->FGInput == FGInput::FSRFG || config->FGInput == FGInput::FSRFG30)
+                    {
+                        if (state.streamlineVersion.major > 0)
+                            config->FGInput = FGInput::DLSSG;
+                        else
+                            config->FGInput = FGInput::Upscaler;
+                    }
+                    else if (config->FGInput == FGInput::NoFG)
+                    {
+                        if (state.streamlineVersion.major > 0)
+                            config->FGInput = FGInput::DLSSG;
+                        else
+                            config->FGInput = FGInput::Upscaler;
+                    }
+                }
+
+                ImGui::EndTable();
+            }
+        };
+
+        if (isNativeDlssgPresent)
         {
             ImGui::Spacing();
-            ImGui::SeparatorText(MENU_AUTO("NVIDIA DLSS Multi-Frame Generation (Native Game DLSS-G)"));
+            ImGui::SeparatorText(MENU_AUTO("游戏原生 DLSS-G 插帧方案 (Native Game DLSS-G)"));
 
             if (isAda)
             {
@@ -3921,6 +3915,23 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 ImGui::TextDisabled(MENU_AUTO("(! ) Enable Unlock MFG, save settings and restart the game."));
                 ImGui::Spacing();
             }
+
+            // 备选方案：OptiFG 替换帧生成收纳进抽屉
+            ImGui::Spacing();
+            if (ImGui::TreeNode(MENU_AUTO("备选方案：OptiFG 替换帧生成 (FSR FG / XeFG / 外部替换)")))
+            {
+                ImGui::TextDisabled("%s", MENU_AUTO("当前游戏已原生支持 DLSS-G。若需要使用 FSR 3.1 FG 或 XeFG 强制替换，请在下方配置："));
+                renderOptiFgTable();
+                ImGui::TreePop();
+            }
+        }
+        else
+        {
+            // 游戏未检测到原生 DLSS-G，直接展现 OptiFG 方案
+            ImGui::Spacing();
+            ImGui::SeparatorText(MENU_AUTO("OptiFG 注入式帧生成方案 (Universal FG)"));
+            ImGui::TextDisabled("%s", MENU_AUTO("当前游戏未检测到原生 DLSS-G 支持，正在使用 OptiFG 替换插帧引擎："));
+            renderOptiFgTable();
         }
 
         auto fgOutput = reinterpret_cast<IFGFeature_Dx12*>(state.currentFG);
@@ -7933,14 +7944,36 @@ void MenuCommon::RenderTelemetryDashboard(RenderMenuContext& ctx)
 
             // 3. MFG
             rowY += rowSpacing;
-            bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
+            bool isNativeDlssgRunning = StreamlineHooks::isNativeDlssgActive() ||
+                                       (StreamlineHooks::isNativeDlssgAvailable() && state.dlssgDetectedInterpolationCount > 0);
+            bool isOptiFgRunning = (state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG &&
+                                    config->FGEnabled.value_or_default());
+            bool mfgActive = isNativeDlssgRunning || isOptiFgRunning;
+
             ImU32 mfgLedColor = mfgActive ? IM_COL32(255, 95, 215, 255) : IM_COL32(90, 100, 115, 180);
             drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius, mfgLedColor);
             if (mfgActive)
                 drawList->AddCircleFilled(ImVec2(rowStartX, rowY), ledRadius * 1.8f, (mfgLedColor & 0x00FFFFFF) | 0x44000000);
-            const char* mfgText = mfgActive ? "MFG: MULTI-FRAME ON" : "MFG: OFF";
+
+            std::string mfgText = "MFG: OFF";
+            if (isNativeDlssgRunning)
+            {
+                int count = state.dlssgDetectedInterpolationCount;
+                if (count > 0)
+                    mfgText = "MFG: NATIVE (" + std::to_string(count + 1) + "X)";
+                else
+                    mfgText = "MFG: NATIVE (Active)";
+            }
+            else if (isOptiFgRunning)
+            {
+                mfgText = "MFG: OptiFG (Active)";
+            }
+            else if (StreamlineHooks::isNativeDlssgAvailable())
+            {
+                mfgText = "MFG: NATIVE (Standby)";
+            }
             drawList->AddText(ImVec2(rowStartX + 10.0f * menuResScale, rowY - 6.0f * menuResScale),
-                              mfgActive ? IM_COL32(255, 230, 250, 255) : IM_COL32(130, 140, 155, 200), mfgText);
+                              mfgActive ? IM_COL32(255, 230, 250, 255) : IM_COL32(130, 140, 155, 200), mfgText.c_str());
 
             // 4. FX
             rowY += rowSpacing;
@@ -8080,10 +8113,33 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         // [左列] 核心 2：MFG 多帧生成矩阵
         {
-            bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
+            bool isNativeDlssgRunning = StreamlineHooks::isNativeDlssgActive() ||
+                                       (StreamlineHooks::isNativeDlssgAvailable() && state.dlssgDetectedInterpolationCount > 0);
+            bool isOptiFgRunning = (state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG &&
+                                    config->FGEnabled.value_or_default());
+            bool mfgActive = isNativeDlssgRunning || isOptiFgRunning;
+
+            std::string mfgBadge = "○ STANDBY";
+            if (isNativeDlssgRunning)
+            {
+                int count = state.dlssgDetectedInterpolationCount;
+                if (count > 0)
+                    mfgBadge = "● NATIVE " + std::to_string(count + 1) + "X";
+                else
+                    mfgBadge = "● NATIVE DLSS-G";
+            }
+            else if (isOptiFgRunning)
+            {
+                mfgBadge = "● OptiFG ACTIVE";
+            }
+            else if (StreamlineHooks::isNativeDlssgAvailable())
+            {
+                mfgBadge = "○ NATIVE READY";
+            }
+
             ScopedSciFiSection sec(MENU_TEXT("MULTI-FRAME GENERATION (MFG)", u8"MFG \u591A\u5E27\u751F\u6210\u77E9\u9635"),
                                    MENU_TEXT("[Frame Interpolation]", u8"[帧生成计算]"),
-                                   mfgActive ? "● MULTI-FRAME ON" : "○ STANDBY",
+                                   mfgBadge.c_str(),
                                    mfgActive ? IM_COL32(230, 60, 240, 255) : IM_COL32(110, 125, 145, 200),
                                    menuResScale);
 

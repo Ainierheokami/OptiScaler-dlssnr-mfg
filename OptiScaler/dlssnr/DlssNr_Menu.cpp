@@ -1002,7 +1002,8 @@ void RenderMenu(Config* config, float menuResScale)
         {
             config->DlssNrPasses = 1;
             config->DlssNrWorkingScale = 0.75f;
-            config->DlssNrApplyAfterRR = false;
+            config->DlssNrApplyAfterRR = true;
+            config->DlssNrApplyModel = true;
             ApplyPipelinePassCount(config, 1);
         }
         ImGui::Spacing();
@@ -1040,13 +1041,15 @@ void RenderMenu(Config* config, float menuResScale)
                           &config->DlssNrFinishedPicture, false);
         ImGui::EndDisabled();
 
-        bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
-                                       u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
-                            &afterRR))
-            config->DlssNrApplyAfterRR = afterRR;
-        ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
-                          &config->DlssNrApplyAfterRR, true);
+        {
+            bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
+            if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
+                                           u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
+                                &afterRR))
+                config->DlssNrApplyAfterRR = afterRR;
+            ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
+                              &config->DlssNrApplyAfterRR, true);
+        }
 
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
@@ -1054,12 +1057,13 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
                            MenuText::Get(order, orderChinese.c_str()));
 
-        // 专家级神经渲染调优与实验室收纳抽屉 (收起所有数千行复杂拖拽、多层叠放与实验性参数)
+        // 专家级神经流水线拖拽设计器 (收纳进折叠抽屉，图层核心强度与参数保持在外面清晰可调)
         ImGui::Spacing();
-        if (ImGui::TreeNode(MENU_AUTO("进阶神经渲染调优与实验室 (Advanced NR Laboratory)")))
+        if (ImGui::TreeNode(MENU_AUTO("进阶神经流水线定制 (Advanced Pipeline Editor)")))
         {
             RenderPipelineEditor(config);
-            RenderNrLayerEditor(config);
+            ImGui::TreePop();
+        }
         if (afterFgConfigured && !afterFgActive)
             ImGui::TextWrapped("%s", MENU_TEXT(
                 "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",
@@ -1196,6 +1200,8 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));
         else if (!showPass3)
             ImGui::TextDisabled("%s", MENU_AUTO("Pass 3 controls appear when 3-pass mode is selected."));
+
+        RenderNrLayerEditor(config);
 
         if (!finishedPicture)
         {
@@ -2868,8 +2874,6 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u5DEE\u5F02\u89C6\u56FE\u5C55\u793A\u6A21\u578B\u5B9E\u9645\u6539\u53D8\u7684\u5185\u5BB9\uFF0C\u5DF2\u653E\u5927 20 \u500D\u5E76\u4EE5\u7070\u8272\u4E3A\u4E2D\u5FC3\u3002\u5982\u679C\u662F\u5E73\u5747\u7070\u8272\uFF0C\u8BF4\u660E\u6A21\u578B\u51E0\u4E4E\u6CA1\u6709\u4FEE\u6539."));
 
         ImGui::PopItemWidth();
-            ImGui::TreePop();
-        }
     }
 }
 
