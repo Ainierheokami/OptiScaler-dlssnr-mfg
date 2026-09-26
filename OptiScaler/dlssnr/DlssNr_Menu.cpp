@@ -812,8 +812,6 @@ static void RenderNrLayerEditor(Config* config)
     const unsigned int pipelinePasses = pipeline.valid ? DlssNr::PipelineNrCount(pipeline) : 0u;
     const unsigned int configuredPasses = pipelinePasses > 0 ? pipelinePasses
                                                              : config->DlssNrPasses.value_or_default();
-    if (pipelinePasses > 0 && config->DlssNrPasses.value_or_default() != pipelinePasses)
-        config->DlssNrPasses = pipelinePasses;
     int activePasses = static_cast<int>(std::clamp(configuredPasses, 1u, DlssNr::MaxPassCount));
     auto order = DlssNr::PassOrder(*config);
 
@@ -977,7 +975,7 @@ void RenderMenu(Config* config, float menuResScale)
     // 快速配置预设 (Quick Style Presets)
     ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"\u5FEB\u901F\u914D\u7F6E\u9884\u8BBE\uFF1A"));
-    if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"\u6781\u81F4\u753B\u8D28##nr")))
+    if (ImGui::Button(MENU_TEXT("Ultra Quality##nr-ultra", u8"\u6781\u81F4\u753B\u8D28##nr-ultra")))
     {
         config->DlssNrPasses = 2;
         config->DlssNrWorkingScale = 1.0f;
@@ -985,7 +983,7 @@ void RenderMenu(Config* config, float menuResScale)
         ApplyPipelinePassCount(config, 2);
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"\u5E73\u8861\u63A8\u8350##nr")))
+    if (ImGui::Button(MENU_TEXT("Balanced##nr-balanced", u8"\u5E73\u8861\u63A8\u8350##nr-balanced")))
     {
         config->DlssNrPasses = 1;
         config->DlssNrWorkingScale.reset();
@@ -993,7 +991,7 @@ void RenderMenu(Config* config, float menuResScale)
         ApplyPipelinePassCount(config, 1);
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"\u7ADE\u6280\u6027\u80FD##nr")))
+    if (ImGui::Button(MENU_TEXT("Fast eSports##nr-fast", u8"\u7ADE\u6280\u6027\u80FD##nr-fast")))
     {
         config->DlssNrPasses = 1;
         config->DlssNrWorkingScale = 0.75f;
@@ -1049,8 +1047,6 @@ void RenderMenu(Config* config, float menuResScale)
     const unsigned int effectivePipelinePasses = visiblePipelinePasses > 0
                                                      ? visiblePipelinePasses
                                                      : config->DlssNrPasses.value_or_default();
-    if (visiblePipelinePasses > 0 && config->DlssNrPasses.value_or_default() != visiblePipelinePasses)
-        config->DlssNrPasses = visiblePipelinePasses;
     int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
     if (ImGui::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6A21\u578B\u6B21\u6570"), &passes, 1,
                          (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
