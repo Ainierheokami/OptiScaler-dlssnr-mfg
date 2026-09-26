@@ -404,6 +404,15 @@ inline PipelineLayout RuntimePipeline(const Config& config)
     return LegacyPipeline(config);
 }
 
+// ResidualAcrossRR is tri-state in the INI: an explicit true/false overrides the
+// topology, while an omitted value follows the presence of a pre-SR NR stage.
+// Keep this decision pure so the DX12/Vulkan seams and the smoke test cannot drift apart.
+inline bool ShouldCarryResidualAcrossRR(const PipelineLayout& layout,
+                                        std::optional<bool> configured)
+{
+    return layout.valid && configured.value_or(layout.beforeSr > 0);
+}
+
 inline PipelineRuntimeContext PipelineContextFor(const PipelineLayout& layout, bool beforeUpscale,
                                                  bool finishedPicture = false)
 {

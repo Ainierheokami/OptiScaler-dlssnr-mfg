@@ -61,6 +61,15 @@ int main()
     Check(post.valid && post.betweenSrFg == 2 && !post.requiresStageIsolation,
           "single post-SR block remains supported");
 
+    Check(ShouldCarryResidualAcrossRR(split, std::nullopt),
+          "ResidualAcrossRR=auto follows a pre-SR NR stage");
+    Check(!ShouldCarryResidualAcrossRR(post, std::nullopt),
+          "ResidualAcrossRR=auto stays off without a pre-SR NR stage");
+    Check(ShouldCarryResidualAcrossRR(post, true),
+          "ResidualAcrossRR=true overrides the pipeline topology");
+    Check(!ShouldCarryResidualAcrossRR(split, false),
+          "ResidualAcrossRR=false overrides the pipeline topology");
+
     const auto pre = ParsePipeline("NR1 -> NR2 -> SR/RR -> FG");
     Check(pre.valid && pre.beforeSr == 2 && !pre.requiresStageIsolation,
           "single pre-SR block remains supported");
