@@ -891,7 +891,8 @@ std::optional<double> LastGpuTimeVk() { return g_lastVk->lastGpuTime; }
 
 static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
                        VkPhysicalDevice physicalDevice, VkDevice device, bool beforeUpscale,
-                       NVSDK_NGX_Resource_VK** preUpscaleResult)
+                       NVSDK_NGX_Resource_VK** preUpscaleResult, bool rayReconstruction,
+                       bool afterRayReconstruction)
 {
     if (preUpscaleResult != nullptr)
         *preUpscaleResult = nullptr;
@@ -2076,17 +2077,19 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 }
 
 void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
-                            VkPhysicalDevice physicalDevice, VkDevice device)
+                            VkPhysicalDevice physicalDevice, VkDevice device, bool rayReconstruction,
+                            bool afterRayReconstruction)
 {
-    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, false, nullptr);
+    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, false, nullptr, rayReconstruction,
+               afterRayReconstruction);
 }
 
 NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params,
                                                VkInstance instance, VkPhysicalDevice physicalDevice,
-                                               VkDevice device)
+                                               VkDevice device, bool rayReconstruction)
 {
     NVSDK_NGX_Resource_VK* result = nullptr;
-    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, true, &result);
+    EvaluateVk(cmdBuffer, params, instance, physicalDevice, device, true, &result, rayReconstruction, false);
     return result;
 }
 

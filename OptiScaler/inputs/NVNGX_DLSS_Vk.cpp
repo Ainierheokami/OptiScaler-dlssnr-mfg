@@ -53,7 +53,7 @@ struct PreUpscaleNrVk
     bool substituted = false;
 
     void Run(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* parameters, VkInstance instance,
-             VkPhysicalDevice physicalDevice, VkDevice device)
+             VkPhysicalDevice physicalDevice, VkDevice device, bool rayReconstruction)
     {
         if (!DlssNr::ShouldRunBeforeSR() || !Config::Instance()->DlssNrEnabled.value_or_default() ||
             cmdBuffer == VK_NULL_HANDLE || parameters == nullptr)
@@ -63,7 +63,16 @@ struct PreUpscaleNrVk
             original == nullptr)
             return;
 
-        auto* edited = DlssNr::EvaluateBeforeUpscaleVk(cmdBuffer, parameters, instance, physicalDevice, device);
+        auto* edited = DlssNr::EvaluateBeforeUpscaleVk(cmdBuffer, parameters, instance, physicalDevice, device,
+                                                        rayReconstruction);
+        if (rayReconstruction)
+        {
+            // RR consumes the game's original Color contract. The pre-RR NR pass still records its
+            // work for the configured RR seam, but its private output must not be substituted into
+            // the DLSSD parameter block.
+            LOG_DEBUG("DLSS-NR Vulkan before RR: preserved the game's original Color resource");
+            return;
+        }
         if (edited == nullptr)
             return;
 
@@ -1025,7 +1034,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
             LOG_DEBUG("VULKAN_EvaluateFeature for ({0})", handleId);
             PreUpscaleNrVk preNr;
             if (nrUpscale)
-                preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+                preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice,
+                          feature == NVSDK_NGX_Feature_RayReconstruction);
 
             auto result = NVNGXProxy::VULKAN_EvaluateFeature()(InCmdList, InFeatureHandle, InParameters, InCallback);
             LOG_INFO("VULKAN_EvaluateFeature result for ({0}): {1:X}", handleId, (UINT) result);
@@ -1033,9 +1043,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
             // A native NGX table also carries FrameGeneration handles, whose output is already
             // interpolated. NR belongs to SR/RR only; editing generated frames here makes motion
             // expose a stale-frame overlay. Preserve the original evaluate for every other feature.
+            const bool rayReconstruction = feature == NVSDK_NGX_Feature_RayReconstruction;
             if (result == NVSDK_NGX_Result_Success && nrUpscale &&
                 (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
-                DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+                DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice,
+                                               rayReconstruction, rayReconstruction);
 
             return result;
         }
@@ -1075,8 +1087,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
                          backend == Upscaler::FSR22_on12 || backend == Upscaler::FFX_on12;
 
     PreUpscaleNrVk preNr;
+    const bool rayReconstruction = deviceContext != nullptr && deviceContext->GetUpscalerType() == Upscaler::DLSSD;
     if (nrUpscale && !bridged)
-        preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+        preNr.Run(InCmdList, InParameters, vkInstance, vkPD, vkDevice, rayReconstruction);
 
     UpscalerTimeVk::UpscaleStart(InCmdList);
 
@@ -1110,7 +1123,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     // permanently after a fallback.
     if (upscaleResult && nrUpscale && !bridged &&
         (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
-        DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice);
+        DlssNr::EvaluateAfterUpscaleVk(InCmdList, InParameters, vkInstance, vkPD, vkDevice,
+                                       rayReconstruction, rayReconstruction);
 
     return upscaleResult ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;
 }

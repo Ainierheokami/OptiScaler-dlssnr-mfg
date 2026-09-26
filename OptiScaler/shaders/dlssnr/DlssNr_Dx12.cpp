@@ -5681,8 +5681,11 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         }
     }
 
-    const bool configuredBefore = runBeforeSr &&
-                                  (beforeUpscale ? preSrCompatible : !runAfterSrBeforeFg);
+    // The evaluate stage, rather than the presence of the pre-SR seam, decides whether this
+    // invocation should dispatch.  In particular, an NR1 -> SR/RR -> NR2 -> FG pipeline reaches
+    // this function again after SR/RR with beforeUpscale=false; comparing that flag with
+    // configuredBefore incorrectly returned before NR2 could run.
+    const bool stageConfigured = beforeUpscale ? (runBeforeSr && preSrCompatible) : runAfterSrBeforeFg;
     const bool residualAcrossRr = carryResidualAcrossRr && runBeforeSr && rayReconstruction;
     // This needs both seams of one evaluate: the before-upscale seam captures the signed residual and
     // leaves Color untouched; the after-upscale seam applies it to the RR+SR result.
@@ -5706,7 +5709,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
                      std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f));
         }
     }
-    if (configuredBefore != beforeUpscale)
+    if (!stageConfigured)
         return;
 
     // Which of the game's APIs this evaluate arrived through.

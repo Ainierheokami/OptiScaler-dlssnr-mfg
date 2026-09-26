@@ -365,7 +365,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrRunBeforeSr = false;
     config->DlssNrFinishedPicture = false;
     config->DlssNrDeferredDlss = false;
-    config->DlssNrResidualAcrossRr = false;
+    config->DlssNrResidualAcrossRr = std::nullopt;
     config->DlssNrResidualAcrossRrBlend = 0.08f;
     config->DlssNrResidualFg = false;
     config->DlssNrPrecision = 0u;

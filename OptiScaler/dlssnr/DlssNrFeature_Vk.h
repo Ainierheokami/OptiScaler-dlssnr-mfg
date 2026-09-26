@@ -44,13 +44,14 @@ namespace DlssNr
 // Safe to call every frame. It builds what it needs on first use and disables itself for the session
 // rather than retrying into a crash.
 void EvaluateAfterUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
-                            VkPhysicalDevice physicalDevice, VkDevice device);
+                            VkPhysicalDevice physicalDevice, VkDevice device,
+                            bool rayReconstruction = false, bool afterRayReconstruction = false);
 
 // Runs NR over the game's Color input immediately before Super Resolution. The returned NGX
 // resource remains owned by the Vulkan NR session and is only valid for the current evaluate call.
 NVSDK_NGX_Resource_VK* EvaluateBeforeUpscaleVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params,
                                                VkInstance instance, VkPhysicalDevice physicalDevice,
-                                               VkDevice device);
+                                               VkDevice device, bool rayReconstruction = false);
 
 // Whether the native Vulkan path is up, and why not if it is not.
 bool IsRunningVk();
