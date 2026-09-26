@@ -604,7 +604,14 @@ static void RenderPipelineEditor(Config* config)
     bool isDragging = false;
     const int stageCount = static_cast<int>(order.size());
     const int columnCount = std::max(1, stageCount * 2 - 1);
-    if (ImGui::BeginTable("##pipeline-flow", columnCount,
+
+    // ImGui preserves a live table's stretch weights when its column count changes. That leaves
+    // the old NR -> SR/RR -> FG proportions attached to the new NR1 -> SR/RR -> NR2 -> FG table
+    // until the application restarts (or the table settings are rebuilt). Key the table by the
+    // serialized pipeline so every topology change gets a fresh layout and recalculates widths
+    // immediately, while NoSavedSettings keeps this UI-only state out of the user's .ini.
+    const std::string tableId = "##pipeline-flow-" + SerializePipeline(order);
+    if (ImGui::BeginTable(tableId.c_str(), columnCount,
                           ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings))
     {
         for (int column = 0; column < columnCount; ++column)
