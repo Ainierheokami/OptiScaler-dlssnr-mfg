@@ -956,78 +956,208 @@ void RenderMenu(Config* config, float menuResScale)
 
     // DLSS Neural Rendering -----------------------------
     ImGui::Spacing();
-    if (auto ch = ScopedCollapsingHeader(MENU_TEXT("DLSS Neural Controls", u8"DLSS \u795E\u7ECF\u6E32\u67D3\u6838\u5FC3\u63A7\u5236"),
-                                         ImGuiTreeNodeFlags_DefaultOpen);
-        ch.IsHeaderOpen())
+
+    // 核心总控与恢复默认 (Master Switch & Defaults - 直接外露在卡片顶部)
+    bool enabled = config->DlssNrEnabled.value_or_default();
+    if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
+        config->DlssNrEnabled = enabled;
+    ResetOptionButton(MENU_TEXT("Reset##nr-enabled", u8"\u91CD\u7F6E##nr-enabled"), &config->DlssNrEnabled, false);
+
+    ImGui::SameLine();
+    if (ImGui::SmallButton(MENU_TEXT("Restore DLSS-NR defaults##nr-all", u8"\u6062\u590D DLSS-NR \u9ED8\u8BA4##nr-all")))
     {
-        ScopedIndent indent {};
-        ImGui::Spacing();
+        ResetDlssNrSettings(config);
+        ImGuiToast resetNotice { ImGuiToastType::Info, 4000 };
+        resetNotice.setTitle(MENU_TEXT("DLSS-NR", u8"DLSS-NR"));
+        resetNotice.setContent(MENU_TEXT("DLSS-NR settings restored to stable defaults.",
+                                         u8"DLSS-NR \u8BBE\u7F6E\u5DF2\u6062\u590D\u4E3A\u7A33\u5B9A\u9ED8\u8BA4\u503C\u3002"));
+        ImGui::InsertNotification(resetNotice);
+    }
 
-        bool enabled = config->DlssNrEnabled.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
-            config->DlssNrEnabled = enabled;
-        ResetOptionButton(MENU_TEXT("Reset##nr-enabled", u8"\u91CD\u7F6E##nr-enabled"), &config->DlssNrEnabled, false);
+    // 快速配置预设 (Quick Style Presets)
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"\u5FEB\u901F\u914D\u7F6E\u9884\u8BBE\uFF1A"));
+    if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"\u6781\u81F4\u753B\u8D28##nr")))
+    {
+        config->DlssNrPasses = 2;
+        config->DlssNrWorkingScale = 1.0f;
+        config->DlssNrApplyAfterRR = true;
+        ApplyPipelinePassCount(config, 2);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"\u5E73\u8861\u63A8\u8350##nr")))
+    {
+        config->DlssNrPasses = 1;
+        config->DlssNrWorkingScale.reset();
+        config->DlssNrApplyAfterRR = true;
+        ApplyPipelinePassCount(config, 1);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"\u7ADE\u6280\u6027\u80FD##nr")))
+    {
+        config->DlssNrPasses = 1;
+        config->DlssNrWorkingScale = 0.75f;
+        config->DlssNrApplyAfterRR = true;
+        config->DlssNrApplyModel = true;
+        ApplyPipelinePassCount(config, 1);
+    }
+    ImGui::Spacing();
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Restore DLSS-NR defaults##nr-all", u8"\u6062\u590D DLSS-NR \u9ED8\u8BA4##nr-all")))
+    // 核心应用开关与光线重建协同 (Core Toggles & Ray Reconstruction)
+    bool applyModel = config->DlssNrApplyModel.value_or_default();
+    if (ImGui::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B\u4FEE\u6539"), &applyModel))
+        config->DlssNrApplyModel = applyModel;
+    ResetOptionButton(MENU_TEXT("Reset##nr-apply-model", u8"\u91CD\u7F6E##nr-apply-model"),
+                      &config->DlssNrApplyModel, true);
+
+    ImGui::SameLine();
+    bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
+    if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
+                                   u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
+                        &afterRR))
+        config->DlssNrApplyAfterRR = afterRR;
+    ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
+                      &config->DlssNrApplyAfterRR, true);
+
+    // 核心渲染规模与模型层数 (Core Quality & Pass Count)
+    static int pendingScale = -1;
+    const float displayedScale = config->DlssNrWorkingScale.value_or_default();
+    int scalePercent = pendingScale >= 0
+                           ? pendingScale
+                           : (int) lroundf(displayedScale * 100.0f);
+    if (ImGui::SliderInt(MENU_TEXT("Effect resolution", u8"NR \u6E32\u67D3\u6BD4\u4F8B"), &scalePercent,
+                         25, 200, "%d%%"))
+        pendingScale = scalePercent;
+    if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
+    {
+        config->DlssNrWorkingScale = std::clamp(pendingScale, 25, 200) / 100.0f;
+        pendingScale = -1;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale")))
+    {
+        config->DlssNrWorkingScale.reset();
+        DlssNr::RetryAfterFailure();
+        DlssNr::RetryAfterFailureVk();
+        pendingScale = -1;
+    }
+
+    const auto visiblePipeline = DlssNr::PipelineFromConfig(*config);
+    const unsigned int visiblePipelinePasses = visiblePipeline.valid
+                                                   ? DlssNr::PipelineNrCount(visiblePipeline)
+                                                   : 0u;
+    const unsigned int effectivePipelinePasses = visiblePipelinePasses > 0
+                                                     ? visiblePipelinePasses
+                                                     : config->DlssNrPasses.value_or_default();
+    if (visiblePipelinePasses > 0 && config->DlssNrPasses.value_or_default() != visiblePipelinePasses)
+        config->DlssNrPasses = visiblePipelinePasses;
+    int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
+    if (ImGui::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6A21\u578B\u6B21\u6570"), &passes, 1,
+                         (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
+                         MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
+        ApplyPipelinePassCount(config, static_cast<unsigned int>(std::clamp(
+            passes, 1, (int) DlssNr::MaxPassCount)));
+    if (ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"),
+                          &config->DlssNrPasses, 1u))
+    {
+        ApplyPipelinePassCount(config, 1u);
+        passes = 1;
+    }
+    const auto syncedPipeline = DlssNr::PipelineFromConfig(*config);
+    if (syncedPipeline.valid)
+        passes = (int) std::clamp(DlssNr::PipelineNrCount(syncedPipeline), 1u,
+                                  DlssNr::MaxPassCount);
+    const bool showPass2 = passes >= 2;
+    const bool showPass3 = passes >= 3;
+    if (!showPass2)
+        ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));
+
+    // 运行状态与耗时诊断 (Live Status & Timing)
+    const auto activeFeature = State::Instance().currentFeature;
+    const bool nativeDx12 = activeFeature == nullptr ||
+                            (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
+    const bool nativeVulkan = State::Instance().api == API::Vulkan &&
+                              (activeFeature == nullptr || !activeFeature->IsWithDx12());
+    const bool afterFgConfigured = IsAfterFGConfigured();
+    const bool vulkan = DlssNr::IsRunningVk();
+    const char* vulkanFailure = DlssNr::FailureReasonVk();
+    const char* vulkanWaiting = DlssNr::WaitingReasonVk();
+    const bool vulkanFailed = vulkanFailure[0] != 0;
+    const bool vulkanObserved = DlssNr::HasSeenUpscalerVk();
+    const auto dx11Activity = NgxFeatureRegistry::Dx11().ReadActivity();
+    const auto dx12Activity = NgxFeatureRegistry::Dx12().ReadActivity();
+    const auto ngxHooks = NVNGXProxy::GetApiHookStatus();
+    const auto ms = vulkan ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime();
+
+    if (enabled && (DlssNr::IsRunning() || vulkan))
+    {
+        const char* runSuffix = !config->DlssNrApplyModel.value_or_default()
+                                    ? MENU_TEXT("  (model running, edit hidden)",
+                                                u8"\uFF08\u6A21\u578B\u8FD0\u884C\u4E2D\uFF0C\u6548\u679C\u5DF2\u9690\u85CF\uFF09")
+                                    : "";
+        if (ms.has_value())
         {
-            ResetDlssNrSettings(config);
-            ImGuiToast resetNotice { ImGuiToastType::Info, 4000 };
-            resetNotice.setTitle(MENU_TEXT("DLSS-NR", u8"DLSS-NR"));
-            resetNotice.setContent(MENU_TEXT("DLSS-NR settings restored to stable defaults.",
-                                             u8"DLSS-NR \u8BBE\u7F6E\u5DF2\u6062\u590D\u4E3A\u7A33\u5B9A\u9ED8\u8BA4\u503C\u3002"));
-            ImGui::InsertNotification(resetNotice);
+            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
+                               MENU_AUTO(vulkan ? "Running natively on Vulkan - %.2f ms elapsed%s" : "Running - %.2f ms elapsed%s"),
+                               ms.value(), runSuffix);
         }
-
-        // 快速配置预设 (Quick Style Presets)
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"快速配置预设："));
-        if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"极致画质##nr")))
+        else
         {
-            config->DlssNrPasses = 2;
-            config->DlssNrWorkingScale = 1.0f;
-            config->DlssNrApplyAfterRR = true;
-            ApplyPipelinePassCount(config, 2);
+            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "%s", MENU_TEXT("● DLSS-NR Active", u8"\u25CF DLSS-NR \u8FD0\u884C\u4E2D"));
         }
-        ImGui::SameLine();
-        if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"平衡推荐##nr")))
+    }
+    else if (!enabled)
+    {
+        ImGui::TextDisabled("%s", MENU_TEXT("○ Standby (Neural Rendering is disabled)", u8"\u25CB \u5F85\u673A\u4E2D\uFF08\u795E\u7ECF\u6E32\u67D3\u5DF2\u5173\u95ED\uFF09"));
+    }
+    else if (DlssNr::IsFrameGenerationPaused())
+    {
+        ImGui::TextWrapped("%s", MENU_TEXT(
+            "Frame generation is paused; NR is holding the clean upscaler frame and will reset its history when it resumes.",
+            u8"\u5E27\u751F\u6210\u5DF2\u6682\u505C\uFF1BNR \u6B63\u5728\u4FDD\u7559\u5E72\u51C0\u7684\u653E\u5927\u5668\u753B\u9762\uFF0C\u6062\u590D\u540E\u4F1A\u91CD\u7F6E\u65F6\u95F4\u5386\u53F2\u3002"));
+    }
+    else if (!DlssNr::IsRunning() && !vulkan)
+    {
+        const bool showVulkan = vulkanFailed || vulkanObserved;
+        const char* reason = vulkanFailed ? vulkanFailure : DlssNr::FailureReason();
+
+        if (reason[0] != 0)
         {
-            config->DlssNrPasses = 1;
-            config->DlssNrWorkingScale.reset();
-            config->DlssNrApplyAfterRR = true;
-            ApplyPipelinePassCount(config, 1);
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), MENU_AUTO("Off for this session (%s): %s."),
+                               vulkanFailed ? "Vulkan" : "DX12", MENU_AUTO(reason));
+            ImGui::SameLine();
+
+            if (ImGui::SmallButton(MENU_TEXT("Retry", u8"\u91CD\u8BD5")))
+            {
+                if (vulkanFailed)
+                    DlssNr::RetryAfterFailureVk();
+                else
+                    DlssNr::RetryAfterFailure();
+            }
         }
-        ImGui::SameLine();
-        if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"竞技性能##nr")))
-        {
-            config->DlssNrPasses = 1;
-            config->DlssNrWorkingScale = 0.75f;
-            config->DlssNrApplyAfterRR = true;
-            config->DlssNrApplyModel = true;
-            ApplyPipelinePassCount(config, 1);
-        }
-        ImGui::Spacing();
+        else if (showVulkan && vulkanWaiting[0] != 0)
+            ImGui::TextWrapped(MENU_AUTO("Waiting for Vulkan inputs: %s."), MENU_AUTO(vulkanWaiting));
+        else if (showVulkan)
+            ImGui::TextUnformatted(MENU_AUTO("Vulkan upscaler call seen; waiting for a valid input block."));
+    }
 
-        HelpMarker(MENU_TEXT("Synthesises detail in the upscaler's frame, before frame generation sees it."
-                             "\n\nNeeds two similarly named files beside OptiScaler, one character apart:"
-                             "\n  nvngx_dlssnr.dll       NVIDIA's model (~165 MB) -- you supply it"
-                             "\n  nvngx.dll_dlssnr.dll   the forwarder (~13 KB) -- ships in this package"
-                             "\nUndocumented and driven directly, so none of this is officially supported.",
-                             u8"\u5728\u8d85\u5206\u8fa8\u7387\u5668\u8f93\u51fa\u7684\u753b\u9762\u4e2d\u5408\u6210\u7ec6\u8282\uff0c\u4f7f\u5e27\u751f\u6210\u4f7f\u7528\u5904\u7406\u540e\u7684\u753b\u9762\u3002"
-                             u8"\n\nOptiScaler \u76ee\u5f55\u4e2d\u9700\u8981\u4e24\u4e2a\u540d\u79f0\u76f8\u4f3c\u3001\u4ec5\u5dee\u4e00\u4e2a\u5b57\u7b26\u7684\u6587\u4ef6\uff1a"
-                             u8"\n  nvngx_dlssnr.dll       NVIDIA \u6a21\u578b\uff08\u7ea6 165 MB\uff0c\u9700\u81ea\u884c\u63d0\u4f9b\uff09"
-                             u8"\n  nvngx.dll_dlssnr.dll   \u8f6c\u53d1\u5668\uff08\u7ea6 13 KB\uff0c\u968f\u5305\u63d0\u4f9b\uff09"
-                             u8"\n\u8be5\u63a5\u53e3\u672a\u516c\u5f00\u6587\u6863\uff0c\u529f\u80fd\u901a\u8fc7\u76f4\u63a5\u8c03\u7528\u5b9e\u73b0\uff0c\u56e0\u6b64\u4e0d\u5c5e\u4e8e\u5b98\u65b9\u652f\u6301\u3002"));
+    ImGui::Spacing();
 
-        const auto activeFeature = State::Instance().currentFeature;
-        const bool nativeDx12 = activeFeature == nullptr ||
-                                (activeFeature->Api() == API::DX12 && !activeFeature->IsWithDx12());
-        const bool nativeVulkan = State::Instance().api == API::Vulkan &&
-                                  (activeFeature == nullptr || !activeFeature->IsWithDx12());
-        // The pre-SR + after-FG combination is intentionally not exposed: it can deadlock
-        // the present path or overwrite the generated image in affected games.
-        const bool afterFgConfigured = IsAfterFGConfigured();
+    // 抽屉 1: 进阶神经流水线定制 (Advanced Pipeline Editor)
+    if (ImGui::TreeNode(MENU_AUTO("进阶神经流水线定制 (Advanced Pipeline Editor)")))
+    {
+        const char* order = PipelineOrderDescription();
+        const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
+        ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
+                           MenuText::Get(order, orderChinese.c_str()));
+        RenderPipelineEditor(config);
+        RenderNrLayerEditor(config);
+        ImGui::TreePop();
+    }
 
+    // 抽屉 2: 高级管线时序与实验特性 (Pipeline Routing & Timing)
+    if (ImGui::TreeNode(MENU_TEXT("Pipeline Timing & Experiments", u8"\u9AD8\u7EA7\u7BA1\u7EBF\u65F6\u5E8F\u4E0E\u5B9E\u9A8C\u7279\u6027 (Pipeline & Routing)")))
+    {
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
         if (ImGui::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
@@ -1041,29 +1171,7 @@ void RenderMenu(Config* config, float menuResScale)
                           &config->DlssNrFinishedPicture, false);
         ImGui::EndDisabled();
 
-        {
-            bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
-                                           u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
-                                &afterRR))
-                config->DlssNrApplyAfterRR = afterRR;
-            ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
-                              &config->DlssNrApplyAfterRR, true);
-        }
-
         const bool afterFgActive = ShouldRunAfterFG();
-        const char* order = PipelineOrderDescription();
-        const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
-        ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
-                           MenuText::Get(order, orderChinese.c_str()));
-
-        // 专家级神经流水线拖拽设计器 (收纳进折叠抽屉，图层核心强度与参数保持在外面清晰可调)
-        ImGui::Spacing();
-        if (ImGui::TreeNode(MENU_AUTO("进阶神经流水线定制 (Advanced Pipeline Editor)")))
-        {
-            RenderPipelineEditor(config);
-            ImGui::TreePop();
-        }
         if (afterFgConfigured && !afterFgActive)
             ImGui::TextWrapped("%s", MENU_TEXT(
                 "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",
@@ -1091,13 +1199,6 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-residual-across-rr", u8"\u91CD\u7F6E##nr-residual-across-rr"),
                               &config->DlssNrResidualAcrossRr, false);
             ImGui::EndDisabled();
-            HelpMarker(MENU_TEXT(
-                "Only with Apply before Super Resolution on and the game's Ray Reconstruction active.\n"
-                "Runs the model before SR but leaves the colour input untouched, then adds its edit back onto the RR+SR output so it survives RR's denoise.\n"
-                "The edit is carried as a motion-vector-reprojected temporal accumulator: the per-frame ray-trace noise averages out, the enhancement stays. Inert otherwise.",
-                u8"\u4ec5\u5728\u542f\u7528\u201c\u8d85\u5206\u8fa8\u7387\u524d\u5e94\u7528\u201d\u4e14\u6e38\u620f\u542f\u7528 Ray Reconstruction \u65f6\u6709\u6548\u3002\n"
-                u8"\u6a21\u578b\u5728 SR \u524d\u8fd0\u884c\uff0c\u4f46\u4e0d\u4fee\u6539\u989c\u8272\u8f93\u5165\uff1b\u968f\u540e\u5c06\u4fee\u6539\u52a0\u56de RR+SR \u8f93\u51fa\uff0c\u4f7f\u5176\u4e0d\u88ab RR \u964d\u566a\u6d88\u9664\u3002\n"
-                u8"\u4fee\u6539\u4f1a\u901a\u8fc7\u8fd0\u52a8\u77e2\u91cf\u91cd\u6295\u5f71\u7684\u65f6\u95f4\u7d2f\u79ef\u5668\u8de8\u5e27\u4fdd\u7559\uff1a\u9010\u5e27\u5149\u7ebf\u8ffd\u8e2a\u566a\u70b9\u4f1a\u88ab\u5e73\u5747\uff0c\u589e\u5f3a\u7ec6\u8282\u5219\u4fdd\u6301\u7a33\u5b9a\u3002\u5176\u4ed6\u60c5\u51b5\u4e0b\u6b64\u9009\u9879\u4e0d\u751f\u6548\u3002"));
 
             ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
             float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
@@ -1107,12 +1208,8 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-residual-blend", u8"\u91CD\u7F6E##nr-residual-blend"),
                               &config->DlssNrResidualAcrossRrBlend, 0.08f);
             ImGui::EndDisabled();
-            HelpMarker(MENU_TEXT(
-                "How fast the carried edit builds up. Lower = stabler but slower to appear; 1.0 = no accumulation (each frame's raw residual, which flickers). Default 0.08.",
-                u8"\u63a7\u5236\u7d2f\u79ef\u4fee\u6539\u7684\u5efa\u7acb\u901f\u5ea6\u3002\u6570\u503c\u8d8a\u4f4e\u8d8a\u7a33\u5b9a\uff0c\u4f46\u6548\u679c\u663e\u73b0\u8d8a\u6162\uff1b1.0 \u8868\u793a\u4e0d\u8fdb\u884c\u7d2f\u79ef\uff08\u6bcf\u5e27\u76f4\u63a5\u4f7f\u7528\u539f\u59cb\u6b8b\u5dee\uff0c\u53ef\u80fd\u95ea\u70c1\uff09\u3002\u9ed8\u8ba4\u503c\u4e3a 0.08\u3002"));
-
         }
-        bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
+
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 2 ? 1 : 0;
         const char* precisions[] = { MENU_TEXT("FP8 (NVIDIA DLL)", u8"FP8\uFF08NVIDIA DLL\uFF09"),
                                      MENU_TEXT("attempt at NVFP4 hybrid", u8"\u5C1D\u8BD5 NVFP4 \u6DF7\u5408\u7CBE\u5EA6") };
@@ -1121,88 +1218,8 @@ void RenderMenu(Config* config, float menuResScale)
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
         ResetOptionButton(MENU_TEXT("Reset##nr-precision", u8"\u91CD\u7F6E##nr-precision"),
                           &config->DlssNrPrecision, 0u);
-        if (precisionChoice == 1)
-            HelpMarker(MENU_TEXT("VERY minor improvements on Blackwell.",
-                                 u8"Blackwell\uff08RTX 50 \u7cfb\u5217\uff09\u4e0a\u4ec5\u6709\u6781\u5c0f\u6539\u8fdb\u3002"));
-        const auto hybridStatus = DlssNrNative::Status();
-        if (hybridStatus.rfind("Restart required:", 0) == 0 ||
-            (precisionChoice == 1 && hybridStatus.find("fallback") != std::string::npos))
-            ImGui::TextWrapped("%s", MenuText::Translate(hybridStatus.c_str()));
 
-        ImGui::Spacing();
-        ImGui::SeparatorText(MENU_TEXT("Model resolution and passes", u8"\u6a21\u578b\u5206\u8fa8\u7387\u4e0e\u6b21\u6570"));
-        static int pendingScale = -1;
-        const float displayedScale = config->DlssNrWorkingScale.value_or_default();
-        int scalePercent = pendingScale >= 0
-                               ? pendingScale
-                               : (int) lroundf(displayedScale * 100.0f);
-        if (ImGui::SliderInt(MENU_TEXT("Effect resolution", u8"NR \u6e32\u67d3\u6bd4\u4f8b"), &scalePercent,
-                             25, 200, "%d%%"))
-            pendingScale = scalePercent;
-        if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
-        {
-            config->DlssNrWorkingScale = std::clamp(pendingScale, 25, 200) / 100.0f;
-            pendingScale = -1;
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale")))
-        {
-            // Clearing the optional returns to automatic mode and keeps the setting out of the saved INI.
-            config->DlssNrWorkingScale.reset();
-            DlssNr::RetryAfterFailure();
-            DlssNr::RetryAfterFailureVk();
-            pendingScale = -1;
-        }
-        HelpMarker(MENU_TEXT(
-            "100% runs at native resolution. Lower values reduce model cost; values above 100% supersample. Only the model's contribution is resized; the game's frame remains full size."
-            "\n\nWith WorkingScale=auto, NR uses 100% of the active frame at every stage. For NR1 -> SR/RR -> NR2, that means NR1 follows the render resolution and NR2 follows the upscaled resolution."
-            "\nChanging the slider writes an explicit value for the model pass. Reset returns to automatic 100%.",
-            u8"100% \u4e3a\u539f\u751f\u5206\u8fa8\u7387\u3002\u4f4e\u4e8e 100% \u53ef\u964d\u4f4e\u6a21\u578b\u5f00\u9500\uff0c\u9ad8\u4e8e 100% \u4f1a\u8d85\u91c7\u6837\u3002\u53ea\u7f29\u653e\u6a21\u578b\u8f93\u5165\uff0c\u6e38\u620f\u753b\u9762\u4fdd\u6301\u539f\u5c3a\u5bf8\u3002"
-            u8"\n\nWorkingScale=auto \u65f6\uff0cNR \u5728\u6bcf\u4e2a\u9636\u6bb5\u90fd\u4f7f\u7528\u5f53\u524d\u753b\u9762\u7684 100%\u3002\u5728 NR1 -> SR/RR -> NR2 \u4e2d，NR1 \u8ddf\u968f\u6e32\u67d3\u5206\u8fa8\u7387，NR2 \u8ddf\u968f\u653e\u5927\u540e\u7684\u5206\u8fa8\u7387\u3002"
-            u8"\n\u624b\u52a8\u62d6\u52a8\u6ed1\u5757\u4f1a\u5199\u5165\u6a21\u578b\u5904\u7406\u6bd4\u4f8b\uff1b\u70b9\u51fb\u91cd\u7f6e\u4f1a\u6062\u590d\u81ea\u52a8 100%\u3002"));
-
-        const auto visiblePipeline = DlssNr::PipelineFromConfig(*config);
-        const unsigned int visiblePipelinePasses = visiblePipeline.valid
-                                                       ? DlssNr::PipelineNrCount(visiblePipeline)
-                                                       : 0u;
-        const unsigned int effectivePipelinePasses = visiblePipelinePasses > 0
-                                                         ? visiblePipelinePasses
-                                                         : config->DlssNrPasses.value_or_default();
-        if (visiblePipelinePasses > 0 && config->DlssNrPasses.value_or_default() != visiblePipelinePasses)
-            config->DlssNrPasses = visiblePipelinePasses;
-        int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
-        if (ImGui::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6a21\u578b\u6b21\u6570"), &passes, 1,
-                             (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
-                             MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
-            ApplyPipelinePassCount(config, static_cast<unsigned int>(std::clamp(
-                passes, 1, (int) DlssNr::MaxPassCount)));
-        if (ResetOptionButton(MENU_TEXT("Reset##nr-passes", u8"\u91CD\u7F6E##nr-passes"),
-                              &config->DlssNrPasses, 1u))
-        {
-            ApplyPipelinePassCount(config, 1u);
-            passes = 1;
-        }
-        const auto syncedPipeline = DlssNr::PipelineFromConfig(*config);
-        if (syncedPipeline.valid)
-            passes = (int) std::clamp(DlssNr::PipelineNrCount(syncedPipeline), 1u,
-                                      DlssNr::MaxPassCount);
-        const bool showPass2 = passes >= 2;
-        const bool showPass3 = passes >= 3;
-        if (nativeVulkan)
-            ImGui::TextWrapped(MENU_TEXT("Vulkan (experimental): last evaluated %u / requested %u passes.",
-                u8"Vulkan\uff08\u5b9e\u9a8c\u6027\uff09\uff1a\u6700\u8fd1\u6267\u884c %u / \u8bf7\u6c42 %u \u6b21\u3002"),
-                DlssNr::ActivePassesVk(), config->DlssNrPasses.value_or_default());
-        else
-            HelpMarker(MENU_TEXT("Each additional pass is a separate model layer and costs roughly another model evaluation.",
-                                 u8"\u6bcf\u589e\u52a0\u4e00\u6b21\u90fd\u4f1a\u8fd0\u884c\u72ec\u7acb\u6a21\u578b\u5c42\uff0c\u4ee3\u4ef7\u7ea6\u4e3a\u518d\u6267\u884c\u4e00\u6b21\u6a21\u578b\u63a8\u7406\u3002"));
-
-        if (!showPass2)
-            ImGui::TextDisabled("%s", MENU_AUTO("Pass 2/3 controls are hidden in 1-pass mode."));
-        else if (!showPass3)
-            ImGui::TextDisabled("%s", MENU_AUTO("Pass 3 controls appear when 3-pass mode is selected."));
-
-        RenderNrLayerEditor(config);
-
+        bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
         if (!finishedPicture)
         {
             ImGui::BeginDisabled(afterFgConfigured);
@@ -1213,19 +1230,7 @@ void RenderMenu(Config* config, float menuResScale)
             ResetOptionButton(MENU_TEXT("Reset##nr-deferred", u8"\u91CD\u7F6E##nr-deferred"),
                               &config->DlssNrDeferredDlss, false);
             ImGui::EndDisabled();
-            HelpMarker(MENU_TEXT("Experimental: the game raster stays clean. NR runs on a render-size copy, then"
-                                 "\na private DLSS SR feature upscales its signed contribution for application after SR."
-                                 "\nThe contribution is encoded around neutral grey; DLSS may distort it or flicker."
-                                 "\nRequires an NVIDIA DLSS SR runtime. No spatial/FSR fallback is used on failure."
-                                 "\nOverrides the pre-SR checkbox, not RR. Native Vulkan is not supported."
-                                 "\nNR's displayed GPU time excludes the additional DLSS/composition cost."
-                                 "\nDisable frame hold, debug views and comparison modes for this experiment.",
-                                 u8"\u5b9e\u9a8c\u529f\u80fd\uff1a\u6e38\u620f\u539f\u59cb\u753b\u9762\u4fdd\u6301\u4e0d\u53d8\u3002NR \u5728\u6e32\u67d3\u5206\u8fa8\u7387\u526f\u672c\u4e0a\u8fd0\u884c\uff0c\u518d\u7531\u79c1\u6709 DLSS SR \u7279\u6027\u653e\u5927\u5176\u6709\u7b26\u53f7\u7684\u8d21\u732e\uff0c\u4ee5\u4fbf\u5728 SR \u540e\u53e0\u52a0\u3002"
-                                 u8"\n\u8d21\u732e\u56f4\u7ed5\u4e2d\u6027\u7070\u8272\u7f16\u7801\uff1bDLSS \u53ef\u80fd\u4f7f\u5176\u5931\u771f\u6216\u4ea7\u751f\u95ea\u70c1\u3002"
-                                 u8"\n\u9700\u8981 NVIDIA DLSS SR runtime\u3002\u5931\u8d25\u65f6\u4e0d\u4f1a\u56de\u9000\u5230\u7a7a\u95f4\u6216 FSR \u5904\u7406\u3002"
-                                 u8"\n\u6b64\u9879\u8986\u76d6 SR \u524d\u590d\u9009\u6846\uff0c\u4f46\u4e0d\u8986\u76d6 RR\u3002\u539f\u751f Vulkan \u4e0d\u652f\u6301\u3002"
-                                 u8"\n\u663e\u793a\u7684 NR GPU \u8017\u65f6\u4e0d\u5305\u542b\u989d\u5916 DLSS/\u5408\u6210\u5f00\u9500\u3002"
-                                 u8"\n\u5b9e\u9a8c\u65f6\u8bf7\u5173\u95ed\u753b\u9762\u4fdd\u6301\u3001\u8c03\u8bd5\u89c6\u56fe\u548c\u5bf9\u6bd4\u6a21\u5f0f\u3002"));
+
             if (deferredDlss)
                 ImGui::TextWrapped("%s %s", MENU_TEXT("Residual DLSS:", u8"\u6B8B\u5DEE DLSS\uFF1A"),
                                    MENU_AUTO(DlssNr::DeferredDlssStatus().c_str()));
@@ -1237,21 +1242,7 @@ void RenderMenu(Config* config, float menuResScale)
                 config->DlssNrResidualFg = residualFg;
             ResetOptionButton(MENU_TEXT("Reset##nr-residual-fg", u8"\u91CD\u7F6E##nr-residual-fg"),
                               &config->DlssNrResidualFg, false);
-            HelpMarker(MENU_TEXT("Uses NVIDIA interpolation on the DLSS-upscaled residual, not full game frames."
-                                 "\nBuffers the matching clean SR image and residual by one rendered frame."
-                                 "\nWARNING: later game effects may still use newer-frame data; motion blur,"
-                                 "\nlighting effects and UI may not align. Adds latency and GPU/VRAM cost."
-                                 "\nRequires a working NVIDIA FG runtime, low-resolution non-jittered motion vectors."
-                                 "\nWith no motion texture: sample-and-hold applies each residual to two CURRENT"
-                                 "\nframes, with no residual FG or raster delay. Fresh private NR/SR samples use"
-                                 "\nzero guides with history reset; the game's own upscaler still needs valid inputs."
-                                 "\nCuts and failed evaluations reset history; rejected FG output retains clean colour.",
-                                 u8"\u6b64\u9009\u9879\u5bf9 DLSS \u653e\u5927\u540e\u7684\u6b8b\u5dee\u4f7f\u7528 NVIDIA \u5e27\u63d2\u503c\uff0c\u800c\u4e0d\u662f\u5bf9\u5b8c\u6574\u6e38\u620f\u5e27\u63d2\u503c\u3002"
-                                 u8"\n\u5339\u914d\u7684\u5e72\u51c0 SR \u753b\u9762\u548c\u6b8b\u5dee\u4f1a\u7f13\u5b58\u4e00\u4e2a\u6e32\u67d3\u5e27\u3002"
-                                 u8"\n\u8b66\u544a\uff1a\u540e\u7eed\u6e38\u620f\u7279\u6548\u4ecd\u53ef\u80fd\u4f7f\u7528\u66f4\u65b0\u5e27\u7684\u6570\u636e\uff1b\u8fd0\u52a8\u6a21\u7cca\u3001\u5149\u7167\u7279\u6548\u548c UI \u53ef\u80fd\u4e0d\u540c\u6b65\u3002\u6b64\u9009\u9879\u4f1a\u589e\u52a0\u5ef6\u8fdf\u4ee5\u53ca GPU/\u663e\u5b58\u5f00\u9500\u3002"
-                                 u8"\n\u9700\u8981\u53ef\u7528\u7684 NVIDIA FG runtime \u548c\u4f4e\u5206\u8fa8\u7387\u3001\u975e\u6296\u52a8\u8fd0\u52a8\u77e2\u91cf\u3002"
-                                 u8"\n\u6ca1\u6709\u8fd0\u52a8\u7eb9\u7406\u65f6\uff1a\u91c7\u6837\u4fdd\u6301\u4f1a\u5c06\u6bcf\u4e2a\u6b8b\u5dee\u5e94\u7528\u5230\u5f53\u524d\u7684\u4e24\u5e27\uff0c\u4e0d\u6267\u884c\u6b8b\u5dee FG \u6216\u5149\u6805\u5ef6\u8fdf\u3002\u65b0\u7684\u79c1\u6709 NR/SR \u6837\u672c\u4f7f\u7528\u96f6\u5f15\u5bfc\u5e76\u91cd\u7f6e\u5386\u53f2\uff1b\u6e38\u620f\u81ea\u8eab\u7684\u653e\u5927\u5668\u4ecd\u9700\u8981\u6709\u6548\u8f93\u5165\u3002"
-                                 u8"\n\u955c\u5934\u5207\u6362\u548c\u8bc4\u4f30\u5931\u8d25\u4f1a\u91cd\u7f6e\u5386\u53f2\uff1b\u88ab\u62d2\u7edd\u7684 FG \u8f93\u51fa\u4f1a\u4fdd\u7559\u5e72\u51c0\u989c\u8272\u3002"));
+
             bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
             if (ImGui::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
                                            u8"\u5141\u8BB8\u8FD1\u4F3C FG \u76F8\u673A\u5F15\u5BFC\uFF08\u5B9E\u9A8C\u6027\uFF09"),
@@ -1259,273 +1250,69 @@ void RenderMenu(Config* config, float menuResScale)
                 config->DlssNrResidualFgApproxCamera = approxCamera;
             ResetOptionButton(MENU_TEXT("Reset##nr-approx-camera", u8"\u91CD\u7F6E##nr-approx-camera"),
                               &config->DlssNrResidualFgApproxCamera, false);
-            HelpMarker(MENU_TEXT("Explicit fallback for games/bridges without full camera transforms."
-                                 "\nUses real motion vectors, but approximate projection and camera transforms."
-                                 "\nCamera movement and disocclusions may produce artifacts. Not reference-quality guides.",
-                                 u8"\u4e3a\u672a\u63d0\u4f9b\u5b8c\u6574\u76f8\u673a\u53d8\u6362\u7684\u6e38\u620f\u6216\u6865\u63a5\u5c42\u63d0\u4f9b\u663e\u5f0f\u56de\u9000\u65b9\u6848\u3002"
-                                 u8"\n\u4ecd\u4f7f\u7528\u771f\u5b9e\u8fd0\u52a8\u77e2\u91cf\uff0c\u4f46\u6295\u5f71\u548c\u76f8\u673a\u53d8\u6362\u4e3a\u8fd1\u4f3c\u503c\u3002"
-                                 u8"\n\u76f8\u673a\u79fb\u52a8\u548c\u906e\u6321\u533a\u53d8\u5316\u53ef\u80fd\u4ea7\u751f\u4f2a\u5f71\uff1b\u8fd9\u4e0d\u662f\u53c2\u8003\u7ea7\u5f15\u5bfc\u6570\u636e\u3002"));
             ImGui::EndDisabled();
         }
         else if (beforeSr)
             ImGui::TextWrapped("%s %s", MENU_TEXT("Pre-SR changes:", u8"SR \u524D\u53D8\u66F4\uFF1A"),
                                MENU_AUTO(DlssNr::DeferredDlssStatus().c_str()));
 
-        bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
-                                       u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
-                            &afterRR))
-            config->DlssNrApplyAfterRR = afterRR;
-        ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
-                          &config->DlssNrApplyAfterRR, true);
-        ImGui::TextDisabled("%s", MENU_TEXT(
-            "RR reuses the NR pass count and render scale above.",
-            u8"RR \u4F1A\u590D\u7528\u4E0A\u65B9\u7684 NR \u6B21\u6570\u548C\u6E32\u67D3\u6BD4\u4F8B\u3002"));
-        HelpMarker(MENU_TEXT("Requires the game's native Ray Reconstruction option. RR denoises and upscales"
-                             "\nfirst; NR then processes its output before frame generation."
-                             "\nThis does not add RR to games without the required rendering buffers."
-                             "\nThe NR pass count and render scale above are shared with the RR path, so one set of controls"
-                             "\ncontinues to describe the actual cost."
-                             "\nNative Vulkan does not use these DX12 controls.",
-                             u8"\u9700\u8981\u6e38\u620f\u542f\u7528\u539f\u751f Ray Reconstruction\u3002RR \u4f1a\u5148\u8fdb\u884c\u964d\u566a\u548c\u653e\u5927\uff0c\u7136\u540e NR \u5728\u5e27\u751f\u6210\u524d\u5904\u7406 RR \u7684\u8f93\u51fa\u3002"
-                             u8"\n\u82e5\u6e38\u620f\u7f3a\u5c11\u6240\u9700\u6e32\u67d3\u7f13\u51b2\u533a\uff0c\u6b64\u9009\u9879\u4e0d\u4f1a\u4e3a\u5176\u589e\u52a0 RR\u3002"
-                              u8"\n\u4e0a\u65b9\u7684 NR \u6b21\u6570\u548c\u6e32\u67d3\u6bd4\u4f8b\u4e0e RR \u5171\u7528\uff0c\u4fee\u6539\u540e\u4f1a\u540c\u65f6\u5f71\u54cd\u4e24\u6761\u8def\u5f84\u3002"
-                             u8"\n\u539f\u751f Vulkan \u4e0d\u4f7f\u7528\u8fd9\u4e9b DX12 \u63a7\u4ef6\u3002"));
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
+    {
+        bool autoCapture = config->DlssNrAutoCapture.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
+            config->DlssNrAutoCapture = autoCapture;
+        ResetOptionButton(MENU_TEXT("Reset##nr-auto-capture", u8"\u91CD\u7F6E##nr-auto-capture"),
+                          &config->DlssNrAutoCapture, true);
         HelpMarker(MENU_TEXT(
-            "NR uses the same pass count, render scale and per-pass profiles after RR as it does after SR.",
-            u8"RR \u540E NR \u4F7F\u7528\u4E0E SR \u8DEF\u5F84\u76F8\u540C\u7684\u6B21\u6570\u3001\u6E32\u67D3\u6BD4\u4F8B\u548C\u6BCF\u6B21\u6A21\u578B\u914D\u7F6E."));
+            "After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.",
+            u8"NR \u7A33\u5B9A\u540E\uFF0C\u5C06\u4E00\u7EC4\u6709\u9650\u5927\u5C0F\u7684\u5904\u7406\u524D\u540E\u6837\u672C\u5199\u5165 dlssnr-capture \u6587\u4EF6\u5939\u3002\u6587\u4EF6\u5939\u4F4D\u4E8E OptiScaler \u65C1\u8FB9\uFF0C\u6BCF\u6B21\u8FD0\u884C\u4F1A\u66FF\u6362\u3002"));
 
-        // The toggle can be bound to a key, and nobody would think to look for it under Keybinds
-        // unless told. Dimmed, because it is a note rather than a setting.
-        ImGui::TextDisabled(MENU_TEXT("Can be toggled with a key -- bind it under Keybinds, \"Neural Rendering\".",
-                                      u8"\u53EF\u901A\u8FC7\u6309\u952E\u5207\u6362\u2014\u2014\u8BF7\u5728\u201C\u6309\u952E\u7ED1\u5B9A\u201D\u7684\u201C\u795E\u7ECF\u6E32\u67D3\u201D\u4E2D\u8BBE\u7F6E\u3002"));
-
-        bool applyModel = config->DlssNrApplyModel.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B"), &applyModel))
-            config->DlssNrApplyModel = applyModel;
-        ResetOptionButton(MENU_TEXT("Reset##nr-apply-model", u8"\u91CD\u7F6E##nr-apply-model"),
-                          &config->DlssNrApplyModel, true);
-
-        HelpMarker(MENU_TEXT(
-            "Whether the model's edit is applied. Off shows the clean upscaler frame while the"
-            "\npass keeps running -- so with Hold frame (under Compare) you can freeze a"
-            "\nframe and toggle this to see the same frozen frame with and without Neural"
-            "\nRendering. Leave it on for normal use.",
-            u8"\u662F\u5426\u5E94\u7528\u6A21\u578B\u7684\u4FEE\u6539\u3002\u5173\u95ED\u65F6\u663E\u793A\u5E72\u51C0\u7684\u653E\u5927\u5668\u753B\u9762\uFF0C\u4F46\u6A21\u578B\u4ECD\u4F1A\u8FD0\u884C\u3002"
-            u8"\n\u4F7F\u7528\u201C\u51BB\u7ED3\u5E27\u201D\u53EF\u51BB\u7ED3\u540C\u4E00\u753B\u9762\uFF0C\u5207\u6362\u6B64\u9879\u5BF9\u6BD4\u5F00\u5173\u795E\u7ECF\u6E32\u67D3\u524D\u540E\u6548\u679C\u3002"
-            u8"\n\u6B63\u5E38\u4F7F\u7528\u65F6\u8BF7\u4FDD\u6301\u5F00\u542F."));
-
-        if (ImGui::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
+        if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
+            RequestCapture(8);
+        if (CaptureInProgress())
         {
-            bool autoCapture = config->DlssNrAutoCapture.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
-                config->DlssNrAutoCapture = autoCapture;
-            ResetOptionButton(MENU_TEXT("Reset##nr-auto-capture", u8"\u91CD\u7F6E##nr-auto-capture"),
-                              &config->DlssNrAutoCapture, true);
-            HelpMarker(MENU_TEXT(
-                "After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.",
-                u8"NR \u7A33\u5B9A\u540E\uFF0C\u5C06\u4E00\u7EC4\u6709\u9650\u5927\u5C0F\u7684\u5904\u7406\u524D\u540E\u6837\u672C\u5199\u5165 dlssnr-capture \u6587\u4EF6\u5939\u3002\u6587\u4EF6\u5939\u4F4D\u4E8E OptiScaler \u65C1\u8FB9\uFF0C\u6BCF\u6B21\u8FD0\u884C\u4F1A\u66FF\u6362\u3002"));
-
-            if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
-                RequestCapture(8);
-            if (CaptureInProgress())
-            {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", MENU_TEXT("capturing...", u8"\u6B63\u5728\u6355\u83B7\u2026"));
-            }
-
-            bool scanExposure = config->DlssNrScanExposure.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
-                config->DlssNrScanExposure = scanExposure;
-            ResetOptionButton(MENU_TEXT("Reset##nr-scan", u8"\u91CD\u7F6E##nr-scan"),
-                              &config->DlssNrScanExposure, false);
-            HelpMarker(MENU_TEXT(
-                "Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.",
-                u8"\u76D1\u89C6\u53EF\u80FD\u662F\u66DD\u5149\u503C\u7684 GPU \u7F13\u51B2\u533A\u3002\u8FD9\u662F\u8BCA\u65AD\u626B\u63CF\uFF1B\u8BF7\u5148\u6821\u51C6\u5E76\u68C0\u67E5\u7ED3\u679C\uFF0C\u518D\u5C06\u626B\u63CF\u7ED3\u679C\u9009\u4E3A\u767D\u70B9\u6765\u6E90."));
-
-            bool useProxy = config->DlssNrUseProxy.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
-                config->DlssNrUseProxy = useProxy;
-            ResetOptionButton(MENU_TEXT("Reset##nr-proxy", u8"\u91CD\u7F6E##nr-proxy"),
-                              &config->DlssNrUseProxy, false);
-            bool proxyProbe = config->DlssNrProxyProbe.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
-                config->DlssNrProxyProbe = proxyProbe;
-            ResetOptionButton(MENU_TEXT("Reset##nr-proxy-probe", u8"\u91CD\u7F6E##nr-proxy-probe"),
-                              &config->DlssNrProxyProbe, false);
-
-            bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
-                config->DlssNrProbeD3D11 = probeD3D11;
-            ResetOptionButton(MENU_TEXT("Reset##nr-d3d11-probe", u8"\u91CD\u7F6E##nr-d3d11-probe"),
-                              &config->DlssNrProbeD3D11, false);
-            ImGui::TextDisabled("%s", MENU_TEXT("Restart required for proxy and D3D11 probes.",
-                                                u8"\u4EE3\u7406\u548C D3D11 \u6D4B\u8BD5\u9700\u8981\u91CD\u542F\u3002"));
-            ImGui::TreePop();
-        }
-
-        // The two backends keep separate state. Vulkan also reports a transient "waiting" reason:
-        // the native hook can be called during loading with an incomplete parameter block, most
-        // importantly one without motion vectors. That is not a fatal model failure, but it should
-        // not look like the hook was never reached.
-        const bool vulkan = DlssNr::IsRunningVk();
-        const char* vulkanFailure = DlssNr::FailureReasonVk();
-        const char* vulkanWaiting = DlssNr::WaitingReasonVk();
-        const bool vulkanFailed = vulkanFailure[0] != 0;
-        const bool vulkanObserved = DlssNr::HasSeenUpscalerVk();
-        const auto dx11Activity = NgxFeatureRegistry::Dx11().ReadActivity();
-        const auto dx12Activity = NgxFeatureRegistry::Dx12().ReadActivity();
-        const auto ngxHooks = NVNGXProxy::GetApiHookStatus();
-
-        // Turning the pass off does not release the model, so the feature handle stays alive and
-        // IsRunning keeps answering yes. Reporting a cost from that was wrong in the way that matters
-        // most: the toggle is how anyone A/Bs this, so the one moment the number is read is the one
-        // moment it describes the frame before last.
-        if (!enabled)
-        {
-            ImGui::TextDisabled("%s", MENU_TEXT("Off. The model stays loaded, so turning this back on is immediate.",
-                                                u8"\u5DF2\u5173\u95ED\u3002\u6A21\u578B\u4ECD\u5728\u5185\u5B58\u4E2D\uFF0C\u91CD\u65B0\u5F00\u542F\u4F1A\u7ACB\u5373\u751F\u6548\u3002"));
-        }
-        else if (DlssNr::IsFrameGenerationPaused())
-        {
-            ImGui::TextWrapped("%s", MENU_TEXT(
-                "Frame generation is paused; NR is holding the clean upscaler frame and will reset its history when it resumes.",
-                u8"\u5E27\u751F\u6210\u5DF2\u6682\u505C\uFF1BNR \u6B63\u5728\u4FDD\u7559\u5E72\u51C0\u7684\u653E\u5927\u5668\u753B\u9762\uFF0C\u6062\u590D\u540E\u4F1A\u91CD\u7F6E\u65F6\u95F4\u5386\u53F2\u3002"));
-        }
-        else if (!DlssNr::IsRunning() && !vulkan)
-        {
-            const bool showVulkan = vulkanFailed || vulkanObserved;
-            const char* reason = vulkanFailed ? vulkanFailure : DlssNr::FailureReason();
-
-            if (reason[0] != 0)
-            {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), MENU_AUTO("Off for this session (%s): %s."),
-                                   vulkanFailed ? "Vulkan" : "DX12", MENU_AUTO(reason));
-                ImGui::SameLine();
-
-                if (ImGui::SmallButton(MENU_TEXT("Retry", u8"\u91CD\u8BD5")))
-                {
-                    if (vulkanFailed)
-                        DlssNr::RetryAfterFailureVk();
-                    else
-                        DlssNr::RetryAfterFailure();
-                }
-            }
-            else if (showVulkan && vulkanWaiting[0] != 0)
-                ImGui::TextWrapped(MENU_AUTO("Waiting for Vulkan inputs: %s."), MENU_AUTO(vulkanWaiting));
-            else if (showVulkan)
-                ImGui::TextUnformatted(MENU_AUTO("Vulkan upscaler call seen; waiting for a valid input block."));
-            else if (enabled)
-            {
-                const auto totalCreates = dx11Activity.createCalls + dx12Activity.createCalls;
-                const auto totalEvaluates = dx11Activity.evaluateCalls + dx12Activity.evaluateCalls;
-                const auto totalUpscalerEvaluates = dx11Activity.upscalerEvaluateCalls +
-                                                    dx12Activity.upscalerEvaluateCalls;
-
-                if (totalCreates == 0 && totalEvaluates == 0)
-                    ImGui::TextWrapped("%s", MENU_TEXT(
-                        "No DX11/DX12 NGX calls have reached OptiScaler yet. Enter gameplay; if this is a DX11 game, set Dx11Upscaler=dlss_12.",
-                        u8"\u76ee\u524d\u6ca1\u6709 DX11/DX12 NGX \u8c03\u7528\u8fdb\u5165 OptiScaler\u3002\u8bf7\u5148\u8fdb\u5165\u5b9e\u9645\u6e38\u620f\u753b\u9762\uff1b\u5982\u679c\u662f DX11 \u6e38\u620f\uff0c\u8bf7\u5c06 Dx11Upscaler \u8bbe\u4e3a dlss_12\u3002"));
-                else if (totalCreates > 0 && totalEvaluates == 0)
-                    ImGui::TextWrapped("%s", MENU_TEXT(
-                        "NGX feature creation was intercepted, but Evaluate has not run yet. Enter gameplay and wait for an upscaler frame.",
-                        u8"\u5df2\u62e6\u622a\u5230 NGX \u7279\u6027\u521b\u5efa\uff0c\u4f46\u5c1a\u672a\u53d1\u751f Evaluate \u8c03\u7528\u3002\u8bf7\u8fdb\u5165\u5b9e\u9645\u6e38\u620f\u753b\u9762\uff0c\u5e76\u7b49\u5f85\u653e\u5927\u5668\u5f00\u59cb\u5904\u7406\u5e27\u3002"));
-                else if (totalEvaluates > 0 && totalUpscalerEvaluates == 0)
-                    ImGui::TextWrapped("%s", MENU_TEXT(
-                        "NGX Evaluate calls were intercepted, but none matched a tracked Super Resolution/Ray Reconstruction handle. Check the log for an NGX module or handle mismatch.",
-                        u8"\u5df2\u62e6\u622a\u5230 NGX Evaluate \u8c03\u7528\uff0c\u4f46\u6ca1\u6709\u5339\u914d\u5230\u5df2\u8ffd\u8e2a\u7684\u8d85\u5206\u8fa8\u7387/\u5149\u7ebf\u91cd\u5efa\u53e5\u67c4\u3002\u8bf7\u68c0\u67e5\u65e5\u5fd7\u4e2d\u7684 NGX \u6a21\u5757\u6216\u53e5\u67c4\u4e0d\u5339\u914d\u4fe1\u606f\u3002"));
-                else
-                    ImGui::TextWrapped("%s", MENU_TEXT(
-                        "An upscaler Evaluate call was intercepted; Neural Rendering is waiting for a usable input block or model initialization.",
-                        u8"\u5df2\u62e6\u622a\u5230\u653e\u5927\u5668 Evaluate \u8c03\u7528\uff1bNeural Rendering \u6b63\u5728\u7b49\u5f85\u53ef\u7528\u8f93\u5165\uff0c\u6216\u7b49\u5f85\u6a21\u578b\u521d\u59cb\u5316\u5b8c\u6210\u3002"));
-
-                ImGui::TextDisabled(MENU_TEXT(
-                    "NGX calls: DX11 create %llu / evaluate %llu; DX12 create %llu / evaluate %llu.",
-                    u8"NGX \u8c03\u7528\uff1aDX11 \u521b\u5efa %llu / \u8bc4\u4f30 %llu\uff1bDX12 \u521b\u5efa %llu / \u8bc4\u4f30 %llu\u3002"),
-                    static_cast<unsigned long long>(dx11Activity.createCalls),
-                    static_cast<unsigned long long>(dx11Activity.evaluateCalls),
-                    static_cast<unsigned long long>(dx12Activity.createCalls),
-                    static_cast<unsigned long long>(dx12Activity.evaluateCalls));
-
-                if (ngxHooks.moduleLoaded)
-                    ImGui::TextDisabled(MENU_TEXT(
-                        "Native NGX hooks (routing %s): DX11 Create %s, Evaluate %s/%s; DX12 Create %s, Evaluate %s/%s.",
-                        u8"\u539f\u751f NGX \u94a9\u5b50\uff08\u8def\u7531 %s\uff09\uff1aDX11 \u521b\u5efa %s\u3001\u8bc4\u4f30 %s/%s\uff1bDX12 \u521b\u5efa %s\u3001\u8bc4\u4f30 %s/%s\u3002"),
-                        ngxHooks.routingHooksInstalled ? MENU_TEXT("active", u8"\u5df2\u542f\u7528")
-                                                      : MENU_TEXT("inactive", u8"\u672a\u542f\u7528"),
-                        ngxHooks.d3d11Create ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
-                        ngxHooks.d3d11Evaluate ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
-                        ngxHooks.d3d11EvaluateC ? MENU_TEXT("C on", u8"C \u7248\u5df2\u63a5\u7ba1") : MENU_TEXT("C off", u8"C \u7248\u672a\u63a5\u7ba1"),
-                        ngxHooks.d3d12Create ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
-                        ngxHooks.d3d12Evaluate ? MENU_TEXT("on", u8"\u5df2\u63a5\u7ba1") : MENU_TEXT("off", u8"\u672a\u63a5\u7ba1"),
-                        ngxHooks.d3d12EvaluateC ? MENU_TEXT("C on", u8"C \u7248\u5df2\u63a5\u7ba1") : MENU_TEXT("C off", u8"C \u7248\u672a\u63a5\u7ba1"));
-                else
-                    ImGui::TextDisabled("%s", MENU_TEXT("Native NGX module has not been loaded.",
-                                                         u8"\u539f\u751f NGX \u6a21\u5757\u5c1a\u672a\u52a0\u8f7d\u3002"));
-
-                if (dx11Activity.createCalls > 0 &&
-                    config->Dx11Upscaler.value_or_default() != Upscaler::DLSS_on12)
-                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", MENU_TEXT(
-                        "This DX11 path is not using dlss_12. DLSS-NR requires the D3D11-on-12 DLSS backend.",
-                        u8"\u5f53\u524d DX11 \u8def\u5f84\u672a\u4f7f\u7528 dlss_12\u3002DLSS-NR \u9700\u8981 D3D11-on-12 DLSS \u540e\u7aef\u3002"));
-            }
-        }
-        else
-        {
-            // The elapsed time belongs here rather than only in the upscaler's breakdown: that tooltip needs
-            // OptiScaler's own upscaler to have run, and with native DLSS passing through there is
-            // nothing in it to hang this off.
-            // Either backend's timer. They measure the same thing by different means, and only one
-            // of them is running.
-            const auto ms = vulkan ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime();
-
-            // With "Apply the model" off the pass STILL RUNS (so Hold-frame A/B can toggle its edit on
-            // a frozen frame) -- it only outputs the clean frame.
-            // Enable Neural Rendering off stops the work.
-            const char* runSuffix = !config->DlssNrApplyModel.value_or_default()
-                                        ? MENU_TEXT("  (model running, edit hidden)",
-                                                    u8"\uFF08\u6A21\u578B\u8FD0\u884C\u4E2D\uFF0C\u6548\u679C\u5DF2\u9690\u85CF\uFF09")
-                                        : "";
-
-            if (ms.has_value())
-            {
-                if (vulkan)
-                    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
-                                       MENU_AUTO("Running natively on Vulkan - %.2f ms elapsed%s"), ms.value(),
-                                       runSuffix);
-                else
-                    ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), MENU_AUTO("Running - %.2f ms elapsed%s"),
-                                       ms.value(), runSuffix);
-            }
-            else if (vulkan)
-                // Measured but not yet read: the first few frames are still in the query ring.
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
-                                   MENU_AUTO("Running natively on Vulkan - %llu frames%s"), DlssNr::FramesVk(),
-                                   runSuffix);
-            else
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), MENU_AUTO("Running.%s"), runSuffix);
-
             ImGui::SameLine();
-            ImGui::TextDisabled("(?)");
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            {
-                ImGui::SetTooltip(
-                    "%s", MENU_TEXT("The whole pass: the staging copies and the resolve as well as the"
-                                     "\nmodel. Timing only the model would flatter the number."
-                                     "\n\nCompare it against the frame time at the bottom of this window to"
-                                     "\nsee what it is costing you.",
-                                     u8"\u6B64\u5904\u663E\u793A\u6574\u4E2A\u5904\u7406\u6D41\u7A0B\u7684\u8017\u65F6\uFF0C\u5305\u62EC\u6682\u5B58\u590D\u5236\u548C\u7ED3\u679C\u5408\u6210\uFF0C\u800C\u4E0D\u53EA\u662F\u6A21\u578B\u63A8\u7406\u3002"
-                                     "\n\n\u53EF\u4E0E\u672C\u7A97\u53E3\u5E95\u90E8\u7684\u5E27\u8017\u65F6\u5BF9\u6BD4\uFF0C\u4E86\u89E3\u5176\u6027\u80FD\u5F00\u9500\u3002"));
-                if (finishedPicture)
-                    ImGui::TextDisabled(MENU_TEXT("Includes time shared with other GPU work.",
-                                                   u8"\u5305\u542B\u4E0E\u5176\u4ED6 GPU \u4EFB\u52A1\u5171\u4EAB\u7684\u8017\u65F6\u3002"));
-            }
+            ImGui::TextDisabled("%s", MENU_TEXT("capturing...", u8"\u6B63\u5728\u6355\u83B7\u2026"));
         }
 
+        bool scanExposure = config->DlssNrScanExposure.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
+            config->DlssNrScanExposure = scanExposure;
+        ResetOptionButton(MENU_TEXT("Reset##nr-scan", u8"\u91CD\u7F6E##nr-scan"),
+                          &config->DlssNrScanExposure, false);
+        HelpMarker(MENU_TEXT(
+            "Watch candidate GPU buffers that look like exposure values. It is a diagnostic scan; choose the scan as the white-point source only after anchoring and checking the result.",
+            u8"\u76D1\u89C6\u53EF\u80FD\u662F\u66DD\u5149\u503C\u7684 GPU \u7F13\u51B2\u533A\u3002\u8FD9\u662F\u8BCA\u65AD\u626B\u63CF\uFF1B\u8BF7\u5148\u6821\u51C6\u5E76\u68C0\u67E5\u7ED3\u679C\uFF0C\u518D\u5C06\u626B\u63CF\u7ED3\u679C\u9009\u4E3A\u767D\u70B9\u6765\u6E90."));
+
+        bool useProxy = config->DlssNrUseProxy.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
+            config->DlssNrUseProxy = useProxy;
+        ResetOptionButton(MENU_TEXT("Reset##nr-proxy", u8"\u91CD\u7F6E##nr-proxy"),
+                          &config->DlssNrUseProxy, false);
+        bool proxyProbe = config->DlssNrProxyProbe.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
+            config->DlssNrProxyProbe = proxyProbe;
+        ResetOptionButton(MENU_TEXT("Reset##nr-proxy-probe", u8"\u91CD\u7F6E##nr-proxy-probe"),
+                          &config->DlssNrProxyProbe, false);
+
+        bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
+            config->DlssNrProbeD3D11 = probeD3D11;
+        ResetOptionButton(MENU_TEXT("Reset##nr-d3d11-probe", u8"\u91CD\u7F6E##nr-d3d11-probe"),
+                          &config->DlssNrProbeD3D11, false);
+        ImGui::TextDisabled("%s", MENU_TEXT("Restart required for proxy and D3D11 probes.",
+                                            u8"\u4EE3\u7406\u548C D3D11 \u6D4B\u8BD5\u9700\u8981\u91CD\u542F\u3002"));
+        ImGui::TreePop();
+    }
+
+    // 抽屉 4: 画面细节与色彩风格 (Style & Appearance)
+    if (ImGui::TreeNode(MENU_TEXT("Rendering Style & Appearance", u8"\u753B\u9762\u7EC6\u8282\u4E0E\u8272\u5F69\u98CE\u683C (Style & Appearance)")))
+    {
         ImGui::Spacing();
         ImGui::PushItemWidth(220.0f * menuResScale);
-
-        ImGui::SeparatorText(MENU_TEXT("Output and appearance", u8"\u8f93\u51fa\u4e0e\u753b\u9762\u6548\u679c"));
 
         if (scalePercent > 100)
             ImGui::TextDisabled(MENU_TEXT(
@@ -1749,139 +1536,12 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u66FF\u6362\u6A21\u5F0F\u4F1A\u7ECF\u8FC7\u7CBE\u786E\u9006\u53D8\u76F4\u63A5\u8F93\u51FA\u6A21\u578B\uFF0C\u8FD0\u52A8\u4E2D\u53EF\u80FD\u95EA\u70C1\uFF0C\u66F4\u9002\u5408\u53C2\u8003\u3002"
             u8"\n\n\u6DF7\u5408\u66FF\u6362\u5728\u4E2D\u95F4\u8C03\u4FDD\u6301\u7A33\u5B9A\uFF0C\u95EA\u70C1\u4E3B\u8981\u9650\u5236\u5728\u771F\u6B63\u7684\u9AD8\u5149\u533A\u3002"));
 
-        if (ImGui::TreeNode(MENU_TEXT("Compatibility inspector (legacy model profiles)",
-                                      u8"\u517c\u5bb9\u6027\u68c0\u67e5\u5668\uff08\u65e7\u7248\u6a21\u578b\u914d\u7f6e\uff09")))
-        {
-        ImGui::TextWrapped("%s", MENU_TEXT(
-            "The draggable NR layer cards above are the primary editor. Expand this inspector only when you need to audit legacy per-pass values or preset hints kept for INI compatibility.",
-            u8"\u4e0a\u65b9\u53ef\u62d6\u52a8\u7684 NR \u5c42\u5361\u7247\u662f\u4e3b\u8981\u7f16\u8f91\u5668\u3002\u4ec5\u5728\u9700\u8981\u68c0\u67e5\u65e7\u7248\u6bcf\u5c42\u503c\u6216\u4e3a INI \u517c\u5bb9\u4fdd\u7559\u7684\u9884\u8bbe\u63d0\u793a\u65f6\u5c55\u5f00\u6b64\u68c0\u67e5\u5668\u3002"));
-        ImGui::SeparatorText(MENU_TEXT("Model passes", u8"\u6A21\u578B\u6B21\u6570"));
-        ImGui::TextWrapped("%s", MENU_TEXT("Each pass has its own style and model strengths. Changes apply when you release a slider.",
-                                           u8"\u6BCF\u4E2A\u6B21\u6570\u90FD\u6709\u81EA\u5DF1\u7684\u98CE\u683C\u548C\u6A21\u578B\u5F3A\u5EA6\u3002\u677E\u5F00\u6ED1\u5757\u540E\u624D\u5E94\u7528\u53D8\u66F4\u3002"));
-        static const char* styles[] = {
-            MENU_TEXT("Standard", u8"\u6807\u51C6"),
-            MENU_TEXT("Natural", u8"\u81EA\u7136"),
-            MENU_TEXT("Cinematic", u8"\u7535\u5F71")
-        };
-        static const char* inheritedStyles[] = {
-            MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u6B21\uFF09"),
-            MENU_TEXT("Standard", u8"\u6807\u51C6"),
-            MENU_TEXT("Natural", u8"\u81EA\u7136"),
-            MENU_TEXT("Cinematic", u8"\u7535\u5F71")
-        };
-
-        if (ImGui::TreeNodeEx(MENU_TEXT("Pass 1", u8"\u7B2C 1 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            int style = (int) std::min(config->DlssNrStyle.value_or_default(), 2u);
-            if (ImGui::Combo(MENU_TEXT("Style", u8"\u98CE\u683C"), &style, styles, IM_ARRAYSIZE(styles)))
-                config->DlssNrStyle = (uint32_t) style;
-            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-style", u8"\u91CD\u7F6E##nr-pass1-style"),
-                              &config->DlssNrStyle, 0u);
-            DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrIntensity, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
-            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
-            HelpMarker(MENU_TEXT(
-                "-1 follows local structure; 0 reduces skin structure independently."
-                "\nThis is not a skin-colour/tone off switch. Use the final skin/scene controls below for that.",
-                u8"-1 \u8DDF\u968F\u5C40\u90E8\u7ED3\u6784\uFF1B0 \u5355\u72EC\u964D\u4F4E\u76AE\u80A4\u7ED3\u6784\u3002"
-                u8"\n\u8FD9\u4E0D\u662F\u5173\u95ED\u76AE\u80A4\u8272\u8C03\u7684\u5F00\u5173\uFF0C\u8BF7\u4F7F\u7528\u4E0B\u65B9\u6700\u7EC8\u76AE\u80A4\u4E0E\u573A\u666F\u63A7\u5236\u3002"));
-            bool mask = config->DlssNrAutoMask.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
-                config->DlssNrAutoMask = mask;
-            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-mask", u8"\u91CD\u7F6E##nr-pass1-mask"),
-                              &config->DlssNrAutoMask, true);
-            HelpMarker(MENU_TEXT(
-                "NVIDIA's internal automatic mask, not the colour-based preview below."
-                "\nWith Skin structure=-1 it follows general structure, so the difference may be subtle."
-                "\nTry Skin structure=0 versus Local structure=1 to compare. Mask accuracy is model-dependent.",
-                u8"NVIDIA \u5185\u90E8\u81EA\u52A8\u8499\u7248\uFF0C\u4E0D\u662F\u4E0B\u65B9\u57FA\u4E8E\u989C\u8272\u7684\u9884\u89C8\u8499\u7248\u3002"
-                u8"\n\u76AE\u80A4\u7ED3\u6784\u4E3A -1 \u65F6\u4F1A\u8DDF\u968F\u6574\u4F53\u7ED3\u6784\uFF0C\u56E0\u6B64\u5DEE\u5F02\u53EF\u80FD\u4E0D\u660E\u663E\u3002"
-                u8"\n\u53EF\u5C06\u76AE\u80A4\u7ED3\u6784\u8BBE\u4E3A 0\u3001\u5C40\u90E8\u7ED3\u6784\u8BBE\u4E3A 1 \u8FDB\u884C\u5BF9\u6BD4\uFF1B\u8499\u7248\u51C6\u786E\u5EA6\u53D6\u51B3\u4E8E\u6A21\u578B\u3002"));
-            ImGui::TreePop();
-        }
-
-        if (showPass2 && ImGui::TreeNodeEx(MENU_TEXT("Pass 2", u8"\u7B2C 2 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
-                                               u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
-            InheritedProfileCombo(MENU_TEXT("Style", u8"\u98CE\u683C"), &config->DlssNrPass2Style, inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-style", u8"\u91CD\u7F6E##nr-pass2-style"),
-                                       &config->DlssNrPass2Style);
-            DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass2Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrPass2LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrPass2LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
-            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrPass2SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
-            bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value() : config->DlssNrAutoMask.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
-                config->DlssNrPass2AutoMask = mask;
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-mask", u8"\u91CD\u7F6E##nr-pass2-mask"),
-                                       &config->DlssNrPass2AutoMask);
-            ImGui::TreePop();
-        }
-
-        if (showPass3 && ImGui::TreeNodeEx(MENU_TEXT("Pass 3", u8"\u7B2C 3 \u6B21"), ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::TextWrapped("%s", MENU_TEXT("Unset controls inherit pass 1, except local tone which defaults to 0. Reset restores this behavior. Only active passes run.",
-                                               u8"\u672A\u8BBE\u7F6E\u7684\u9879\u76EE\u7EE7\u627F\u7B2C 1 \u6B21\uFF0C\u4F46\u5C40\u90E8\u8272\u8C03\u9ED8\u8BA4\u4E3A 0\u3002\u91CD\u7F6E\u53EF\u6062\u590D\u6B64\u884C\u4E3A\u3002\u4EC5\u8FD0\u884C\u5DF2\u542F\u7528\u7684\u6B21\u6570\u3002"));
-            InheritedProfileCombo(MENU_TEXT("Style", u8"\u98CE\u683C"), &config->DlssNrPass3Style, inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-style", u8"\u91CD\u7F6E##nr-pass3-style"),
-                                       &config->DlssNrPass3Style);
-            DeferredSlider(MENU_TEXT("Intensity", u8"\u5F3A\u5EA6"), &config->DlssNrPass3Intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local detail", u8"\u5C40\u90E8\u7EC6\u8282"), &config->DlssNrPass3LocalStructure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(), "%.2f", true);
-            DeferredSlider(MENU_TEXT("Local brightness", u8"\u5C40\u90E8\u660E\u6697"), &config->DlssNrPass3LocalTone, 0.0f, 2.0f, 0.0f, "%.2f", true);
-            DeferredSlider(MENU_TEXT("Skin detail", u8"\u76AE\u80A4\u7EC6\u8282"), &config->DlssNrPass3SkinStructure, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
-            bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value() : config->DlssNrAutoMask.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Auto skin mask", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248"), &mask))
-                config->DlssNrPass3AutoMask = mask;
-            ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-mask", u8"\u91CD\u7F6E##nr-pass3-mask"),
-                                       &config->DlssNrPass3AutoMask);
-            ImGui::TreePop();
-        }
-
-        if (ImGui::TreeNode(MENU_TEXT("Advanced preset hints (effect unverified)",
-                                      u8"\u9AD8\u7EA7\u9884\u8BBE\u63D0\u793A\uFF08\u6548\u679C\u672A\u9A8C\u8BC1\uFF09")))
-        {
-            ImGui::TextWrapped("%s", MENU_TEXT("These hints are passed to NVIDIA at creation, but their visual effect is unverified. Use Style for model profile selection. Existing INI hints are preserved.",
-                                               u8"\u8FD9\u4E9B\u63D0\u793A\u4F1A\u5728\u521B\u5EFA\u65F6\u4F20\u7ED9 NVIDIA\uFF0C\u4F46\u89C6\u89C9\u6548\u679C\u5C1A\u672A\u9A8C\u8BC1\u3002\u8BF7\u4F7F\u7528\u98CE\u683C\u9009\u62E9\u6A21\u578B\u914D\u7F6E\u3002\u73B0\u6709 INI \u63D0\u793A\u4F1A\u4FDD\u7559\u3002"));
-            static const char* presets[] = {
-                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), MENU_TEXT("Preset 1", u8"\u9884\u8BBE 1"),
-                MENU_TEXT("Preset 2", u8"\u9884\u8BBE 2"), MENU_TEXT("Preset 3", u8"\u9884\u8BBE 3")
-            };
-            static const char* inheritedPresets[] = {
-                MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u6B21\uFF09"),
-                MENU_TEXT("Default", u8"\u9ED8\u8BA4"), MENU_TEXT("Preset 1", u8"\u9884\u8BBE 1"),
-                MENU_TEXT("Preset 2", u8"\u9884\u8BBE 2"), MENU_TEXT("Preset 3", u8"\u9884\u8BBE 3")
-            };
-            int preset = (int) std::min(config->DlssNrPreset.value_or_default(), 3u);
-            if (ImGui::Combo(MENU_TEXT("Pass 1 preset hint", u8"\u7B2C 1 \u6B21\u9884\u8BBE\u63D0\u793A"), &preset, presets, IM_ARRAYSIZE(presets)))
-                config->DlssNrPreset = (uint32_t) preset;
-            ResetOptionButton(MENU_TEXT("Reset##nr-pass1-preset", u8"\u91CD\u7F6E##nr-pass1-preset"),
-                              &config->DlssNrPreset, 0u);
-            if (showPass2)
-            {
-                InheritedProfileCombo(MENU_TEXT("Pass 2 preset hint", u8"\u7B2C 2 \u6B21\u9884\u8BBE\u63D0\u793A"),
-                                      &config->DlssNrPass2Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
-                ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass2-preset", u8"\u91CD\u7F6E##nr-pass2-preset"),
-                                           &config->DlssNrPass2Preset);
-            }
-            if (showPass3)
-            {
-                InheritedProfileCombo(MENU_TEXT("Pass 3 preset hint", u8"\u7B2C 3 \u6B21\u9884\u8BBE\u63D0\u793A"),
-                                      &config->DlssNrPass3Preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
-                ResetInheritedOptionButton(MENU_TEXT("Reset##nr-pass3-preset", u8"\u91CD\u7F6E##nr-pass3-preset"),
-                                           &config->DlssNrPass3Preset);
-            }
-            ImGui::TreePop();
-        }
-        ImGui::TextWrapped("%s", MENU_TEXT("Per-pass overrides apply to DX12 and native Vulkan. Vulkan creates independent temporal histories and waits for GPU creation completion. The driver-proxy backend remains single-pass.",
-            u8"\u6bcf\u6b21\u8986\u76d6\u9002\u7528\u4e8e DX12 \u548c\u539f\u751f Vulkan\u3002Vulkan \u4f7f\u7528\u72ec\u7acb\u65f6\u5e8f\u5386\u53f2\uff0c\u7b49\u5f85 GPU \u5b8c\u6210\u521b\u5efa\u540e\u542f\u7528\u3002\u9a71\u52a8\u4ee3\u7406\u540e\u7aef\u4ecd\u4e3a\u5355\u6b21\u6570\u3002"));
+        ImGui::PopItemWidth();
         ImGui::TreePop();
-        }
+    }
 
-        ImGui::SeparatorText(MENU_TEXT("Colour", u8"\u989C\u8272"));
-
-        if (ImGui::TreeNode(MENU_TEXT("Skin and environment (final edit)",
+    // 抽屉 5: 皮肤与环境分离控制 (Skin and Environment Protection)
+    if (ImGui::TreeNode(MENU_TEXT("Skin and environment (final edit)",
                                       u8"\u76AE\u80A4\u4E0E\u73AF\u5883\uFF08\u6700\u7EC8\u7F16\u8F91\uFF09")))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Optional colour-based selection, NOT NVIDIA's automatic skin mask. Warm scenery can be selected and coloured lighting can hide skin. Check the preview. These controls affect the combined result of all passes.",
@@ -1932,6 +1592,12 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::EndDisabled();
             ImGui::TreePop();
         }
+
+    // 抽屉 6: 曝光与白点校准 (Exposure & White Point)
+    if (ImGui::TreeNode(MENU_TEXT("Exposure & White Point", u8"曝光与白点校准 (Exposure & White Point)")))
+    {
+        ImGui::Spacing();
+        ImGui::PushItemWidth(220.0f * menuResScale);
 
         ImGui::TextDisabled(MENU_TEXT(
             "The model was trained on finished, sRGB-encoded frames. The upscaler's\n"
@@ -2676,9 +2342,8 @@ void RenderMenu(Config* config, float menuResScale)
                 // Everything below is read-out rather than control: what the scan is looking at and
                 // how to tell whether it found the right thing. Folded away because the two decisions
                 // that matter -- anchor, and which way the number runs -- are above it.
-                    if (ImGui::TreeNode(MENU_TEXT("Advanced", u8"\u9AD8\u7EA7")))
+                if (ImGui::TreeNode(MENU_TEXT("Exposure Buffer Telemetry", u8"曝光缓冲区扫描遥测")))
                 {
-
                     const auto found = DlssNr::ExposureScan::Report();
                     const char* why = DlssNr::ExposureScan::Status();
 
@@ -2686,7 +2351,8 @@ void RenderMenu(Config* config, float menuResScale)
                     {
                         const char* statusText = why != nullptr && why[0] != 0
                                                       ? why
-                                                      : MENU_TEXT("nothing matched yet.", u8"\u6682\u65E0\u5339\u914D\u7ED3\u679C\u3002");
+                                                      : MENU_TEXT("No exposure candidate buffers found yet. Walk between light and shade in game.",
+                                                                  u8"暂未检测到曝光候选缓冲区。请在游戏内明暗场景间移动以捕获。");
                         ImGui::TextDisabled("%s", MENU_AUTO(statusText));
                     }
                     else
@@ -2726,10 +2392,16 @@ void RenderMenu(Config* config, float menuResScale)
             }
         }
 
+        ImGui::PopItemWidth();
+        ImGui::TreePop();
+    }
+}
 
-        }
-
-        ImGui::SeparatorText(MENU_TEXT("Compare", u8"\u5BF9\u6BD4"));
+    // 抽屉 7: 画面对比与调试视图 (Compare & Debug Views)
+    if (ImGui::TreeNode(MENU_TEXT("Compare & Debug Views", u8"画面对比与调试视图 (Compare & Debug)")))
+    {
+        ImGui::Spacing();
+        ImGui::PushItemWidth(220.0f * menuResScale);
 
         // Freeze the frame the model works on, so a setting change re-renders it in place -- the only
         // clean way to A/B our own settings (a moving scene confounds every other comparison). See
@@ -2874,6 +2546,7 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u5DEE\u5F02\u89C6\u56FE\u5C55\u793A\u6A21\u578B\u5B9E\u9645\u6539\u53D8\u7684\u5185\u5BB9\uFF0C\u5DF2\u653E\u5927 20 \u500D\u5E76\u4EE5\u7070\u8272\u4E3A\u4E2D\u5FC3\u3002\u5982\u679C\u662F\u5E73\u5747\u7070\u8272\uFF0C\u8BF4\u660E\u6A21\u578B\u51E0\u4E4E\u6CA1\u6709\u4FEE\u6539."));
 
         ImGui::PopItemWidth();
+        ImGui::TreePop();
     }
 }
 

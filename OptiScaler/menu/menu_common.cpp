@@ -3303,7 +3303,17 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                                "Fixes OptiScaler preset override not working with certain games\n"
                                "Requires a game restart");
 
-                ImGui::BeginDisabled(!config->RenderPresetOverride.value_or_default() || overridden);
+                const bool overrideActive = usesDlssd ? config->DLSSDRenderPresetOverride.value_or_default()
+                                                      : config->RenderPresetOverride.value_or_default();
+
+                if (!overrideActive)
+                {
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("%s", MENU_TEXT("Enable 'Render Presets Override' above to configure per-mode presets.",
+                                                        u8"\u8BF7\u5148\u5728\u4E0A\u65B9\u52FE\u9009\u3010\u8986\u76D6\u6E32\u67D3\u9884\u8BBE\u3011\u4EE5\u5B9A\u5236\u5404\u6863\u4F4D\u9884\u8BBE\u3002"));
+                }
+
+                ImGui::BeginDisabled(!overrideActive);
                 ImGui::Spacing();
                 ImGui::PushItemWidth(135.0f * menuResScale);
 
