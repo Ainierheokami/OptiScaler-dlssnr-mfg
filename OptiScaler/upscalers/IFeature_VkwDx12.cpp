@@ -2172,13 +2172,17 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
                               AutoExposure(), Config::Instance()->DisableReactiveMask.value_or(false));
 
         LOG_DEBUG("Dispatch!!");
-        if (dx12Feature->GetUpscalerType() != Upscaler::DLSSD)
         {
-            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
-            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            const bool rayReconstruction = dx12Feature->GetUpscalerType() == Upscaler::DLSSD;
+            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue,
+                                          rayReconstruction, _frameCount);
+            if (!rayReconstruction)
             {
-                InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
-                preUpscaleSubstituted = true;
+                if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+                {
+                    InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                    preUpscaleSubstituted = true;
+                }
             }
         }
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
@@ -2201,9 +2205,11 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
 
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
             (!preUpscaleSubstituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
+        {
+            const bool rayReconstruction = dx12Feature->GetUpscalerType() == Upscaler::DLSSD;
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
-                                         dx12Feature->GetUpscalerType() == Upscaler::DLSSD,
-                                         _frameCount);
+                                         rayReconstruction, rayReconstruction, _frameCount);
+        }
 
     } while (false);
 

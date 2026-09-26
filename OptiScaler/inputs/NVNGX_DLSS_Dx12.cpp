@@ -1128,7 +1128,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         ID3D12Resource* original = nullptr;
         bool substituted = false;
 
-        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p, unsigned long long historyKey)
+        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p, bool rayReconstruction,
+                 unsigned long long historyKey)
         {
             const Config& cfg = *Config::Instance();
             if (!DlssNr::ShouldRunBeforeSR() ||
@@ -1141,13 +1142,20 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
                 original == nullptr)
                 return;
 
-            DlssNr::EvaluateBeforeUpscale(cmdList, p, nullptr, 0, historyKey);
+            DlssNr::EvaluateBeforeUpscale(cmdList, p, nullptr, rayReconstruction, 0, historyKey);
 
-            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            if (!rayReconstruction)
             {
-                p->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
-                substituted = true;
-                LOG_DEBUG("DLSS-NR before SR: native upscaler received the private Color surface");
+                if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+                {
+                    p->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                    substituted = true;
+                    LOG_DEBUG("DLSS-NR before SR: native upscaler received the private Color surface");
+                }
+            }
+            else
+            {
+                LOG_DEBUG("DLSS-NR before RR: preserved the game's original Color resource");
             }
         }
 
@@ -1200,8 +1208,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
             // Pre-SR placement is valid only for Super Resolution. Ray Reconstruction carries a
             // different set of inputs and stays on the post-upscale path.
-            if (feature == NVSDK_NGX_Feature_SuperSampling)
-                preNr.run(InCmdList, InParameters, handleId);
+            if (nrUpscale)
+                preNr.run(InCmdList, InParameters, rayReconstruction, handleId);
 
             NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
             if (nativeEvaluate != nullptr)
@@ -1222,7 +1230,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             if (result == NVSDK_NGX_Result_Success && nrUpscale &&
                 (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
                 DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                             rayReconstruction, 0, handleId);
+                                             rayReconstruction, rayReconstruction, 0, handleId);
 
             return result;
         }
@@ -1238,8 +1246,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         InParameters->Set("DLSSG.CameraFar", lastDlssgCameraFar.value());
 
     PreUpscaleNr preNr;
-    if (feature == NVSDK_NGX_Feature_SuperSampling)
-        preNr.run(InCmdList, InParameters, handleId);
+    if (nrUpscale)
+        preNr.run(InCmdList, InParameters, rayReconstruction, handleId);
 
     // OptiScaler internal handling
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
@@ -1248,7 +1256,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     if (optiResult == NVSDK_NGX_Result_Success && nrUpscale &&
         (!preNr.substituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
         DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
-                                     rayReconstruction, 0, handleId);
+                                     rayReconstruction, rayReconstruction, 0, handleId);
 
     return optiResult;
 }

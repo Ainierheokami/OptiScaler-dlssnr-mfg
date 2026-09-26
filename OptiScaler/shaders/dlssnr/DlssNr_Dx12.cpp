@@ -5185,7 +5185,8 @@ bool IsFrameGenerationPaused()
     const auto& state = State::Instance();
 
     // Streamline deliberately deactivates FG while the game reports
-    // `notRenderingGameFrames` (menus, loading screens and similar UI).  In that
+    // 
+otRenderingGameFrames` (menus, loading screens and similar UI).  In that
     // state IsActive() is false, but UpdateTarget() leaves IsPaused() true so the
     // feature can be reactivated after the UI frame ends.  Requiring IsActive()
     // here missed exactly that path and allowed the temporal NR pass to keep
@@ -5407,19 +5408,24 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
 // reprojection stage, a frame generation path, anything that is not the upscaler seam -- calls
 // RunPass directly and never touches an NGX parameter block.
 void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
-                      bool beforeUpscale, ID3D12CommandQueue* timingQueue, bool forcePost,
-                      unsigned long long submissionEpoch, unsigned long long historyKey)
+                      bool beforeUpscale, ID3D12CommandQueue* timingQueue, bool rayReconstruction,
+                      bool afterRayReconstruction, unsigned long long submissionEpoch,
+                      unsigned long long historyKey)
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
     PrepareNrRetirement(cmdList);
     const Config& cfg = *Config::Instance();
     const auto requestedPipeline = PipelineFromConfig(cfg);
     const auto activePipeline = RuntimePipeline(cfg);
+    const bool carryResidualAcrossRr =
+        DlssNr::ShouldCarryResidualAcrossRR(
+            activePipeline,
+            cfg.DlssNrResidualAcrossRr.has_value()
+                ? std::optional<bool>(cfg.DlssNrResidualAcrossRr.value())
+                : std::nullopt);
     const NrContextScope contextScope(PipelineContextFor(activePipeline, beforeUpscale));
-    // forcePost is the bridge's marker for a native Ray Reconstruction evaluate.
     // Finished-picture mode is handled before the ordinary same-command-list path so the
     // game's final image is not modified until the late queue has a complete frame.
-    const bool rayReconstruction = forcePost;
     static unsigned lastPrecision = 0;
     const unsigned precision = cfg.DlssNrPrecision.value_or_default();
     if (lastPrecision != precision)
@@ -5576,7 +5582,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         g_nrResidual.residualStoreValid = false;
     }
     const bool residualMode = cfg.DlssNrEnabled.value_or_default() &&
-        runBeforeSr && cfg.DlssNrResidualAcrossRr.value_or_default() && rayReconstruction;
+        runBeforeSr && carryResidualAcrossRr && rayReconstruction;
     if (residualMode != g_nrResidual.residualModeActive)
     {
         g_nrResidual.residualPair.Cancel();
@@ -5614,10 +5620,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         ReportSkipOnce("no command list or no parameter block");
         return;
     }
-
-    // forcePost is supplied only for a native RR feature by the NGX and bridge callers.
-    // RR already reconstructs and upscales; never edit its noisy input.
-    if (forcePost && !cfg.DlssNrApplyAfterRR.value_or_default())
+    // RR already reconstructs and upscales; never edit its noisy input. ApplyAfterRR controls
+    // the post-RR pass, while the pre-RR NR1 seam remains available for residual transfer.
+    if (afterRayReconstruction && !cfg.DlssNrApplyAfterRR.value_or_default())
     {
         ReportSkipOnce("Ray Reconstruction is active; enable ApplyAfterRR to process its output");
         return;
@@ -5628,7 +5633,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     // malformed or unsupported allocations still stay post. Rechecking on the post call makes this
     // a real fallback rather than dropping NR.
     bool preSrCompatible = true;
-    if (runBeforeSr && beforeUpscale && !forcePost)
+    if (runBeforeSr && beforeUpscale)
     {
         ID3D12Resource* preColor = GetResource(params, NVSDK_NGX_Parameter_Color, "DLSSD.Color");
         unsigned int renderWidth = 0, renderHeight = 0, colorBaseX = 0, colorBaseY = 0;
@@ -5677,10 +5682,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         }
     }
 
-    const bool configuredBefore = runBeforeSr && !forcePost &&
+    const bool configuredBefore = runBeforeSr &&
                                   (beforeUpscale ? preSrCompatible : !runAfterSrBeforeFg);
-    const bool residualAcrossRr = cfg.DlssNrResidualAcrossRr.value_or_default() &&
-                                  configuredBefore && forcePost;
+    const bool residualAcrossRr = carryResidualAcrossRr && runBeforeSr && rayReconstruction;
     // This needs both seams of one evaluate: the before-upscale seam captures the signed residual and
     // leaves Color untouched; the after-upscale seam applies it to the RR+SR result.
     if (residualAcrossRr && beforeUpscale &&
@@ -5691,7 +5695,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         ReportSkipOnce("disable Hold frame, Compare and Debug view for residual-across-RR");
         return;
     }
-    if (residualAcrossRr && !beforeUpscale)
+    if (residualAcrossRr && afterRayReconstruction)
     {
         ApplyResidualAcrossRr(cmdList, params);
 
@@ -5702,7 +5706,6 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             LOG_INFO("DLSS-NR: residual-across-RR active -- MV-reprojected accumulator, blend {:.2f}",
                      std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f));
         }
-        return;
     }
     if (configuredBefore != beforeUpscale)
         return;
@@ -5762,7 +5765,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         frame.OutputHeight = outputHeight;
     }
     frame.BeforeUpscale = beforeUpscale;
-    frame.AfterRayReconstruction = forcePost;
+    frame.AfterRayReconstruction = afterRayReconstruction;
     frame.ResidualAcrossRr = residualAcrossRr;
     if (residualAcrossRr)
     {
@@ -5951,15 +5954,17 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
 }
 
 void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
-                          ID3D12CommandQueue* timingQueue, bool forcePost,
-                          unsigned long long submissionEpoch, unsigned long long historyKey)
+                          ID3D12CommandQueue* timingQueue, bool rayReconstruction,
+                          bool afterRayReconstruction, unsigned long long submissionEpoch,
+                          unsigned long long historyKey)
 {
-    EvaluateInternal(cmdList, params, false, timingQueue, forcePost, submissionEpoch, historyKey);
+    EvaluateInternal(cmdList, params, false, timingQueue, rayReconstruction, afterRayReconstruction,
+                     submissionEpoch, historyKey);
 }
 
 void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
-                           ID3D12CommandQueue* timingQueue, unsigned long long submissionEpoch,
-                           unsigned long long historyKey)
+                           ID3D12CommandQueue* timingQueue, bool rayReconstruction,
+                           unsigned long long submissionEpoch, unsigned long long historyKey)
 {
     std::lock_guard<std::recursive_mutex> nrLock(g_nrMutex);
     const auto pipeline = RuntimePipeline(*Config::Instance());
@@ -5967,7 +5972,7 @@ void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     g_nr.wroteTarget = false;
     g_nr.preOriginalReady = false;
     const auto dispatchesBefore = g_nr.successfulDispatches;
-    EvaluateInternal(cmdList, params, true, timingQueue, false, submissionEpoch, historyKey);
+    EvaluateInternal(cmdList, params, true, timingQueue, rayReconstruction, false, submissionEpoch, historyKey);
 
     // EvaluateInternal's success counter is incremented only after the full model/resolve path has
     // completed. That lets this wrapper distinguish a build-only or missing-input call from a result

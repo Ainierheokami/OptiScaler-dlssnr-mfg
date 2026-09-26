@@ -437,13 +437,17 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
                               AutoExposure(), Config::Instance()->DisableReactiveMask.value_or(false));
 
         LOG_DEBUG("Dispatch!!");
-        if (dx12Feature->GetUpscalerType() != Upscaler::DLSSD)
         {
-            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
-            if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+            const bool rayReconstruction = dx12Feature->GetUpscalerType() == Upscaler::DLSSD;
+            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue,
+                                          rayReconstruction, _frameCount);
+            if (!rayReconstruction)
             {
-                InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
-                preUpscaleSubstituted = true;
+                if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
+                {
+                    InParameters->Set(NVSDK_NGX_Parameter_Color, (void*) edited);
+                    preUpscaleSubstituted = true;
+                }
             }
         }
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
@@ -470,9 +474,9 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default() &&
             (!preUpscaleSubstituted || DlssNr::ShouldRunAfterSRBeforeFG() || DlssNr::ShouldRunAfterFG()))
         {
+            const bool rayReconstruction = dx12Feature->GetUpscalerType() == Upscaler::DLSSD;
             DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
-                                         dx12Feature->GetUpscalerType() == Upscaler::DLSSD,
-                                         _frameCount);
+                                         rayReconstruction, rayReconstruction, _frameCount);
 
             // Asked only after the D3D12 path has had its turn. Probing first would have made a D3D11
             // init the very first thing to ever touch the snippet, and if that had left its core

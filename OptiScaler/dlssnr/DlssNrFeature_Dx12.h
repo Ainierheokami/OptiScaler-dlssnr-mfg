@@ -46,17 +46,17 @@ const char* PipelineOrderDescription();
 // timingQueue is the queue this command list will be executed on, when the caller knows it.
 // State::currentCommandQueue only exists once a D3D12 swapchain has been created, which a Vulkan
 // game never does -- so without this the pass runs and never reports what it cost.
-// forcePost identifies an RR feature: selects ApplyAfterRR. RR reuses the ordinary NR pass count
+// rayReconstruction identifies an RR feature; afterRayReconstruction selects the post-RR seam. RR reuses the ordinary NR pass count
 // and working scale so the UI and the runtime cannot drift apart.
 // Do not set it for ordinary SR fallback; that decision is made from Color's active subrect.
 void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
-                          ID3D12CommandQueue* timingQueue = nullptr, bool forcePost = false,
+                          ID3D12CommandQueue* timingQueue = nullptr, bool rayReconstruction = false, bool afterRayReconstruction = false,
                           unsigned long long submissionEpoch = 0, unsigned long long historyKey = 0);
 
 // Runs the same pass over Color immediately before Super Resolution consumes it. The call is a no-op
 // unless RunBeforeSR is enabled. Color is returned in its original readable state.
 void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
-                           ID3D12CommandQueue* timingQueue = nullptr,
+                           ID3D12CommandQueue* timingQueue = nullptr, bool rayReconstruction = false,
                            unsigned long long submissionEpoch = 0, unsigned long long historyKey = 0);
 
 // The private Color surface produced by the most recent successful pre-SR evaluate, or null when
