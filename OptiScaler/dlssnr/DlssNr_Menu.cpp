@@ -605,14 +605,15 @@ static void RenderPipelineEditor(Config* config)
     const int stageCount = static_cast<int>(order.size());
     const int columnCount = std::max(1, stageCount * 2 - 1);
 
-    // ImGui preserves a live table's stretch weights when its column count changes. That leaves
-    // the old NR -> SR/RR -> FG proportions attached to the new NR1 -> SR/RR -> NR2 -> FG table
-    // until the application restarts (or the table settings are rebuilt). Key the table by the
-    // serialized pipeline so every topology change gets a fresh layout and recalculates widths
-    // immediately, while NoSavedSettings keeps this UI-only state out of the user's .ini.
+    // The main menu is AlwaysAutoResize. SizingStretchProp derives stage-column weights from
+    // their measured contents, then keeps those weights while the live table changes shape. A
+    // layout such as NR -> SR/RR -> FG can therefore leave stale proportions on the next
+    // NR1 -> SR/RR -> NR2 -> FG layout until the table is rebuilt. Stage buttons are intended to
+    // share the available width, so use equal stretch weights and key the table by the pipeline
+    // topology to force a clean layout whenever nodes are added, removed, or reordered.
     const std::string tableId = "##pipeline-flow-" + SerializePipeline(order);
     if (ImGui::BeginTable(tableId.c_str(), columnCount,
-                          ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings))
+                          ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings))
     {
         for (int column = 0; column < columnCount; ++column)
         {
