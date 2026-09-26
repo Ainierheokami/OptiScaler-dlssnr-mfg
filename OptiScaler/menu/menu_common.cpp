@@ -6279,7 +6279,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
     ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Style Presets:", u8"风格预设："));
 
-    if (ImGui::Button(MENU_TEXT("Default##fx", u8"↺ 原画##fx")))
+    if (ImGui::Button(MENU_TEXT("Default##fx", u8"原画复位##fx")))
     {
         config->FxBrightness = 0.0f;
         config->FxExposure = 0.0f;
@@ -6306,7 +6306,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
         config->FxFilmGrain = 0.0f;
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Cinematic##fx", u8"🎬 电影质感##fx")))
+    if (ImGui::Button(MENU_TEXT("Cinematic##fx", u8"电影质感##fx")))
     {
         config->FxContrast = 0.20f;
         config->FxTemperature = -0.15f;
@@ -6316,7 +6316,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
         config->FxHighlights = -0.05f;
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Vibrant##fx", u8"🌿 通透鲜明##fx")))
+    if (ImGui::Button(MENU_TEXT("Vibrant##fx", u8"通透生动##fx")))
     {
         config->FxContrast = 0.15f;
         config->FxVibrance = 0.30f;
@@ -6327,7 +6327,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
         config->FxFilmGrain = 0.0f;
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Cyberpunk##fx", u8"🌌 赛博冷调##fx")))
+    if (ImGui::Button(MENU_TEXT("Cyberpunk##fx", u8"赛博冷调##fx")))
     {
         config->FxTemperature = -0.32f;
         config->FxTint = 0.18f;
@@ -6337,7 +6337,7 @@ void MenuCommon::RenderFxSettings(RenderMenuContext& ctx)
         config->FxSharpen = 0.20f;
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Warm Film##fx", u8"🎞️ 暖调胶片##fx")))
+    if (ImGui::Button(MENU_TEXT("Warm Film##fx", u8"暖调胶片##fx")))
     {
         config->FxTemperature = 0.26f;
         config->FxFilmGrain = 0.22f;
@@ -8056,7 +8056,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         // ◀ 左列：AI 神经算力与多帧生成中枢 (Compute & Neural Matrix)
 
-        // 🧠 核心 1：DLSS 5 (NR) 神经渲染矩阵 (置顶旗舰)
+        // [左列] 核心 1：DLSS 5 (NR) 神经渲染矩阵 (置顶旗舰)
         {
             bool nrActive = config->DlssNrEnabled.value_or_default();
             std::string nrBadge = nrActive ? "● ACTIVE" : "○ STANDBY";
@@ -8078,7 +8078,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
             DlssNr::RenderMenu(config, menuResScale);
         }
 
-        // 🚀 核心 2：MFG 多帧生成矩阵
+        // [左列] 核心 2：MFG 多帧生成矩阵
         {
             bool mfgActive = state.activeFgInput != FGInput::NoFG && state.activeFgOutput != FGOutput::NoFG;
             ScopedSciFiSection sec(MENU_TEXT("MULTI-FRAME GENERATION (MFG)", u8"MFG \u591A\u5E27\u751F\u6210\u77E9\u9635"),
@@ -8092,7 +8092,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
             RenderFrameGenerationRuntimeSettings(ctx);
         }
 
-        // 📦 左侧底层收纳抽屉 (系统底层兼容与低延迟)
+        // [左列底层收纳抽屉] (系统底层兼容与低延迟)
         ImGui::Spacing();
         if (auto ch = ScopedCollapsingHeader(MENU_TEXT("System & Engine Vault (Reflex / Quirks / Advanced)",
                                                        u8"\u7CFB\u7EDF\u4E0E\u5E95\u5C42\u6536\u7EB3\uFF08Reflex\u4F4E\u5EF6\u8FDF / \u517C\u5BB9\u4FEE\u590D / \u9AD8\u7EA7\uFF09"));
@@ -8114,7 +8114,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         // ▶ 右列：超分辨率渲染与视觉后处理流 (Render Engine & Visual Shaders)
 
-        // ⚡ 核心 3：SR / RR 超分辨率与光线重建
+        // [右列] 核心 3：SR / RR 超分辨率与光线重建
         {
             std::string srBadge = "SR STANDBY";
             if (currentFeature != nullptr && !currentFeature->IsFrozen())
@@ -8133,10 +8133,16 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
             // 直接呈现真实的超分后端选择与切换（DLSS / DLSS-RR / XeSS / FSR）
             RenderActiveUpscalerSettings(ctx);
-            RenderActiveImageSettings(ctx);
+
+            ImGui::Spacing();
+            if (ImGui::TreeNode(MENU_AUTO("进阶图像细节与缩放参数 (Advanced Scaling & Detail)")))
+            {
+                RenderActiveImageSettings(ctx);
+                ImGui::TreePop();
+            }
         }
 
-        // 🎨 核心 4：FX 画面特效引擎与色彩滤镜
+        // [右列] 核心 4：FX 画面特效引擎与色彩滤镜
         {
             bool fxActive = config->FxEnabled.value_or_default();
             ScopedSciFiSection sec(MENU_TEXT("FX POST-PROCESSING SHADERS", u8"FX \u753B\u9762\u7279\u6548\u4E0E\u8272\u5F69\u6EE4\u955C"),
@@ -8149,11 +8155,11 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
             RenderFxSettings(ctx);
         }
 
-        // 🔍 轻量化画质微观观测挂件 (Magnifier Mini-Widget - 紧凑不占大篇幅)
+        // [右列辅助] 轻量化画质微观观测挂件 (Magnifier Mini-Widget - 紧凑不占大篇幅)
         ImGui::Spacing();
         RenderMagnifierSettings(ctx);
 
-        // 📦 右侧收纳抽屉 (资源拦截、按键与日志管理)
+        // [右列底层收纳抽屉] (资源拦截、按键与日志管理)
         ImGui::Spacing();
         if (auto ch = ScopedCollapsingHeader(MENU_TEXT("Interface & Resource Vault (Inputs / Keybinds / Theme / Logs)",
                                                        u8"\u8D44\u6E90\u4E0E\u754C\u9762\u6536\u7EB3\uFF08\u8F93\u5165\u540E\u7AEF / \u5FEB\u6377\u952E / \u4E3B\u9898\u914D\u8272 / \u65E5\u5FD7\uFF09"));

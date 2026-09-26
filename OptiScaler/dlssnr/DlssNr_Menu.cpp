@@ -982,7 +982,7 @@ void RenderMenu(Config* config, float menuResScale)
         // 快速配置预设 (Quick Style Presets)
         ImGui::Spacing();
         ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"快速配置预设："));
-        if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"💎 极致画质##nr")))
+        if (ImGui::Button(MENU_TEXT("Ultra Quality##nr", u8"极致画质##nr")))
         {
             config->DlssNrPasses = 2;
             config->DlssNrWorkingScale = 1.0f;
@@ -990,7 +990,7 @@ void RenderMenu(Config* config, float menuResScale)
             ApplyPipelinePassCount(config, 2);
         }
         ImGui::SameLine();
-        if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"⚖️ 平衡推荐##nr")))
+        if (ImGui::Button(MENU_TEXT("Balanced##nr", u8"平衡推荐##nr")))
         {
             config->DlssNrPasses = 1;
             config->DlssNrWorkingScale.reset();
@@ -998,7 +998,7 @@ void RenderMenu(Config* config, float menuResScale)
             ApplyPipelinePassCount(config, 1);
         }
         ImGui::SameLine();
-        if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"⚡ 竞技性能##nr")))
+        if (ImGui::Button(MENU_TEXT("Fast eSports##nr", u8"竞技性能##nr")))
         {
             config->DlssNrPasses = 1;
             config->DlssNrWorkingScale = 0.75f;
@@ -1039,24 +1039,14 @@ void RenderMenu(Config* config, float menuResScale)
         ResetOptionButton(MENU_TEXT("Reset##nr-finished", u8"\u91CD\u7F6E##nr-finished"),
                           &config->DlssNrFinishedPicture, false);
         ImGui::EndDisabled();
-        HelpMarker(MENU_TEXT(
-            "Apply NR after the game has finished its lighting and effects. This may help with green noise.\n"
-            "Works with frame generation on or off in native DirectX 12 games, including SDR, HDR10 and scRGB.\n"
-            "It can also change the HUD and menus. Enable Run the model before Super Resolution to generate the changes earlier.",
-            u8"\u5728\u6e38\u620f\u5b8c\u6210\u5149\u7167\u548c\u7279\u6548\u540e\u5e94\u7528 NR\uff0c\u53ef\u80fd\u6709\u52a9\u4e8e\u51cf\u8f7b\u7eff\u8272\u566a\u70b9\u3002\n"
-            u8"\u9002\u7528\u4e8e\u539f\u751f DirectX 12 \u6e38\u620f\uff0c\u53ef\u5728\u542f\u7528\u6216\u5173\u95ed\u5e27\u751f\u6210\u65f6\u4f7f\u7528\uff08\u5305\u62ec SDR\u3001HDR10 \u548c scRGB\uff09\u3002\n"
-            u8"\u8fd9\u4e5f\u53ef\u80fd\u6539\u53d8 HUD \u548c\u83dc\u5355\u3002\u82e5\u8981\u66f4\u65e9\u751f\u6210\u4fee\u6539\uff0c\u8bf7\u542f\u7528\u201c\u5728\u8d85\u5206\u8fa8\u7387\u524d\u8fd0\u884c\u6a21\u578b\u201d\u3002"));
-        if (finishedPicture && enabled)
-        {
-            if (!nativeDx12)
-                ImGui::TextWrapped("%s", MENU_TEXT("This option needs a native DirectX 12 game.",
-                                                   u8"\u6B64\u9009\u9879\u9700\u8981\u539F\u751F DirectX 12 \u6E38\u620F\u3002"));
-            else
-            {
-                const auto status = DlssNr::FinishedPictureStatus();
-                ImGui::TextWrapped("%s", MenuText::Translate(status.c_str()));
-            }
-        }
+
+        bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
+        if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
+                                       u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
+                            &afterRR))
+            config->DlssNrApplyAfterRR = afterRR;
+        ResetOptionButton(MENU_TEXT("Reset##nr-after-rr", u8"\u91CD\u7F6E##nr-after-rr"),
+                          &config->DlssNrApplyAfterRR, true);
 
         const bool afterFgActive = ShouldRunAfterFG();
         const char* order = PipelineOrderDescription();
@@ -1064,14 +1054,12 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::TextWrapped("%s %s", MENU_TEXT("Current pipeline:", u8"\u5F53\u524D\u5904\u7406\u987A\u5E8F\uFF1A"),
                            MenuText::Get(order, orderChinese.c_str()));
 
-        // 专家级神经管线与多层堆叠收纳抽屉 (收起数千行复杂拖拽编辑器)
+        // 专家级神经渲染调优与实验室收纳抽屉 (收起所有数千行复杂拖拽、多层叠放与实验性参数)
         ImGui::Spacing();
-        if (ImGui::TreeNode(MENU_AUTO("进阶神经管线与多层定制 (Advanced Pipeline & Layers)")))
+        if (ImGui::TreeNode(MENU_AUTO("进阶神经渲染调优与实验室 (Advanced NR Laboratory)")))
         {
             RenderPipelineEditor(config);
             RenderNrLayerEditor(config);
-            ImGui::TreePop();
-        }
         if (afterFgConfigured && !afterFgActive)
             ImGui::TextWrapped("%s", MENU_TEXT(
                 "NR runs before FG: late output requires native DX12 without an FG presentation pipeline. Generated frames cannot safely share the real frame's guides.",
@@ -2880,6 +2868,8 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u5DEE\u5F02\u89C6\u56FE\u5C55\u793A\u6A21\u578B\u5B9E\u9645\u6539\u53D8\u7684\u5185\u5BB9\uFF0C\u5DF2\u653E\u5927 20 \u500D\u5E76\u4EE5\u7070\u8272\u4E3A\u4E2D\u5FC3\u3002\u5982\u679C\u662F\u5E73\u5747\u7070\u8272\uFF0C\u8BF4\u660E\u6A21\u578B\u51E0\u4E4E\u6CA1\u6709\u4FEE\u6539."));
 
         ImGui::PopItemWidth();
+            ImGui::TreePop();
+        }
     }
 }
 
