@@ -461,6 +461,15 @@ inline unsigned int PipelineNrCount(const PipelineLayout& layout)
     return layout.beforeSr + layout.betweenSrFg + layout.afterFg;
 }
 
+// A post-SR guide strategy is only observable when the configured topology actually
+// records an NR layer after SR/RR and before frame generation. Keep this predicate
+// independent of the rendering backend so the menu and smoke tests cannot drift from
+// the DX12/Vulkan routing rules.
+inline bool HasPostSrNr(const PipelineLayout& layout)
+{
+    return layout.valid && layout.betweenSrFg > 0;
+}
+
 inline PipelinePassRange PipelinePassesForStage(const Config& config, bool beforeUpscale,
                                                 bool finishedPicture = false)
 {

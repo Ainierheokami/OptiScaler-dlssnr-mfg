@@ -30,8 +30,17 @@ int main()
     Check(compact.valid, "the persisted compact split pipeline parses");
     Check(compact.beforeSr == 1 && compact.betweenSrFg == 1 && compact.afterFg == 0,
           "the persisted compact split pipeline keeps both stage counts");
+    Check(HasPostSrNr(compact),
+          "the persisted compact split pipeline exposes a post-SR NR layer");
     Check(compact.requiresStageIsolation && compact.runtimeSupported,
           "the persisted compact split pipeline requires isolated runtime contexts");
+
+    const auto preOnly = ParsePipeline("NR1,SR,FG");
+    Check(preOnly.valid && preOnly.beforeSr == 1 && !HasPostSrNr(preOnly),
+          "a pre-SR-only pipeline does not claim to have a post-SR NR layer");
+    const auto postOnly = ParsePipeline("SR,NR1,FG");
+    Check(postOnly.valid && postOnly.betweenSrFg == 1 && HasPostSrNr(postOnly),
+          "a single post-SR NR layer is recognized");
 
     const auto split = ParsePipeline("NR -> SR/RR -> NR -> FG");
     Check(split.valid, "dynamic split pipeline parses");

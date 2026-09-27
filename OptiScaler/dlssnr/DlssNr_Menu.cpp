@@ -1178,6 +1178,41 @@ void RenderMenu(Config* config, float menuResScale)
             u8"A 使用游戏提供的原生 Guide，尺寸不匹配 SR 输出时跳过 NR2。B 在 NR2 前插入显式 Depth/Motion Guide 放大。"
             u8"C 保留低分辨率 Guide，仅在模型支持 MVLowRes/MV_Scale 映射时有效，不是通用兼容模式。"));
 
+        const auto postSrPipeline = PipelineFromConfig(*config);
+        if (!HasPostSrNr(postSrPipeline))
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", MENU_TEXT(
+                "Post-SR Guide strategy is inactive: the current pipeline has no NR layer between SR/RR and FG.",
+                u8"Post-SR Guide 策略当前不会生效：当前流水线在 SR/RR 与 FG 之间没有 NR 层。"));
+            if (ImGui::SmallButton(MENU_TEXT(
+                    "Use NR1 -> SR/RR -> NR2 -> FG##post-sr-guide-pipeline",
+                    u8"启用 NR1 -> SR/RR -> NR2 -> FG##post-sr-guide-pipeline")))
+            {
+                // This is the recommended two-stage topology for comparing native, explicit-upscale,
+                // and low-resolution guide handling. ApplyPipelineOrder also keeps all legacy keys
+                // (placements, pass count, and pass order) synchronized.
+                ApplyPipelineOrder(config, ParsePipeline("NR1,SR,NR2,FG"));
+            }
+            HelpMarker(MENU_TEXT(
+                "Choose this preset when you want a real pre-SR NR1 and a post-SR NR2. The guide strategy "
+                "only controls an NR layer that is actually between SR/RR and FG; it cannot create NR2 by itself.",
+                u8"如果要使用真正的 SR 前 NR1 和 SR 后 NR2，请应用此预设。Guide 策略只控制实际位于 SR/RR 与 FG 之间的 NR 层，"
+                u8"不会自行创建 NR2。"));
+        }
+        else
+        {
+            ImGui::TextDisabled("%s", MENU_TEXT(
+                "Post-SR Guide strategy applies to the NR layer(s) between SR/RR and FG.",
+                u8"Post-SR Guide 策略将应用于 SR/RR 与 FG 之间的 NR 层。"));
+        }
+
+        if (postSrGuideMode == static_cast<int>(DlssNrPostSrGuideMode::Upscale) && vulkan)
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.35f, 1.0f), "%s", MENU_TEXT(
+                "Strategy B is currently implemented for native DX12 only; Vulkan safely skips the explicit guide pass.",
+                u8"方案 B 当前仅支持原生 DX12；Vulkan 会安全跳过显式 Guide 放大阶段。"));
+        }
+
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
         if (ImGui::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
