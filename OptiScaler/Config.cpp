@@ -1385,7 +1385,8 @@ bool Config::SaveIni()
                      GetIntValue(Instance()->DlssNrFgPlacement.value_for_config()).c_str());
         ini.SetValue("DlssNr", "PostSrGuideMode",
                      GetIntValue(std::optional<uint32_t> {
-                         static_cast<uint32_t>(Instance()->DlssNrPostSrGuideModeSetting.value_for_config())
+                         static_cast<uint32_t>(Instance()->DlssNrPostSrGuideModeSetting.value_for_config_or(
+                             DlssNrPostSrGuideMode::Native))
                      }).c_str());
         ini.SetValue("DlssNr", "Pipeline",
                      Instance()->DlssNrPipeline.value_for_config_or("SR,NR1,FG").c_str());

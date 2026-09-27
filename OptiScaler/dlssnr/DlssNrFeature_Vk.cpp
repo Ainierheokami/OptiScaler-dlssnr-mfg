@@ -69,6 +69,23 @@ struct NrPassTuning
     bool operator==(const NrPassTuning&) const = default;
 };
 
+const char* DlssNrGuideModeName(DlssNrPostSrGuideMode mode)
+{
+    switch (mode)
+    {
+    case DlssNrPostSrGuideMode::Native: return "native";
+    case DlssNrPostSrGuideMode::Upscale: return "upscale";
+    case DlssNrPostSrGuideMode::LowResolution: return "low-resolution";
+    default: return "unknown";
+    }
+}
+
+DlssNrPostSrGuideMode ConfiguredDlssNrGuideMode(const Config& cfg)
+{
+    const auto mode = cfg.DlssNrPostSrGuideModeSetting.value_or_default();
+    return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Native;
+}
+
 unsigned int PassPreset(const Config& cfg, unsigned int pass)
 {
     const unsigned int source = PassSourceIndex(cfg, pass);
@@ -1154,6 +1171,64 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     {
         g_vk.waitingReason = "the upscaler output has no size";
         return;
+    }
+
+    if (!beforeUpscale)
+    {
+        const auto guideMode = ConfiguredDlssNrGuideMode(cfg);
+        const bool mvLowRes = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
+        const bool guideMismatch = guides.depth.width != outputWidth ||
+                                   guides.depth.height != outputHeight ||
+                                   guides.motion.width != outputWidth ||
+                                   guides.motion.height != outputHeight;
+
+        // Vulkan does not yet have the explicit typed guide-upscale compute pass used by DX12 B.
+        // Keep this a recoverable gate: an unsupported choice must not poison the Vulkan session or
+        // leave the model with an unverified spatial contract.
+        if (guideMode == DlssNrPostSrGuideMode::Upscale)
+        {
+            static bool warnedVulkanUpscale = false;
+            if (!warnedVulkanUpscale)
+            {
+                warnedVulkanUpscale = true;
+                LOG_WARN("DLSS-NR Vulkan: post-SR guide strategy={} is not implemented; skipping NR2 safely "
+                         "(depth {}x{}, motion {}x{}, target {}x{})",
+                         DlssNrGuideModeName(guideMode), guides.depth.width, guides.depth.height,
+                         guides.motion.width, guides.motion.height, outputWidth, outputHeight);
+            }
+            g_vk.waitingReason = "Vulkan post-SR guide upscale is not implemented";
+            return;
+        }
+
+        if (guideMode == DlssNrPostSrGuideMode::LowResolution && !mvLowRes)
+        {
+            static bool warnedVulkanLowRes = false;
+            if (!warnedVulkanLowRes)
+            {
+                warnedVulkanLowRes = true;
+                LOG_WARN("DLSS-NR Vulkan: post-SR low-resolution guides require the MVLowRes contract; "
+                         "skipping NR2 safely (depth {}x{}, motion {}x{}, target {}x{})",
+                         guides.depth.width, guides.depth.height, guides.motion.width,
+                         guides.motion.height, outputWidth, outputHeight);
+            }
+            g_vk.waitingReason = "Vulkan low-resolution post-SR guides require the MVLowRes contract";
+            return;
+        }
+
+        if (guideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
+        {
+            static bool warnedVulkanNative = false;
+            if (!warnedVulkanNative)
+            {
+                warnedVulkanNative = true;
+                LOG_WARN("DLSS-NR Vulkan: post-SR native guides do not match the target; skipping NR2 safely "
+                         "(depth {}x{}, motion {}x{}, target {}x{})",
+                         guides.depth.width, guides.depth.height, guides.motion.width,
+                         guides.motion.height, outputWidth, outputHeight);
+            }
+            g_vk.waitingReason = "Vulkan native post-SR guides do not match the target resolution";
+            return;
+        }
     }
 
     // The model's working size. The slider is a fraction of the frame; at 1 it is the frame, and the
