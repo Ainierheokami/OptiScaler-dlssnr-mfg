@@ -88,6 +88,53 @@ DlssNrPostSrGuideMode ConfiguredDlssNrGuideMode(const Config& cfg)
     return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Auto;
 }
 
+bool FormatSupports(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatFeatureFlags required)
+{
+    if (physicalDevice == VK_NULL_HANDLE || format == VK_FORMAT_UNDEFINED)
+        return false;
+
+    VkFormatProperties properties {};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice, format, &properties);
+    return (properties.optimalTilingFeatures & required) == required;
+}
+
+bool IsDepthFormat(VkFormat format)
+{
+    switch (format)
+    {
+    case VK_FORMAT_D16_UNORM:
+    case VK_FORMAT_X8_D24_UNORM_PACK32:
+    case VK_FORMAT_D32_SFLOAT:
+    case VK_FORMAT_D16_UNORM_S8_UINT:
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+    case VK_FORMAT_D32_SFLOAT_S8_UINT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+VkImageLayout GuideSourceLayout(VkFormat format)
+{
+    return IsDepthFormat(format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
+bool GuideUpscaleFormatsSupported(VkPhysicalDevice physicalDevice, const NVSDK_NGX_Resource_VK* depth,
+                                  const NVSDK_NGX_Resource_VK* motion)
+{
+    constexpr VkFormatFeatureFlags outputFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                                     VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+    constexpr VkFormatFeatureFlags inputFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if (depth == nullptr || motion == nullptr ||
+        !FormatSupports(physicalDevice, depth->Resource.ImageViewInfo.Format, inputFeatures) ||
+        !FormatSupports(physicalDevice, motion->Resource.ImageViewInfo.Format, inputFeatures))
+        return false;
+
+    return FormatSupports(physicalDevice, VK_FORMAT_R32_SFLOAT, outputFeatures) &&
+           FormatSupports(physicalDevice, VK_FORMAT_R32G32_SFLOAT, outputFeatures);
+}
+
 unsigned int PassPreset(const Config& cfg, unsigned int pass)
 {
     const unsigned int source = PassSourceIndex(cfg, pass);
