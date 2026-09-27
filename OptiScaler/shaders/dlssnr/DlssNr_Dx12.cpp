@@ -80,7 +80,7 @@ const char* DlssNrGuideModeName(DlssNrPostSrGuideMode mode)
 DlssNrPostSrGuideMode ConfiguredDlssNrGuideMode(const Config& cfg)
 {
     const auto mode = cfg.DlssNrPostSrGuideModeSetting.value_or_default();
-    return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Native;
+    return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Upscale;
 }
 
 // NGX result codes, by name.

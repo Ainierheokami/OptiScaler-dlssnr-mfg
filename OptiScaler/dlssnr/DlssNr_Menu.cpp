@@ -1157,8 +1157,8 @@ void RenderMenu(Config* config, float menuResScale)
     {
         int postSrGuideMode = static_cast<int>(config->DlssNrPostSrGuideModeSetting.value_or_default());
         const char* postSrGuideModes[] = {
-            MENU_TEXT("A: Native game guide (strict resolution)", u8"A：游戏原生 Guide（严格匹配分辨率）"),
-            MENU_TEXT("B: Upscale guides before NR2 (compute pass)", u8"B：NR2 前放大 Guide（Compute Pass）"),
+            MENU_TEXT("A: Native game guide (strict fallback)", u8"A：游戏原生 Guide（严格模式/备选）"),
+            MENU_TEXT("B: Upscale guides before NR2 (recommended)", u8"B：NR2 前放大 Guide（推荐）"),
             MENU_TEXT("C: Low-resolution guide / model mapping", u8"C：低分辨率 Guide（依赖模型映射）")
         };
         if (ImGui::Combo(MENU_TEXT("Post-SR Guide strategy", u8"Post-SR Guide 策略"), &postSrGuideMode,
@@ -1170,12 +1170,14 @@ void RenderMenu(Config* config, float menuResScale)
             DlssNr::RetryAfterFailureVk();
         }
         ResetOptionButton(MENU_TEXT("Reset##post-sr-guide-mode", u8"重置##post-sr-guide-mode"),
-                          &config->DlssNrPostSrGuideModeSetting, DlssNrPostSrGuideMode::Native);
+                          &config->DlssNrPostSrGuideModeSetting, DlssNrPostSrGuideMode::Upscale);
         HelpMarker(MENU_TEXT(
-            "A uses the game's guide exactly as supplied and skips NR2 when its active size does not match the SR output. "
-            "B inserts an explicit depth/motion guide upscale pass before NR2. C preserves the low-resolution guide and "
+            "B is the recommended default: it inserts an explicit depth/motion guide upscale pass before NR2. "
+            "A is a strict compatibility fallback that uses the game's guide exactly as supplied and skips NR2 when "
+            "its active size does not match the SR output. C preserves the low-resolution guide and "
             "only works when the selected model accepts the MVLowRes/MV_Scale contract; it is not a generic fallback.",
-            u8"A 使用游戏提供的原生 Guide，尺寸不匹配 SR 输出时跳过 NR2。B 在 NR2 前插入显式 Depth/Motion Guide 放大。"
+            u8"B 是推荐默认方案：在 NR2 前插入显式 Depth/Motion Guide 放大。A 是严格兼容备选，使用游戏原生 Guide，"
+            u8"尺寸不匹配 SR 输出时跳过 NR2。"
             u8"C 保留低分辨率 Guide，仅在模型支持 MVLowRes/MV_Scale 映射时有效，不是通用兼容模式。"));
 
         const auto postSrPipeline = PipelineFromConfig(*config);

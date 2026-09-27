@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-018`**. Future delivered integration
+The current integration package is **`heokami-020`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -87,6 +87,8 @@ are kept so a future maintainer can inspect the exact local merge or port with
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
 
 ### Recent Heokami milestones
+
+- `heokami-020` (local integration work, 2026-09-27): made explicit post-SR guide upscaling the recommended default so NR2 remains active for render-resolution guides; retained native strict matching as an explicit compatibility fallback after manual validation showed it correctly skips NR2 on mismatched guides. No new third-party source or algorithm is claimed.
 
 - `heokami-018` (local integration work, 2026-09-27): added selectable post-SR guide strategies A (native game guide), B (explicit DX12 depth/motion upscale before NR2 with subrect, reversed-depth, MV-unit, barrier and temporal-reset handling), and C (low-resolution guide/model mapping). Strategy B uses canonical typed UAV formats with feature-support gating; Vulkan B remains a safe skip until its explicit compute path is implemented. No new third-party source or algorithm is claimed.
 - `heokami-017` (local integration work, 2026-09-27): marked a DLSS-NR seam that is deliberately skipped because its post-SR guide contract is incompatible as unavailable, so it no longer blocks the peer NR context forever. Verified with a fresh Wuthering Waves run: the model feature was created and DLSS-NR evaluated before SR without the prior repeated feature-creation deferral. No new third-party source or algorithm is claimed.

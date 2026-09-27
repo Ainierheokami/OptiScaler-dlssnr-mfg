@@ -361,8 +361,9 @@ bool Config::Reload(std::filesystem::path iniPath)
             if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "FGPlacement"))
                 DlssNrFgPlacement.set_from_config(*placement);
 
-            // Missing or invalid values intentionally fall back to Native, preserving old profiles
-            // and keeping an experimental guide path opt-in.
+            // Missing or invalid values intentionally use explicit guide upscaling. Native remains
+            // available as an explicit strict fallback, but it skips NR2 when the game's post-SR
+            // guide allocation is smaller than the SR output.
             if (auto guideMode = readEnum<DlssNrPostSrGuideMode>("DlssNr", "PostSrGuideMode"))
                 DlssNrPostSrGuideModeSetting.set_from_config(*guideMode);
 
@@ -1386,7 +1387,7 @@ bool Config::SaveIni()
         ini.SetValue("DlssNr", "PostSrGuideMode",
                      GetIntValue(std::optional<uint32_t> {
                          static_cast<uint32_t>(Instance()->DlssNrPostSrGuideModeSetting.value_for_config_or(
-                             DlssNrPostSrGuideMode::Native))
+                             DlssNrPostSrGuideMode::Upscale))
                      }).c_str());
         ini.SetValue("DlssNr", "Pipeline",
                      Instance()->DlssNrPipeline.value_for_config_or("SR,NR1,FG").c_str());

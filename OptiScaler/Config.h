@@ -236,10 +236,12 @@ enum class DlssNrStagePlacement : uint32_t
 };
 
 // How the post-SR NR stage obtains guides when the game's guide allocation is smaller than
-// the upscaler output. Native is the safe compatibility default: never reinterpret a guide
-// at a different spatial resolution. Upscale records an explicit guide-resampling pass before
-// NR2. LowResolution keeps the game's guide allocation and relies on the model/API contract
-// to map it; it is intentionally opt-in because not every model accepts low-resolution depth.
+// the upscaler output. Upscale is the recommended default because it preserves the post-SR
+// NR stage when the game reports render-resolution guides. Native remains a strict compatibility
+// fallback that never reinterprets a guide at a different spatial resolution. Upscale records an
+// explicit guide-resampling pass before NR2. LowResolution keeps the game's guide allocation
+// and relies on the model/API contract to map it; it is intentionally opt-in because not every
+// model accepts low-resolution depth.
 enum class DlssNrPostSrGuideMode : uint32_t
 {
     Native = 0,
@@ -308,8 +310,10 @@ class Config
     CustomOptional<std::string> DlssNrPipeline { "SR,NR1,FG" };
     CustomOptional<DlssNrStagePlacement> DlssNrSrPlacement { DlssNrStagePlacement::After };
     CustomOptional<DlssNrStagePlacement> DlssNrFgPlacement { DlssNrStagePlacement::Before };
-    // Post-SR guide strategy. Native is deliberately strict and remains the default for old profiles.
-    CustomOptional<DlssNrPostSrGuideMode> DlssNrPostSrGuideModeSetting { DlssNrPostSrGuideMode::Native };
+    // Post-SR guide strategy. Explicit upscaling is the recommended default because it preserves
+    // NR2 when a game exposes post-SR guides at render resolution. Native remains available as a
+    // strict compatibility fallback for games whose guide contract must not be resampled.
+    CustomOptional<DlssNrPostSrGuideMode> DlssNrPostSrGuideModeSetting { DlssNrPostSrGuideMode::Upscale };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
     // Legacy alias for DlssNrSrPlacement. It remains readable/writable for old profiles.
     CustomOptional<bool> DlssNrRunBeforeSr { false };
