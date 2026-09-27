@@ -1269,6 +1269,10 @@ void ReleaseSurfacesIfFormatChanged(DXGI_FORMAT needed)
     g_nr.preOriginalHeight = 0;
     g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
     g_nr.preOriginalReady = false;
+    g_nr.guideUpscaleWidth = 0;
+    g_nr.guideUpscaleHeight = 0;
+    g_nr.guideUpscaleDepthFailed = false;
+    g_nr.guideUpscaleMotionFailed = false;
 
     g_nr.passScratchFailed = false;
 
@@ -3023,8 +3027,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
     {
         ReportSkipOnce("post-SR native guides do not match the target resolution");
-        LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, motion guide={}x{},
-                 target={}x{}",
+        LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
+                 "motion guide={}x{}, target={}x{}",
                  guideWidth, guideHeight, motionWidth, motionHeight, width, height);
         device->Release();
         return;
@@ -3034,8 +3038,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         !frame.MotionVectorsLowResolution)
     {
         ReportSkipOnce("post-SR low-resolution guides require the MVLowRes contract");
-        LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing,
-                 depth guide={}x{}, motion guide={}x{}, target={}x{}",
+        LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
+                 "depth guide={}x{}, motion guide={}x{}, target={}x{}",
                  guideWidth, guideHeight, motionWidth, motionHeight, width, height);
         device->Release();
         return;
@@ -3080,30 +3084,37 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     struct GuideReport
     {
         bool valid;
+        DlssNrPostSrGuideMode strategy;
         bool depthInverted;
         float mvScaleX;
         float mvScaleY;
         unsigned int guideW;
         unsigned int guideH;
+        unsigned int motionW;
+        unsigned int motionH;
         unsigned int frameW;
         unsigned int frameH;
     };
 
     static GuideReport loggedGuides {};
 
-    const GuideReport guidesNow { true,       g_nr.guideDepthInverted, g_nr.guideMvScaleX,
-                                  g_nr.guideMvScaleY, guideWidth,      guideHeight,
-                                  width,      (unsigned int) height };
+    const GuideReport guidesNow { true,       configuredGuideMode, g_nr.guideDepthInverted,
+                                  g_nr.guideMvScaleX, g_nr.guideMvScaleY, guideWidth, guideHeight,
+                                  motionWidth, motionHeight, width, (unsigned int) height };
 
-    if (!loggedGuides.valid || loggedGuides.depthInverted != guidesNow.depthInverted ||
+    if (!loggedGuides.valid || loggedGuides.strategy != guidesNow.strategy ||
+        loggedGuides.depthInverted != guidesNow.depthInverted ||
         loggedGuides.mvScaleX != guidesNow.mvScaleX || loggedGuides.mvScaleY != guidesNow.mvScaleY ||
         loggedGuides.guideW != guidesNow.guideW || loggedGuides.guideH != guidesNow.guideH ||
+        loggedGuides.motionW != guidesNow.motionW || loggedGuides.motionH != guidesNow.motionH ||
         loggedGuides.frameW != guidesNow.frameW || loggedGuides.frameH != guidesNow.frameH)
     {
         loggedGuides = guidesNow;
-        LOG_INFO("DLSS-NR guides: depth {}, motion vector scale {} x {}, guides {}x{} for a {}x{} frame",
-                 g_nr.guideDepthInverted ? "inverted" : "not inverted", g_nr.guideMvScaleX,
-                 g_nr.guideMvScaleY, guideWidth, guideHeight, width, height);
+        LOG_INFO("DLSS-NR guides: strategy={}, depth {}, motion guide {}x{}, MV scale {} x {}, "
+                 "guides {}x{} -> target {}x{}",
+                 DlssNrGuideModeName(configuredGuideMode),
+                 g_nr.guideDepthInverted ? "inverted" : "not inverted", motionWidth, motionHeight,
+                 g_nr.guideMvScaleX, g_nr.guideMvScaleY, guideWidth, guideHeight, width, height);
     }
 
     if (cfg.DlssNrProxyProbe.value_or_default())
@@ -3377,6 +3388,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             ParkNrResource(g_nrResidual.residualEdited);
             ParkNrResource(g_nr.preOut);
             ParkNrResource(g_nr.preOriginal);
+            ParkNrResource(g_nr.depthUpscaled);
+            ParkNrResource(g_nr.motionUpscaled);
             ParkNrResource(g_nrResidual.residualHistory[0]);
             ParkNrResource(g_nrResidual.residualHistory[1]);
             ParkNrResource(g_nrResidual.residualComposed);
@@ -3391,6 +3404,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             g_nr.preOriginalHeight = 0;
             g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
             g_nr.preOriginalReady = false;
+            g_nr.guideUpscaleWidth = 0;
+            g_nr.guideUpscaleHeight = 0;
+            g_nr.guideUpscaleDepthFailed = false;
+            g_nr.guideUpscaleMotionFailed = false;
         }
     }
 
@@ -4599,9 +4616,166 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
+    bool guideUpscaleDepthUav = false;
+    bool guideUpscaleMotionUav = false;
+    bool guideUpscaleDepthReadable = false;
+    bool guideUpscaleMotionReadable = false;
+
+    const auto restoreGuideUpscaleOutputs = [&]() -> bool
+    {
+        bool ok = true;
+        if (guideUpscaleDepthUav && g_nr.depthUpscaled != nullptr)
+        {
+            if (Barrier(cmdList, g_nr.depthUpscaled, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            {
+                guideUpscaleDepthUav = false;
+                guideUpscaleDepthReadable = true;
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+        if (guideUpscaleMotionUav && g_nr.motionUpscaled != nullptr)
+        {
+            if (Barrier(cmdList, g_nr.motionUpscaled, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+            {
+                guideUpscaleMotionUav = false;
+                guideUpscaleMotionReadable = true;
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+        return ok;
+    };
+
+    const auto runGuideUpscale = [&](ID3D12Resource*& outputResource, DXGI_FORMAT outputFormat,
+                                     const DlssNrGuideUpscaleConstants& constants,
+                                     ID3D12PipelineState* pipeline, bool& outputUav,
+                                     bool& outputReadable) -> bool
+    {
+        bool created = false;
+        if (!EnsureGuideUpscaleResource(device, outputResource, width, height, outputFormat, created))
+            return false;
+
+        if (!created &&
+            !Barrier(cmdList, outputResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+            return false;
+
+        outputUav = true;
+        outputReadable = false;
+        if (!DispatchGuidePass(cmdList, constants,
+                                          outputResource == g_nr.depthUpscaled ? depthIn : motionIn,
+                                          outputResource, pipeline))
+        {
+            if (!Barrier(cmdList, outputResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                ParkNrResource(outputResource);
+            outputUav = false;
+            return false;
+        }
+
+        if (!Barrier(cmdList, outputResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        {
+            // Do not carry a resource whose state is no longer known into the next frame.
+            ParkNrResource(outputResource);
+            outputUav = false;
+            return false;
+        }
+
+        outputUav = false;
+        outputReadable = true;
+        return true;
+    };
+
+    if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::Upscale && guideMismatch)
+    {
+        // The source guides are already readable here. B creates output-sized typed UAVs, samples the
+        // active source subrect explicitly, then leaves both private outputs in the model's readable
+        // state. The source MV values are not changed in the shader; the host adjusts MV_Scale once.
+        const auto depthSourceDesc = depthIn->GetDesc();
+        const auto motionSourceDesc = motionIn->GetDesc();
+        const DXGI_FORMAT depthFormat = TypedGuideFormat(depthSourceDesc.Format);
+        const DXGI_FORMAT motionFormat = TypedGuideFormat(motionSourceDesc.Format);
+
+        DlssNrGuideUpscaleConstants depthConstants {};
+        depthConstants.SourceWidth = static_cast<uint32_t>(depthSourceDesc.Width);
+        depthConstants.SourceHeight = static_cast<uint32_t>(depthSourceDesc.Height);
+        depthConstants.SourceBaseX = depthBaseX;
+        depthConstants.SourceBaseY = depthBaseY;
+        depthConstants.SourceActiveWidth = guideWidth;
+        depthConstants.SourceActiveHeight = guideHeight;
+        depthConstants.TargetWidth = width;
+        depthConstants.TargetHeight = height;
+        depthConstants.DepthInverted = g_nr.guideDepthInverted ? 1u : 0u;
+
+        DlssNrGuideUpscaleConstants motionConstants = depthConstants;
+        motionConstants.SourceWidth = static_cast<uint32_t>(motionSourceDesc.Width);
+        motionConstants.SourceHeight = static_cast<uint32_t>(motionSourceDesc.Height);
+        motionConstants.SourceBaseX = motionBaseX;
+        motionConstants.SourceBaseY = motionBaseY;
+        motionConstants.SourceActiveWidth = motionWidth;
+        motionConstants.SourceActiveHeight = motionHeight;
+
+        const bool depthOk = runGuideUpscale(g_nr.depthUpscaled, depthFormat, depthConstants,
+                                             _guideDepthPipelineState,
+                                             guideUpscaleDepthUav, guideUpscaleDepthReadable);
+        const bool motionOk = depthOk &&
+            runGuideUpscale(g_nr.motionUpscaled, motionFormat, motionConstants,
+                            _guideMotionPipelineState, guideUpscaleMotionUav,
+                            guideUpscaleMotionReadable);
+
+        g_nr.guideUpscaleDepthFailed = !depthOk;
+        g_nr.guideUpscaleMotionFailed = !motionOk;
+        if (!depthOk || !motionOk)
+        {
+            // This is a recoverable strategy-B failure. Keep the original game guides' state
+            // restoration and do not poison the session, so the next frame or a menu retry can try again.
+            restoreGuideUpscaleOutputs();
+            if (!restoreGuides())
+                LOG_WARN("DLSS-NR guide upscale failure could not restore all guide resource states");
+            FinishColor(false);
+            RestorePreOriginal();
+            restoreEncodedSurfaces();
+            LOG_WARN("DLSS-NR post-SR guide upscale skipped: depth pass {}, motion pass {}",
+                     depthOk ? "ok" : "failed", motionOk ? "ok" : "failed");
+            device->Release();
+            return;
+        }
+
+        depthIn = g_nr.depthUpscaled;
+        motionIn = g_nr.motionUpscaled;
+        guideWidth = width;
+        guideHeight = height;
+        motionWidth = width;
+        motionHeight = height;
+        depthBaseX = 0;
+        depthBaseY = 0;
+        motionBaseX = 0;
+        motionBaseY = 0;
+        g_nr.guideUpscaleWidth = width;
+        g_nr.guideUpscaleHeight = height;
+        g_nr.guideWidth = width;
+        g_nr.guideHeight = height;
+        g_nr.guideMvScaleX = frame.MvScaleX *
+            (motionWidth != 0 ? static_cast<float>(sourceMotionWidth) / static_cast<float>(motionWidth) : 1.0f);
+        g_nr.guideMvScaleY = frame.MvScaleY *
+            (motionHeight != 0 ? static_cast<float>(sourceMotionHeight) / static_cast<float>(motionHeight) : 1.0f);
+
+        LOG_INFO("DLSS-NR post-SR guide upscale: depth {}x{} -> {}x{}, motion {}x{} -> {}x{}, "
+                 "MV scale {:.6f} x {:.6f}",
+                 sourceGuideWidth, sourceGuideHeight, guideWidth, guideHeight, sourceMotionWidth,
+                 sourceMotionHeight, motionWidth, motionHeight, g_nr.guideMvScaleX,
+                 g_nr.guideMvScaleY);
+    }
+
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the working size.
-    // The vectors were scaled to full-frame pixels; the image the model reprojects is the
-    // working size.
     const float mvToWorkX = width != 0 ? (float) workWidth / (float) width : 1.0f;
     const float mvToWorkY = height != 0 ? (float) workHeight / (float) height : 1.0f;
 
@@ -5424,6 +5598,13 @@ void RetryAfterFailure()
         state->wroteTarget = false;
         state->preOriginalReady = false;
         state->frameGenerationPaused = false;
+        state->guideUpscaleDepthFailed = false;
+        state->guideUpscaleMotionFailed = false;
+        state->guideStrategy = ConfiguredDlssNrGuideMode(*Config::Instance());
+        state->guideUpscaleWidth = 0;
+        state->guideUpscaleHeight = 0;
+        g_nrResidual.residualHistoryPrimed = false;
+        g_nrResidual.residualStoreValid = false;
         state->temporalContext.valid = false;
         state->lastSubmissionView.valid = false;
         state->alternateViewSkips = 0;
@@ -5944,29 +6125,44 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         return;
     }
 
+    unsigned int createFlags = 0;
+    params->Get(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, &createFlags);
+    const auto configuredGuideMode = ConfiguredDlssNrGuideMode(cfg);
+
     if (!beforeUpscale)
     {
-        // Safe check: If this is an after-SR evaluate stage, guide resources (depth/motion) must
-        // match the target resolution or be compatible, otherwise model shader sampling causes GPU TDR crash.
+        // A is deliberately strict. B repairs the spatial contract with an explicit compute pass, and
+        // C is allowed to keep a low-resolution guide only when the feature-create flags advertise the
+        // model's low-resolution motion-vector mapping contract. Do not turn a strategy choice into a
+        // permanent session failure: the user can switch strategies from the menu and retry.
         const auto targetDesc = target->GetDesc();
         const auto depthDesc = depth->GetDesc();
-        if (targetDesc.Width != depthDesc.Width || targetDesc.Height != depthDesc.Height)
+        const auto motionDesc = motion->GetDesc();
+        const bool allocationMismatch =
+            targetDesc.Width != depthDesc.Width || targetDesc.Height != depthDesc.Height ||
+            targetDesc.Width != motionDesc.Width || targetDesc.Height != motionDesc.Height;
+        const bool mvLowRes = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
+
+        if (configuredGuideMode == DlssNrPostSrGuideMode::LowResolution && !mvLowRes)
         {
-            g_nr.unavailable = true;
-            static bool warnedResolutionMismatch = false;
-            if (!warnedResolutionMismatch)
-            {
-                warnedResolutionMismatch = true;
-                LOG_WARN("DLSS-NR after-SR stage skipped: guide resolution ({}x{}) does not match target ({}x{}). "
-                         "Full-res post-SR pass is unsafe without matching guides.",
-                         depthDesc.Width, depthDesc.Height, targetDesc.Width, targetDesc.Height);
-            }
+            ReportSkipOnce("post-SR low-resolution guides require the MVLowRes contract");
+            LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
+                     "depth guide={}x{}, motion guide={}x{}, target={}x{}",
+                     depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                     targetDesc.Width, targetDesc.Height);
+            return;
+        }
+
+        if (configuredGuideMode == DlssNrPostSrGuideMode::Native && allocationMismatch)
+        {
+            ReportSkipOnce("post-SR native guides do not match the target resolution");
+            LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
+                     "motion guide={}x{}, target={}x{}",
+                     depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                     targetDesc.Width, targetDesc.Height);
             return;
         }
     }
-
-    unsigned int createFlags = 0;
-    params->Get(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, &createFlags);
 
     DlssNrFrameInfo frame {};
     frame.DepthInverted = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
@@ -6525,6 +6721,22 @@ void ShutdownNrContext()
         g_nr.preOriginal->Release();
         g_nr.preOriginal = nullptr;
     }
+
+    if (g_nr.depthUpscaled != nullptr)
+    {
+        g_nr.depthUpscaled->Release();
+        g_nr.depthUpscaled = nullptr;
+    }
+    if (g_nr.motionUpscaled != nullptr)
+    {
+        g_nr.motionUpscaled->Release();
+        g_nr.motionUpscaled = nullptr;
+    }
+    g_nr.guideUpscaleWidth = 0;
+    g_nr.guideUpscaleHeight = 0;
+    g_nr.guideUpscaleDepthFailed = false;
+    g_nr.guideUpscaleMotionFailed = false;
+
     g_nr.preOriginalWidth = 0;
     g_nr.preOriginalHeight = 0;
     g_nr.preOriginalFormat = DXGI_FORMAT_UNKNOWN;
