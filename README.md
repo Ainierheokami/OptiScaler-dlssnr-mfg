@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-017`**. Future delivered integration
+The current integration package is **`heokami-018`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-018` (local integration work, 2026-09-27): added selectable post-SR guide strategies A (native game guide), B (explicit DX12 depth/motion upscale before NR2 with subrect, reversed-depth, MV-unit, barrier and temporal-reset handling), and C (low-resolution guide/model mapping). Strategy B uses canonical typed UAV formats with feature-support gating; Vulkan B remains a safe skip until its explicit compute path is implemented. No new third-party source or algorithm is claimed.
 - `heokami-017` (local integration work, 2026-09-27): marked a DLSS-NR seam that is deliberately skipped because its post-SR guide contract is incompatible as unavailable, so it no longer blocks the peer NR context forever. Verified with a fresh Wuthering Waves run: the model feature was created and DLSS-NR evaluated before SR without the prior repeated feature-creation deferral. No new third-party source or algorithm is claimed.
 - `heokami-016` (local integration work, 2026-09-27): fixed DLSS-NR startup on systems where DXGI and NVAPI enumerate multiple logical NVIDIA adapters in different orders; the first matching DLSS-capable adapter is promoted to primary so NGX initialization and DLSS-NR feature creation use the real capable adapter. No new third-party source or algorithm is claimed.
 - `heokami-014` (`7c1c1f4c`, 2026-09-25): added optional temporal smoothing to the DX12 FX final pass. It keeps a dedicated history texture, blends the prior filtered output after FG/finished-picture NR, resets stale history when FX is disabled, and remains off by default (`TemporalSmoothing=auto` resolves to 0). Higher values can ghost during camera movement; no new third-party code or algorithm is claimed.
