@@ -21,13 +21,14 @@
 
 #include <d3d12.h>
 #include <d3dx/d3dx12.h>
+#include <wrl/client.h>
 #include <shaders/Shader_Dx12.h>
 #include <shaders/Shader_Dx12Utils.h>
 
 // Three dispatches are recorded per frame and several frames can be in flight at once, more so with
 // frame generation. Each dispatch needs descriptors and constants the GPU is not still reading, so
 // there has to be enough for three passes times the deepest pipeline we might sit behind.
-// Descriptor and constant slots, consumed one per dispatch and reused round-robin with no fence.
+// Descriptor and constant slots, consumed one per dispatch and retired with the command-list fence.
 //
 // The shader still records at most meter + encode + downsample + resolve per frame. Extra model layers
 // are NGX evaluates and do not consume this ring; their A/B resources and feature histories are
@@ -47,7 +48,19 @@ class DlssNr_Dx12 : public Shader_Dx12, public DlssNr_Common
     // encode and downsample would run with the resolve's parameters.
     ID3D12Resource* _constantBuffers[DLSSNR_NUM_OF_HEAPS] = {};
 
+    struct DescriptorSlot
+    {
+        ID3D12CommandList* producer = nullptr;
+        Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+        UINT64 nextSignalValue = 0;
+        UINT64 pendingSignalValue = 0;
+        bool recorded = false;
+        bool submitted = false;
+    };
+
+    DescriptorSlot _descriptorSlots[DLSSNR_NUM_OF_HEAPS];
     uint32_t _heapIndex = 0;
+    uint64_t _descriptorStarved = 0;
 
     // The shader reads five inputs and writes two, and not every mode uses all of them. Unused slots
     // still need a view bound -- an unbound descriptor is not an empty read, it is a read from
@@ -74,6 +87,9 @@ class DlssNr_Dx12 : public Shader_Dx12, public DlssNr_Common
                            const DlssNrGuideUpscaleConstants& InConstants,
                            ID3D12Resource* InSource, ID3D12Resource* OutTarget,
                            ID3D12PipelineState* pipeline);
+
+    bool AcquireDescriptorSlot(ID3D12CommandList* producer, uint32_t& slot);
+    void ReleaseDescriptorSlot(uint32_t slot);
 
   public:
     DlssNr_Dx12(std::string InName, ID3D12Device* InDevice);
@@ -111,4 +127,10 @@ class DlssNr_Dx12 : public Shader_Dx12, public DlssNr_Common
                               ID3D12Resource* InSource, ID3D12Resource* InModel,
                               ID3D12Resource* InOriginal, ID3D12Resource* InMotion,
                               ID3D12Resource* OutTarget, bool finishedColor = false);
+
+    // Descriptor/constant slots are CPU-written, shader-visible state. They may only be reused after
+    // the queue has signalled the fence associated with the command list that consumed them.
+    void DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count,
+                                  ID3D12CommandList* const* lists);
+    void DescriptorSlotsReset(ID3D12CommandList* commandList);
 };

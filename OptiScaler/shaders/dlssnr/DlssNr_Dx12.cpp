@@ -2683,6 +2683,144 @@ DlssNr_Dx12::DlssNr_Dx12(std::string InName, ID3D12Device* InDevice)
     _init = InitHeaps(InDevice, _frameHeaps, DLSSNR_NUM_OF_HEAPS);
 }
 
+bool DlssNr_Dx12::AcquireDescriptorSlot(ID3D12CommandList* producer, uint32_t& slot)
+{
+    slot = 0;
+    if (!_init || _device == nullptr || producer == nullptr)
+        return false;
+
+    // Streamline can wrap command lists. Submission/reset hooks see the real object, so store the
+    // same identity here rather than leaving a recording permanently pinned to the proxy pointer.
+    ID3D12CommandList* producerIdentity = producer;
+    ID3D12GraphicsCommandList* realProducer = nullptr;
+    if (Util::CheckForRealObject(__FUNCTION__, producer, (IUnknown**) &realProducer))
+        producerIdentity = realProducer;
+
+    for (uint32_t offset = 0; offset < DLSSNR_NUM_OF_HEAPS; ++offset)
+    {
+        const uint32_t candidate = (_heapIndex + offset) % DLSSNR_NUM_OF_HEAPS;
+        auto& state = _descriptorSlots[candidate];
+
+        if (state.recorded && state.submitted)
+        {
+            const UINT64 completed = state.fence != nullptr ? state.fence->GetCompletedValue() : 0;
+            if (state.fence != nullptr && completed != UINT64_MAX && completed >= state.pendingSignalValue)
+            {
+                state.producer = nullptr;
+                state.pendingSignalValue = 0;
+                state.recorded = false;
+                state.submitted = false;
+            }
+        }
+
+        // A recorded-but-not-submitted slot belongs to a command list that may still be reset or
+        // submitted by the game. It is not safe to overwrite it just because it is old on the CPU.
+        if (state.recorded)
+            continue;
+
+        if (state.fence == nullptr &&
+            FAILED(_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state.fence))))
+        {
+            LOG_ERROR("[{0}] Could not create a fence for DLSS-NR descriptor slot {1}", _name, candidate);
+            continue;
+        }
+
+        state.producer = producerIdentity;
+        state.pendingSignalValue = 0;
+        state.recorded = true;
+        state.submitted = false;
+        slot = candidate;
+        _heapIndex = (candidate + 1) % DLSSNR_NUM_OF_HEAPS;
+        return true;
+    }
+
+    ++_descriptorStarved;
+    if (_descriptorStarved == 1 || (_descriptorStarved & (_descriptorStarved - 1)) == 0)
+        LOG_WARN("[{0}] DLSS-NR descriptor ring is still in use; skipping this pass ({1} times)",
+                 _name, _descriptorStarved);
+    return false;
+}
+
+void DlssNr_Dx12::ReleaseDescriptorSlot(uint32_t slot)
+{
+    if (slot >= DLSSNR_NUM_OF_HEAPS)
+        return;
+
+    auto& state = _descriptorSlots[slot];
+    if (!state.recorded || state.submitted)
+        return;
+
+    state.producer = nullptr;
+    state.pendingSignalValue = 0;
+    state.recorded = false;
+}
+
+void DlssNr_Dx12::DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count,
+                                           ID3D12CommandList* const* lists)
+{
+    if (queue == nullptr || count == 0 || lists == nullptr)
+        return;
+
+    for (auto& state : _descriptorSlots)
+    {
+        if (!state.recorded || state.submitted || state.producer == nullptr)
+            continue;
+
+        bool found = false;
+        for (UINT i = 0; i < count; ++i)
+        {
+            if (lists[i] == state.producer)
+            {
+                found = true;
+                break;
+            }
+        }
+
+        if (!found)
+            continue;
+
+        // The ExecuteCommandLists hook calls this after the command list was accepted by the queue.
+        // A failed signal is deliberately quarantined: reusing the descriptors or upload constants
+        // would be worse than losing this one pass, and could reproduce the device hang.
+        state.submitted = true;
+        if (state.fence == nullptr)
+        {
+            LOG_ERROR("[{0}] DLSS-NR descriptor slot has no retirement fence; quarantining slot",
+                      _name);
+            continue;
+        }
+
+        const UINT64 signalValue = ++state.nextSignalValue;
+        state.pendingSignalValue = signalValue;
+        if (FAILED(queue->Signal(state.fence.Get(), signalValue)))
+        {
+            LOG_ERROR("[{0}] DLSS-NR descriptor slot fence signal failed; quarantining slot",
+                      _name);
+        }
+    }
+}
+
+void DlssNr_Dx12::DescriptorSlotsReset(ID3D12CommandList* commandList)
+{
+    if (commandList == nullptr)
+        return;
+
+    ID3D12CommandList* commandIdentity = commandList;
+    ID3D12GraphicsCommandList* realCommand = nullptr;
+    if (Util::CheckForRealObject(__FUNCTION__, commandList, (IUnknown**) &realCommand))
+        commandIdentity = realCommand;
+
+    for (auto& state : _descriptorSlots)
+    {
+        if (!state.recorded || state.submitted || state.producer != commandIdentity)
+            continue;
+
+        state.producer = nullptr;
+        state.pendingSignalValue = 0;
+        state.recorded = false;
+    }
+}
+
 bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssNrConstants& InConstants,
                                   ID3D12Resource* InSource, ID3D12Resource* InModel,
                                   ID3D12Resource* InOriginal, ID3D12Resource* InMotion,
@@ -2692,15 +2830,18 @@ bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssN
     if (!_init || InCmdList == nullptr || _device == nullptr || InSource == nullptr || OutTarget == nullptr)
         return false;
 
-    const uint32_t slot = _heapIndex;
+    uint32_t slot = 0;
+    if (!AcquireDescriptorSlot(InCmdList, slot))
+        return false;
+
     FrameDescriptorHeap& currentHeap = _frameHeaps[slot];
     if (!currentHeap.IsValid() || currentHeap.GetHeapCSU() == nullptr || _rootSignature == nullptr ||
         _pipelineState == nullptr)
     {
         LOG_ERROR("[{0}] DLSS-NR descriptor heap or pipeline is unavailable", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
-    _heapIndex = (_heapIndex + 1) % DLSSNR_NUM_OF_HEAPS;
 
     // Every slot in the table gets a view, whether the mode reads it or not. An unbound descriptor is
     // not an empty read; it is a read from nothing, and the source stands in wherever a mode has
@@ -2718,6 +2859,7 @@ bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssN
         if (!CreateShaderResourceView(_device, srvs[i], currentHeap.GetSrvCPU(i)))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR SRV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2732,6 +2874,7 @@ bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssN
         if (!CreateUnorderedAccessView(_device, uavs[i], currentHeap.GetUavCPU(i), 0))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR UAV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2739,6 +2882,7 @@ bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssN
     if (!CreateConstantsBuffer(_device, _constantBuffers[slot], InConstants, currentHeap.GetCbvCPU(0)))
     {
         LOG_ERROR("[{0}] Failed to create a constants buffer", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
 
@@ -2753,7 +2897,10 @@ bool DlssNr_Dx12::DispatchPass(ID3D12GraphicsCommandList* InCmdList, const DlssN
     const UINT dispatchWidth = (InConstants.Width + _numThreadsX - 1) / _numThreadsX;
     const UINT dispatchHeight = (InConstants.Height + _numThreadsY - 1) / _numThreadsY;
     if (dispatchWidth == 0 || dispatchHeight == 0)
+    {
+        ReleaseDescriptorSlot(slot);
         return false;
+    }
     InCmdList->Dispatch(dispatchWidth, dispatchHeight, 1);
 
     return true;
@@ -2768,14 +2915,17 @@ bool DlssNr_Dx12::DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
         OutTarget == nullptr || pipeline == nullptr)
         return false;
 
-    const uint32_t slot = _heapIndex;
+    uint32_t slot = 0;
+    if (!AcquireDescriptorSlot(InCmdList, slot))
+        return false;
+
     FrameDescriptorHeap& currentHeap = _frameHeaps[slot];
     if (!currentHeap.IsValid() || currentHeap.GetHeapCSU() == nullptr || _rootSignature == nullptr)
     {
         LOG_ERROR("[{0}] DLSS-NR guide upscale descriptor heap or root signature is unavailable", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
-    _heapIndex = (_heapIndex + 1) % DLSSNR_NUM_OF_HEAPS;
 
     // Keep the descriptor table fully populated. The guide shaders consume t0/u0; the remaining
     // entries are harmless stand-ins because the shared root signature has the composition shape.
@@ -2785,6 +2935,7 @@ bool DlssNr_Dx12::DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
         if (!CreateShaderResourceView(_device, srvs[i], currentHeap.GetSrvCPU(i)))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR guide upscale SRV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2795,6 +2946,7 @@ bool DlssNr_Dx12::DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
         if (!CreateUnorderedAccessView(_device, uavs[i], currentHeap.GetUavCPU(i), 0))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR guide upscale UAV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2802,6 +2954,7 @@ bool DlssNr_Dx12::DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
     if (!CreateConstantsBuffer(_device, _constantBuffers[slot], InConstants, currentHeap.GetCbvCPU(0)))
     {
         LOG_ERROR("[{0}] Failed to create DLSS-NR guide upscale constants", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
 
@@ -2814,7 +2967,10 @@ bool DlssNr_Dx12::DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
     const UINT dispatchWidth = (InConstants.TargetWidth + _numThreadsX - 1) / _numThreadsX;
     const UINT dispatchHeight = (InConstants.TargetHeight + _numThreadsY - 1) / _numThreadsY;
     if (dispatchWidth == 0 || dispatchHeight == 0)
+    {
+        ReleaseDescriptorSlot(slot);
         return false;
+    }
     InCmdList->Dispatch(dispatchWidth, dispatchHeight, 1);
     return true;
 }
@@ -2864,15 +3020,18 @@ bool DlssNr_Dx12::DispatchResidualPass(ID3D12GraphicsCommandList* InCmdList,
         InSource == nullptr || OutTarget == nullptr)
         return false;
 
-    const uint32_t slot = _heapIndex;
+    uint32_t slot = 0;
+    if (!AcquireDescriptorSlot(InCmdList, slot))
+        return false;
+
     FrameDescriptorHeap& currentHeap = _frameHeaps[slot];
     if (!currentHeap.IsValid() || currentHeap.GetHeapCSU() == nullptr || _rootSignature == nullptr ||
         pipeline == nullptr)
     {
         LOG_ERROR("[{0}] DLSS-NR residual descriptor heap or pipeline is unavailable", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
-    _heapIndex = (_heapIndex + 1) % DLSSNR_NUM_OF_HEAPS;
 
     // Same table shape as DispatchPass: the residual shader reads t0..t3 + u0, and t4/u1 get the
     // source as a stand-in so no descriptor in the table is left unbound.
@@ -2889,6 +3048,7 @@ bool DlssNr_Dx12::DispatchResidualPass(ID3D12GraphicsCommandList* InCmdList,
         if (!CreateShaderResourceView(_device, srvs[i], currentHeap.GetSrvCPU(i)))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR residual SRV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2900,6 +3060,7 @@ bool DlssNr_Dx12::DispatchResidualPass(ID3D12GraphicsCommandList* InCmdList,
         if (!CreateUnorderedAccessView(_device, uavs[i], currentHeap.GetUavCPU(i), 0))
         {
             LOG_ERROR("[{0}] Failed to create DLSS-NR residual UAV {1}", _name, i);
+            ReleaseDescriptorSlot(slot);
             return false;
         }
     }
@@ -2907,6 +3068,7 @@ bool DlssNr_Dx12::DispatchResidualPass(ID3D12GraphicsCommandList* InCmdList,
     if (!CreateConstantsBuffer(_device, _constantBuffers[slot], InConstants, currentHeap.GetCbvCPU(0)))
     {
         LOG_ERROR("[{0}] Failed to create a constants buffer", _name);
+        ReleaseDescriptorSlot(slot);
         return false;
     }
 
@@ -2919,7 +3081,10 @@ bool DlssNr_Dx12::DispatchResidualPass(ID3D12GraphicsCommandList* InCmdList,
     const UINT dispatchWidth = (InConstants.Width + _numThreadsX - 1) / _numThreadsX;
     const UINT dispatchHeight = (InConstants.Height + _numThreadsY - 1) / _numThreadsY;
     if (dispatchWidth == 0 || dispatchHeight == 0)
+    {
+        ReleaseDescriptorSlot(slot);
         return false;
+    }
     InCmdList->Dispatch(dispatchWidth, dispatchHeight, 1);
 
     return true;
