@@ -901,6 +901,8 @@ void RetryAfterFailureVk()
         state->activePasses = 0;
         state->frameGenerationPaused = false;
         state->pendingDlssReset = true;
+        state->guideStrategy = DlssNrPostSrGuideMode::Auto;
+        state->guideStrategyValid = false;
     }
 }
 
@@ -1218,8 +1220,28 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         return;
     }
 
-    const uint32_t guideWidth = guides.depth.width;
-    const uint32_t guideHeight = guides.depth.height;
+    const auto configuredGuideMode = ConfiguredDlssNrGuideMode(cfg);
+    const bool mvLowRes = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
+    const bool depthInverted = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
+    const uint32_t sourceGuideWidth = guides.depth.width;
+    const uint32_t sourceGuideHeight = guides.depth.height;
+    const uint32_t sourceMotionWidth = guides.motion.width;
+    const uint32_t sourceMotionHeight = guides.motion.height;
+    uint32_t guideWidth = sourceGuideWidth;
+    uint32_t guideHeight = sourceGuideHeight;
+    uint32_t motionWidth = sourceMotionWidth;
+    uint32_t motionHeight = sourceMotionHeight;
+    uint32_t depthBaseX = guides.depth.x;
+    uint32_t depthBaseY = guides.depth.y;
+    uint32_t motionBaseX = guides.motion.x;
+    uint32_t motionBaseY = guides.motion.y;
+    const bool guideMismatch = guides.depth.width != outputWidth ||
+                                guides.depth.height != outputHeight ||
+                                guides.motion.width != outputWidth ||
+                                guides.motion.height != outputHeight;
+    NVSDK_NGX_Resource_VK* depthForEvaluate = depth;
+    NVSDK_NGX_Resource_VK* motionForEvaluate = motion;
+    bool guideWasUpscaled = false;
 
     if (width == 0 || height == 0)
     {
@@ -1229,57 +1251,18 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     if (!beforeUpscale)
     {
-        const auto guideMode = ConfiguredDlssNrGuideMode(cfg);
-        const bool mvLowRes = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
-        const bool guideMismatch = guides.depth.width != outputWidth ||
-                                   guides.depth.height != outputHeight ||
-                                   guides.motion.width != outputWidth ||
-                                   guides.motion.height != outputHeight;
-
-        // Vulkan does not yet have the explicit typed guide-upscale compute pass used by DX12 B.
-        // Keep this a recoverable gate: an unsupported choice must not poison the Vulkan session or
-        // leave the model with an unverified spatial contract.
-        if (guideMode == DlssNrPostSrGuideMode::Upscale)
+        if (configuredGuideMode == DlssNrPostSrGuideMode::LowResolution && !mvLowRes)
         {
-            static bool warnedVulkanUpscale = false;
-            if (!warnedVulkanUpscale)
-            {
-                warnedVulkanUpscale = true;
-                LOG_WARN("DLSS-NR Vulkan: post-SR guide strategy={} is not implemented; skipping NR2 safely "
-                         "(depth {}x{}, motion {}x{}, target {}x{})",
-                         DlssNrGuideModeName(guideMode), guides.depth.width, guides.depth.height,
-                         guides.motion.width, guides.motion.height, outputWidth, outputHeight);
-            }
-            g_vk.waitingReason = "Vulkan post-SR guide upscale is not implemented";
-            return;
-        }
-
-        if (guideMode == DlssNrPostSrGuideMode::LowResolution && !mvLowRes)
-        {
-            static bool warnedVulkanLowRes = false;
-            if (!warnedVulkanLowRes)
-            {
-                warnedVulkanLowRes = true;
-                LOG_WARN("DLSS-NR Vulkan: post-SR low-resolution guides require the MVLowRes contract; "
-                         "skipping NR2 safely (depth {}x{}, motion {}x{}, target {}x{})",
-                         guides.depth.width, guides.depth.height, guides.motion.width,
-                         guides.motion.height, outputWidth, outputHeight);
-            }
+            LOG_WARN("DLSS-NR Vulkan: low-resolution post-SR guides require MVLowRes; skipping NR2 safely");
             g_vk.waitingReason = "Vulkan low-resolution post-SR guides require the MVLowRes contract";
             return;
         }
 
-        if (guideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
+        if (configuredGuideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
         {
-            static bool warnedVulkanNative = false;
-            if (!warnedVulkanNative)
-            {
-                warnedVulkanNative = true;
-                LOG_WARN("DLSS-NR Vulkan: post-SR native guides do not match the target; skipping NR2 safely "
-                         "(depth {}x{}, motion {}x{}, target {}x{})",
-                         guides.depth.width, guides.depth.height, guides.motion.width,
-                         guides.motion.height, outputWidth, outputHeight);
-            }
+            LOG_WARN("DLSS-NR Vulkan: native post-SR guides do not match the target; skipping NR2 safely "
+                     "(depth {}x{}, motion {}x{}, target {}x{})", sourceGuideWidth, sourceGuideHeight,
+                     sourceMotionWidth, sourceMotionHeight, outputWidth, outputHeight);
             g_vk.waitingReason = "Vulkan native post-SR guides do not match the target resolution";
             return;
         }
@@ -1505,6 +1488,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         DestroyImage(g_vk.passScratch);
         DestroyImage(g_vk.outputNative);
         DestroyImage(g_vk.preUpscale);
+        DestroyImage(g_vk.depthUpscaled);
+        DestroyImage(g_vk.motionUpscaled);
+        g_vk.guideStrategyValid = false;
         g_vk.preUpscaleReadPending = false;
 
         // output is the model's target, so it is the working size. proxy and keep are full: proxy is
@@ -1650,12 +1636,153 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // parameter block. A later failure is latched and shown separately by FailureReasonVk().
     g_vk.waitingReason = "";
 
+    // Strategy B is a Vulkan-only explicit guide resample. It is deliberately attempted only for a
+    // mismatched post-SR guide; matching guides use strategy A without an unnecessary extra pass.
+    if (!beforeUpscale && guideMismatch &&
+        (configuredGuideMode == DlssNrPostSrGuideMode::Upscale ||
+         configuredGuideMode == DlssNrPostSrGuideMode::Auto))
+    {
+        const auto tryGuideUpscale = [&]() -> bool
+        {
+            if (!GuideUpscaleFormatsSupported(physicalDevice, depth, motion))
+            {
+                LOG_WARN("DLSS-NR Vulkan: guide upscale formats are unsupported on this device");
+                return false;
+            }
+
+            if (g_vk.guidePass == nullptr)
+            {
+                auto candidate = std::make_unique<DlssNr_Guide_Vk>(
+                    "DLSS-NR Vulkan guide", device, physicalDevice);
+                if (!candidate->IsInit())
+                {
+                    LOG_WARN("DLSS-NR Vulkan: guide upscale compute pass could not be created");
+                    return false;
+                }
+                g_vk.guidePass = std::move(candidate);
+            }
+
+            const auto ensureGuideImage = [&](OwnedImage& image, VkFormat format) -> bool
+            {
+                if (image.Valid() && image.width == outputWidth && image.height == outputHeight &&
+                    image.format == format)
+                    return true;
+
+                if (image.Valid())
+                    vkDeviceWaitIdle(device);
+                return CreateImage(image, outputWidth, outputHeight, format, false);
+            };
+
+            if (!ensureGuideImage(g_vk.depthUpscaled, VK_FORMAT_R32_SFLOAT) ||
+                !ensureGuideImage(g_vk.motionUpscaled, VK_FORMAT_R32G32_SFLOAT))
+                return false;
+
+            DlssNrGuideUpscaleConstants depthConstants {};
+            depthConstants.SourceWidth = depth->Resource.ImageViewInfo.Width;
+            depthConstants.SourceHeight = depth->Resource.ImageViewInfo.Height;
+            depthConstants.SourceBaseX = guides.depth.x;
+            depthConstants.SourceBaseY = guides.depth.y;
+            depthConstants.SourceActiveWidth = guides.depth.width;
+            depthConstants.SourceActiveHeight = guides.depth.height;
+            depthConstants.TargetWidth = outputWidth;
+            depthConstants.TargetHeight = outputHeight;
+            depthConstants.DepthInverted = depthInverted ? 1u : 0u;
+
+            DlssNrGuideUpscaleConstants motionConstants = depthConstants;
+            motionConstants.SourceWidth = motion->Resource.ImageViewInfo.Width;
+            motionConstants.SourceHeight = motion->Resource.ImageViewInfo.Height;
+            motionConstants.SourceBaseX = guides.motion.x;
+            motionConstants.SourceBaseY = guides.motion.y;
+            motionConstants.SourceActiveWidth = guides.motion.width;
+            motionConstants.SourceActiveHeight = guides.motion.height;
+
+            Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_GENERAL);
+            Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_GENERAL);
+            const bool depthOk = g_vk.guidePass->DispatchDepth(
+                cmdBuffer, depthConstants, depth->Resource.ImageViewInfo.ImageView, g_vk.depthUpscaled.view,
+                GuideSourceLayout(depth->Resource.ImageViewInfo.Format));
+            const bool motionOk = depthOk && g_vk.guidePass->DispatchMotion(
+                cmdBuffer, motionConstants, motion->Resource.ImageViewInfo.ImageView,
+                g_vk.motionUpscaled.view, GuideSourceLayout(motion->Resource.ImageViewInfo.Format));
+            if (!depthOk || !motionOk)
+            {
+                // A partial dispatch can leave one or both private outputs in GENERAL. Restore their
+                // tracked layouts before Auto falls through to strategy C/A; otherwise the next frame
+                // would reuse an image with a stale layout and can trigger a Vulkan validation error or
+                // device loss.
+                Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                LOG_WARN("DLSS-NR Vulkan: guide upscale dispatch failed (depth {}, motion {})",
+                         depthOk ? "ok" : "failed", motionOk ? "ok" : "failed");
+                return false;
+            }
+
+            Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            depthForEvaluate = &g_vk.depthUpscaled.ngx;
+            motionForEvaluate = &g_vk.motionUpscaled.ngx;
+            guideWidth = outputWidth;
+            guideHeight = outputHeight;
+            motionWidth = outputWidth;
+            motionHeight = outputHeight;
+            depthBaseX = 0;
+            depthBaseY = 0;
+            motionBaseX = 0;
+            motionBaseY = 0;
+            guideWasUpscaled = true;
+            LOG_INFO("DLSS-NR Vulkan: post-SR guide strategy B selected ({}x{} -> {}x{})",
+                     sourceGuideWidth, sourceGuideHeight, outputWidth, outputHeight);
+            return true;
+        };
+
+        if (!tryGuideUpscale())
+        {
+            if (configuredGuideMode == DlssNrPostSrGuideMode::Upscale)
+            {
+                g_vk.waitingReason = "Vulkan post-SR guide upscale is unavailable";
+                return;
+            }
+
+            if (mvLowRes)
+            {
+                LOG_WARN("DLSS-NR Vulkan: Auto guide strategy B unavailable, falling back to C");
+                LOG_INFO("DLSS-NR Vulkan: post-SR guide strategy C selected");
+            }
+            else
+            {
+                LOG_WARN("DLSS-NR Vulkan: Auto guide strategy B unavailable, falling back to C");
+                LOG_WARN("DLSS-NR Vulkan: Auto guide strategy C unavailable, falling back to A");
+                g_vk.waitingReason = "Vulkan post-SR guides do not match the target resolution";
+                return;
+            }
+        }
+    }
+
+    if (!beforeUpscale && !guideWasUpscaled && configuredGuideMode == DlssNrPostSrGuideMode::Auto &&
+        !guideMismatch)
+        LOG_INFO("DLSS-NR Vulkan: Auto guide strategy A selected");
+
+    const auto actualGuideStrategy = guideWasUpscaled
+                                         ? DlssNrPostSrGuideMode::Upscale
+                                         : (guideMismatch ? (mvLowRes ? DlssNrPostSrGuideMode::LowResolution
+                                                                      : DlssNrPostSrGuideMode::Native)
+                                                           : DlssNrPostSrGuideMode::Native);
+    if (!beforeUpscale && (!g_vk.guideStrategyValid || g_vk.guideStrategy != actualGuideStrategy))
+    {
+        g_vk.guideStrategy = actualGuideStrategy;
+        g_vk.guideStrategyValid = true;
+        g_vk.reset = true;
+        g_vk.pendingDlssReset = true;
+        g_vk.passNeedsReset.fill(true);
+        LOG_INFO("DLSS-NR Vulkan: active post-SR guide strategy is {}",
+                 DlssNrGuideModeName(actualGuideStrategy));
+    }
+
     // -----------------------------------------------------------------------------------------
     // Encode: the frame the upscaler wrote -> a display-referred proxy, plus an untouched copy
     // -----------------------------------------------------------------------------------------
 
     const bool gameSaysHdr = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) != 0;
-    const bool depthInverted = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
 
     // The game asking the upscaler to forget its history -- a cut, a teleport, a load. Same omission
     // as the D3D12 path had: the model's history was only ever reset by things that happened to us,
@@ -2021,6 +2148,11 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     // The game encodes motion at its own input resolution. Adjust only for the optional NR working
     // scale; the independent resource extents and bases above remain in the game's coordinate space.
+    if (guideWasUpscaled)
+    {
+        mvX *= (float) sourceMotionWidth / outputWidth;
+        mvY *= (float) sourceMotionHeight / outputHeight;
+    }
     mvX *= (float) workWidth / width;
     mvY *= (float) workHeight / height;
 
@@ -2030,8 +2162,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     {
         reportedMetadata = true;
         LOG_INFO("DLSS-NR Vulkan metadata: depth {}x{} at {},{}; motion {}x{} at {},{}; MV scale {}x{}; low-res {}",
-                 guideWidth, guideHeight, guides.depth.x, guides.depth.y, guides.motion.width,
-                 guides.motion.height, guides.motion.x, guides.motion.y, mvX, mvY,
+                 guideWidth, guideHeight, depthBaseX, depthBaseY, motionWidth, motionHeight, motionBaseX,
+                 motionBaseY, mvX, mvY,
                  (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0 ? "yes" : "no");
     }
 
@@ -2065,9 +2197,10 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         Transition(cmdBuffer, *passOutput, VK_IMAGE_LAYOUT_GENERAL, true);
 
         const int evaluated = g_vk.evaluate(
-            (void*) cmdBuffer, feature, g_vk.capabilityParams, &passInput->ngx, depth, motion, &passOutput->ngx,
-            workWidth, workHeight, guideWidth, guideHeight, guides.motion.width, guides.motion.height,
-            guides.depth.x, guides.depth.y, guides.motion.x, guides.motion.y, depthInverted ? 1 : 0,
+            (void*) cmdBuffer, feature, g_vk.capabilityParams, &passInput->ngx, depthForEvaluate,
+            motionForEvaluate, &passOutput->ngx, workWidth, workHeight, guideWidth, guideHeight,
+            motionWidth, motionHeight, depthBaseX, depthBaseY, motionBaseX, motionBaseY,
+            depthInverted ? 1 : 0,
             reset ? 1 : 0, tuning.intensity, (int) PassStyle(cfg, pass), tuning.structure, tuning.tone,
             tuning.skin, tuning.autoMask ? 1 : 0, mvX, mvY);
 
@@ -2235,8 +2368,13 @@ void ShutdownVkContext(bool deviceAlive)
         // OwnedImage/meter handles matters: the resize path gates on `.Valid()`, so a stale non-null
         // handle from the dead device would be reused on the NEW device and crash.
         g_vk.pass.release();
+        g_vk.guidePass.release();
         g_vk.superUp.release();
         g_vk.superDown.release();
+        g_vk.depthUpscaled = OwnedImage {};
+        g_vk.motionUpscaled = OwnedImage {};
+        g_vk.guideStrategy = DlssNrPostSrGuideMode::Auto;
+        g_vk.guideStrategyValid = false;
         g_vk.nrScaler = Scaler::Count;
         g_vk.feature = nullptr;
         g_vk.passFeatures.fill(nullptr);
@@ -2325,6 +2463,10 @@ void ShutdownVkContext(bool deviceAlive)
     DestroyImage(g_vk.proxySmall);
     DestroyImage(g_vk.outputNative);
     DestroyImage(g_vk.preUpscale);
+    DestroyImage(g_vk.depthUpscaled);
+    DestroyImage(g_vk.motionUpscaled);
+    g_vk.guideStrategy = DlssNrPostSrGuideMode::Auto;
+    g_vk.guideStrategyValid = false;
     g_vk.preUpscaleReadPending = false;
     DestroyImage(g_vk.keep);
     DestroyImage(g_vk.meter);
@@ -2332,6 +2474,7 @@ void ShutdownVkContext(bool deviceAlive)
     DestroyMeterReadback();
 
     g_vk.pass.reset();
+    g_vk.guidePass.reset();
     g_vk.superUp.reset();
     g_vk.superDown.reset();
     g_vk.nrScaler = Scaler::Count;

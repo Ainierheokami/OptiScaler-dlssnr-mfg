@@ -8,6 +8,7 @@
 #include "config.h"
 #include "low_latency/input/input_common.h"
 
+#include <algorithm>
 
 // private
 bool LowLatency::update_low_latency_tech(HANDLE vkDevice)
@@ -73,39 +74,31 @@ void LowLatency::get_latency_result(NV_VULKAN_LATENCY_RESULT_PARAMS* pGetLatency
 
     std::memset(pGetLatencyParams->frameReport, 0, sizeof(pGetLatencyParams->frameReport));
 
-    // Find the oldest valid report. The ring is not necessarily full yet.
-    size_t minIdx = 0;
-    uint64_t minID = UINT64_MAX;
-    bool hasReport = false;
+    // The ring can contain holes while it is filling, so collect only valid reports
+    // and order them by frame ID before exposing the newest report at slot 63.
+    FrameReport orderedReports[FRAME_REPORTS_BUFFER_SIZE] {};
+    size_t reportCount = 0;
     for (size_t i = 0; i < FRAME_REPORTS_BUFFER_SIZE; i++)
     {
-        if (frame_reports[i].frameID != 0 && frame_reports[i].frameID < minID)
-        {
-            minID = frame_reports[i].frameID;
-            minIdx = i;
-            hasReport = true;
-        }
+        if (frame_reports[i].frameID != 0)
+            orderedReports[reportCount++] = frame_reports[i];
     }
 
-    if (!hasReport)
-        return;
+    std::sort(orderedReports, orderedReports + reportCount, [](const FrameReport& lhs, const FrameReport& rhs)
+              { return lhs.frameID < rhs.frameID; });
 
-    // Copy starting from older before wrapping around
-    size_t firstChunk = std::min<size_t>(NVAPI_BUFFER_SIZE, FRAME_REPORTS_BUFFER_SIZE - minIdx);
-    std::memcpy(pGetLatencyParams->frameReport, frame_reports + minIdx, firstChunk * sizeof(FrameReport));
-
-    // Copy the rest after wrapping around
-    if (firstChunk < NVAPI_BUFFER_SIZE)
+    const size_t firstReport = reportCount > NVAPI_BUFFER_SIZE ? reportCount - NVAPI_BUFFER_SIZE : 0;
+    const size_t outputCount = reportCount - firstReport;
+    for (size_t i = 0; i < outputCount; i++)
     {
-        std::memcpy(pGetLatencyParams->frameReport + firstChunk, frame_reports,
-                    (NVAPI_BUFFER_SIZE - firstChunk) * sizeof(FrameReport));
-    }
+        const size_t outputIndex = NVAPI_BUFFER_SIZE - outputCount + i;
+        std::memcpy(&pGetLatencyParams->frameReport[outputIndex], &orderedReports[firstReport + i],
+                    sizeof(FrameReport));
 
-    // gpuFrameTimeUs and gpuActiveRenderTimeUs are missing in the vk struct
-    for (auto i = 0; i < NVAPI_BUFFER_SIZE; i++)
-    {
-        std::memset(&pGetLatencyParams->frameReport[i].rsvd[0], 0,
-                    sizeof(FrameReport::gpuFrameTimeUs) + sizeof(FrameReport::gpuActiveRenderTimeUs));
+        // The Vulkan report does not expose the D3D-only duration fields or any
+        // of the remaining FrameReport payload. Keep its reserved bytes zeroed.
+        std::memset(pGetLatencyParams->frameReport[outputIndex].rsvd, 0,
+                    sizeof(pGetLatencyParams->frameReport[outputIndex].rsvd));
     }
 }
 

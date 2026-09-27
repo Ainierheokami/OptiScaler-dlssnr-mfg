@@ -3274,20 +3274,31 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const bool postSr = !frame.BeforeUpscale;
     const bool guideMismatch = postSr &&
         (guideWidth != width || guideHeight != height || motionWidth != width || motionHeight != height);
+    // Auto starts with B only when the post-SR guide allocation is mismatched. If B cannot be
+    // recorded, the dispatch below can continue with C when the API advertises MVLowRes; otherwise
+    // it falls through to the strict A check instead of silently feeding an invalid guide contract.
+    DlssNrPostSrGuideMode activeGuideMode = configuredGuideMode;
+    if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::Auto)
+        activeGuideMode = guideMismatch ? DlssNrPostSrGuideMode::Upscale : DlssNrPostSrGuideMode::Native;
 
-    if (g_nr.guideStrategy != configuredGuideMode)
+    const auto commitGuideStrategy = [&](DlssNrPostSrGuideMode strategy)
     {
-        g_nr.guideStrategy = configuredGuideMode;
+        if (g_nr.guideStrategy == strategy)
+            return;
+
+        g_nr.guideStrategy = strategy;
         g_nr.reset = true;
+        g_nr.pendingDlssReset = true;
         g_nrResidual.residualHistoryPrimed = false;
         g_nrResidual.residualStoreValid = false;
         for (unsigned int pass = 1; pass < DlssNr::MaxPassCount; ++pass)
             g_nr.passNeedsReset[pass] = true;
-        LOG_INFO("DLSS-NR post-SR guide strategy changed to {}",
-                 DlssNrGuideModeName(configuredGuideMode));
-    }
+        LOG_INFO("DLSS-NR post-SR active guide strategy changed to {}", DlssNrGuideModeName(strategy));
+    };
 
-    if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
+    commitGuideStrategy(activeGuideMode);
+
+    if (postSr && activeGuideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
     {
         ReportSkipOnce("post-SR native guides do not match the target resolution");
         LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
@@ -3297,7 +3308,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
-    if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::LowResolution &&
+    if (postSr && activeGuideMode == DlssNrPostSrGuideMode::LowResolution &&
         !frame.MotionVectorsLowResolution)
     {
         ReportSkipOnce("post-SR low-resolution guides require the MVLowRes contract");
@@ -3361,7 +3372,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     static GuideReport loggedGuides {};
 
-    const GuideReport guidesNow { true,       configuredGuideMode, g_nr.guideDepthInverted,
+    const GuideReport guidesNow { true,       activeGuideMode, g_nr.guideDepthInverted,
                                   g_nr.guideMvScaleX, g_nr.guideMvScaleY, guideWidth, guideHeight,
                                   motionWidth, motionHeight, width, (unsigned int) height };
 
@@ -3375,7 +3386,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         loggedGuides = guidesNow;
         LOG_INFO("DLSS-NR guides: strategy={}, depth {}, motion guide {}x{}, MV scale {} x {}, "
                  "guides {}x{} -> target {}x{}",
-                 DlssNrGuideModeName(configuredGuideMode),
+                 DlssNrGuideModeName(activeGuideMode),
                  g_nr.guideDepthInverted ? "inverted" : "not inverted", motionWidth, motionHeight,
                  g_nr.guideMvScaleX, g_nr.guideMvScaleY, guideWidth, guideHeight, width, height);
     }
@@ -4929,7 +4940,14 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         if (!created &&
             !Barrier(cmdList, outputResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        {
+            // The resource state is no longer trustworthy after a failed transition. Do not let a
+            // later Auto retry reuse it as if it were still readable.
+            ParkNrResource(outputResource);
+            outputUav = false;
+            outputReadable = false;
             return false;
+        }
 
         outputUav = true;
         outputReadable = false;
@@ -4956,7 +4974,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return true;
     };
 
-    if (postSr && configuredGuideMode == DlssNrPostSrGuideMode::Upscale && guideMismatch)
+    if (postSr && activeGuideMode == DlssNrPostSrGuideMode::Upscale && guideMismatch)
     {
         // The source guides are already readable here. B creates output-sized typed UAVs, samples the
         // active source subrect explicitly, then leaves both private outputs in the model's readable
@@ -4967,19 +4985,32 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         const DXGI_FORMAT motionFormat = GuideUpscaleUavFormat(device, motionSourceDesc.Format, true, "motion");
         if (depthFormat == DXGI_FORMAT_UNKNOWN || motionFormat == DXGI_FORMAT_UNKNOWN)
         {
-            // Strategy B is deliberately recoverable. The native guides remain untouched, and a
-            // later retry can succeed after a strategy change or on a device with the required UAV
-            // support. Do not mark the whole NR session unavailable.
-            if (!restoreGuides())
-                LOG_WARN("DLSS-NR guide upscale format check could not restore all guide resource states");
-            FinishColor(false);
-            RestorePreOriginal();
-            restoreEncodedSurfaces();
-            LOG_WARN("DLSS-NR post-SR guide upscale skipped: canonical typed UAV format unavailable");
-            device->Release();
-            return;
+            // Auto can recover from an unavailable B pass without poisoning the session. C is valid
+            // only when MVLowRes is advertised; otherwise A is the strict and safe result (which will
+            // skip this mismatched frame below).
+            if (configuredGuideMode == DlssNrPostSrGuideMode::Auto && frame.MotionVectorsLowResolution)
+            {
+                activeGuideMode = DlssNrPostSrGuideMode::LowResolution;
+                commitGuideStrategy(activeGuideMode);
+                LOG_WARN("DLSS-NR Auto: guide upscale unavailable; falling back to low-resolution guide mapping");
+            }
+            else
+            {
+                activeGuideMode = DlssNrPostSrGuideMode::Native;
+                commitGuideStrategy(activeGuideMode);
+                if (!restoreGuides())
+                    LOG_WARN("DLSS-NR guide upscale format check could not restore all guide resource states");
+                FinishColor(false);
+                RestorePreOriginal();
+                restoreEncodedSurfaces();
+                LOG_WARN("DLSS-NR post-SR guide upscale skipped: canonical typed UAV format unavailable");
+                device->Release();
+                return;
+            }
         }
 
+        if (depthFormat != DXGI_FORMAT_UNKNOWN && motionFormat != DXGI_FORMAT_UNKNOWN)
+        {
         DlssNrGuideUpscaleConstants depthConstants {};
         depthConstants.SourceWidth = static_cast<uint32_t>(depthSourceDesc.Width);
         depthConstants.SourceHeight = static_cast<uint32_t>(depthSourceDesc.Height);
@@ -5011,20 +5042,39 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.guideUpscaleMotionFailed = !motionOk;
         if (!depthOk || !motionOk)
         {
-            // This is a recoverable strategy-B failure. Keep the original game guides' state
-            // restoration and do not poison the session, so the next frame or a menu retry can try again.
             restoreGuideUpscaleOutputs();
-            if (!restoreGuides())
-                LOG_WARN("DLSS-NR guide upscale failure could not restore all guide resource states");
-            FinishColor(false);
-            RestorePreOriginal();
-            restoreEncodedSurfaces();
-            LOG_WARN("DLSS-NR post-SR guide upscale skipped: depth pass {}, motion pass {}",
-                     depthOk ? "ok" : "failed", motionOk ? "ok" : "failed");
-            device->Release();
-            return;
+            if (configuredGuideMode == DlssNrPostSrGuideMode::Auto && frame.MotionVectorsLowResolution)
+            {
+                // B failed after recording only private work. Keep the original readable guides and
+                // continue this same dispatch through C rather than dropping NR2 for the frame.
+                activeGuideMode = DlssNrPostSrGuideMode::LowResolution;
+                commitGuideStrategy(activeGuideMode);
+                g_nr.guideUpscaleDepthFailed = false;
+                g_nr.guideUpscaleMotionFailed = false;
+                LOG_WARN("DLSS-NR Auto: guide upscale failed (depth {}, motion {}); "
+                         "falling back to low-resolution guide mapping",
+                         depthOk ? "ok" : "failed", motionOk ? "ok" : "failed");
+            }
+            else
+            {
+                // Explicit B remains a safe skip. Auto reaches this branch only when C is not
+                // contractually available, so A is represented by the strict mismatch skip below.
+                activeGuideMode = DlssNrPostSrGuideMode::Native;
+                commitGuideStrategy(activeGuideMode);
+                if (!restoreGuides())
+                    LOG_WARN("DLSS-NR guide upscale failure could not restore all guide resource states");
+                FinishColor(false);
+                RestorePreOriginal();
+                restoreEncodedSurfaces();
+                LOG_WARN("DLSS-NR post-SR guide upscale skipped: depth pass {}, motion pass {}",
+                         depthOk ? "ok" : "failed", motionOk ? "ok" : "failed");
+                device->Release();
+                return;
+            }
         }
 
+        if (activeGuideMode == DlssNrPostSrGuideMode::Upscale)
+        {
         depthIn = g_nr.depthUpscaled;
         motionIn = g_nr.motionUpscaled;
         guideWidth = width;
@@ -5049,6 +5099,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                  sourceGuideWidth, sourceGuideHeight, guideWidth, guideHeight, sourceMotionWidth,
                  sourceMotionHeight, motionWidth, motionHeight, g_nr.guideMvScaleX,
                  g_nr.guideMvScaleY);
+        }
+        }
     }
 
     // The vectors were scaled to full-frame pixels; the image the model reprojects is the working size.

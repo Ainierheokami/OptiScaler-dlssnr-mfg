@@ -319,7 +319,46 @@ void InputCommon::import_vulkan_frame_report(const FrameReport& report)
         return;
     }
 
-    currentReport = report;
+    if (currentReport.frameID != report.frameID)
+    {
+        currentReport = report;
+        return;
+    }
+
+    // Vulkan reports are snapshotted while their source ring is locked, then
+    // imported after that lock is released. A newer snapshot can therefore
+    // arrive before an older one; merge same-frame fields instead of replacing
+    // the complete report and losing CPU-only marker timestamps.
+    auto merge_timestamp = [](uint64_t& current, uint64_t incoming)
+    {
+        if (incoming > current)
+            current = incoming;
+    };
+    auto merge_value = [](auto& current, const auto incoming)
+    {
+        if (incoming != 0)
+            current = incoming;
+    };
+
+    merge_timestamp(currentReport.inputSampleTime, report.inputSampleTime);
+    merge_timestamp(currentReport.simStartTime, report.simStartTime);
+    merge_timestamp(currentReport.simEndTime, report.simEndTime);
+    merge_timestamp(currentReport.renderSubmitStartTime, report.renderSubmitStartTime);
+    merge_timestamp(currentReport.renderSubmitEndTime, report.renderSubmitEndTime);
+    merge_timestamp(currentReport.presentStartTime, report.presentStartTime);
+    merge_timestamp(currentReport.presentEndTime, report.presentEndTime);
+    merge_timestamp(currentReport.driverStartTime, report.driverStartTime);
+    merge_timestamp(currentReport.driverEndTime, report.driverEndTime);
+    merge_timestamp(currentReport.osRenderQueueStartTime, report.osRenderQueueStartTime);
+    merge_timestamp(currentReport.osRenderQueueEndTime, report.osRenderQueueEndTime);
+    merge_timestamp(currentReport.gpuRenderStartTime, report.gpuRenderStartTime);
+    merge_timestamp(currentReport.gpuRenderEndTime, report.gpuRenderEndTime);
+    merge_timestamp(currentReport.cameraConstructedTime, report.cameraConstructedTime);
+
+    merge_value(currentReport.gpuActiveRenderTimeUs, report.gpuActiveRenderTimeUs);
+    merge_value(currentReport.gpuFrameTimeUs, report.gpuFrameTimeUs);
+    merge_value(currentReport.crossAdapterCopyTimeUs, report.crossAdapterCopyTimeUs);
+    merge_value(currentReport.aiFrameTimeUs, report.aiFrameTimeUs);
 }
 
 // public

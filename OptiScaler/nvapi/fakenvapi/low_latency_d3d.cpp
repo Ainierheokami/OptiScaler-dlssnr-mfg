@@ -139,6 +139,8 @@ void LowLatency::get_latency_result(NV_LATENCY_RESULT_PARAMS* pGetLatencyParams)
         return;
     }
 
+    std::lock_guard reportLock(frame_reports_mutex);
+
     // Assume no frame reports collected yet, report all zeros
     if (frame_reports[FRAME_REPORTS_BUFFER_SIZE - 1].frameID == 0)
     {
@@ -174,6 +176,7 @@ void LowLatency::get_latency_result(NV_LATENCY_RESULT_PARAMS* pGetLatencyParams)
 void LowLatency::add_marker_to_report(NV_LATENCY_MARKER_PARAMS* pSetLatencyMarkerParams)
 {
     auto current_timestamp = get_timestamp() / 1000;
+    std::lock_guard reportLock(frame_reports_mutex);
     static auto last_sim_start = current_timestamp;
     static auto _2nd_last_sim_start = current_timestamp;
     auto current_report = &frame_reports[pSetLatencyMarkerParams->frameID % FRAME_REPORTS_BUFFER_SIZE];
