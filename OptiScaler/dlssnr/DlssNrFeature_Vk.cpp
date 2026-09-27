@@ -11,6 +11,7 @@
 #include <NVNGX_Parameter.h>
 
 #include <shaders/dlssnr/DlssNr_Vk.h>
+#include <shaders/dlssnr/DlssNr_Guide_Vk.h>
 #include <shaders/dlssnr/DlssNr_Guides.h>
 #include <shaders/output_scaling/OS_Vk.h>
 
@@ -208,6 +209,11 @@ struct VkState
     Scaler nrScaler = Scaler::Count;
 
     std::unique_ptr<DlssNr_Vk> pass;
+    std::unique_ptr<DlssNr_Guide_Vk> guidePass;
+    OwnedImage depthUpscaled;
+    OwnedImage motionUpscaled;
+    DlssNrPostSrGuideMode guideStrategy = DlssNrPostSrGuideMode::Auto;
+    bool guideStrategyValid = false;
 
     uint32_t width = 0;
     uint32_t height = 0;
@@ -2345,3 +2351,4 @@ void ShutdownVk(bool deviceAlive)
 }
 
 } // namespace DlssNr
+
