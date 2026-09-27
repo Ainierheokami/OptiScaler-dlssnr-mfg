@@ -11,34 +11,39 @@
 
 using Microsoft::WRL::ComPtr;
 
-// Prioritize Nvidia cards that can run DLSS and are connected to a display
-// void sortGpus(std::vector<GpuInformation>& gpus)
-//{
-//    std::sort(gpus.begin(), gpus.end(),
-//              [](const GpuInformation& a, const GpuInformation& b)
-//              {
-//                  auto isPreferredNvidia = [](const GpuInformation& gpu)
-//                  {
-//                      bool isNvidia = (gpu.vendorId == VendorId::Nvidia);
-//                      return isNvidia && gpu.dlssCapable && !gpu.noDisplayConnected;
-//                  };
-//
-//                  bool aIsPreferred = isPreferredNvidia(a);
-//                  bool bIsPreferred = isPreferredNvidia(b);
-//
-//                  // If one is a preferred and the other isn't then the preferred one should be sorted first
-//                  if (aIsPreferred != bIsPreferred)
-//                  {
-//                      return aIsPreferred;
-//                  }
-//
-//                  if (a.softwareAdapter)
-//                      return false;
-//
-//                  // Fallback on VRAM amount
-//                  return a.dedicatedVramInBytes > b.dedicatedVramInBytes;
-//              });
-//}
+namespace
+{
+// Windows can expose several logical DXGI adapters for one physical NVIDIA card. NVAPI
+// does not always report the DLSS capability for those logical adapters in the same order
+// as DXGI. Keep the normal ordering for unrelated GPUs, but promote the first matching
+// DLSS-capable adapter when the current primary is the same physical NVIDIA adapter family.
+void PreferDlssCapableAdapter(std::vector<GpuInformation>& gpus)
+{
+    if (gpus.size() < 2)
+        return;
+
+    const auto& currentPrimary = gpus.front();
+    if (currentPrimary.vendorId != VendorId::Nvidia || currentPrimary.dlssCapable)
+        return;
+
+    const auto sameAdapterFamily = [](const GpuInformation& lhs, const GpuInformation& rhs)
+    {
+        return lhs.vendorId == VendorId::Nvidia && rhs.vendorId == VendorId::Nvidia &&
+               lhs.name == rhs.name && lhs.deviceId == rhs.deviceId && lhs.subsystemId == rhs.subsystemId &&
+               lhs.revisionId == rhs.revisionId && lhs.dedicatedVramInBytes == rhs.dedicatedVramInBytes;
+    };
+
+    const auto preferred = std::find_if(gpus.begin() + 1, gpus.end(), [&](const GpuInformation& gpu)
+                                        { return sameAdapterFamily(currentPrimary, gpu) && gpu.dlssCapable; });
+    if (preferred == gpus.end())
+        return;
+
+    const auto preferredIndex = static_cast<size_t>(std::distance(gpus.begin(), preferred));
+    std::rotate(gpus.begin(), preferred, preferred + 1);
+    LOG_INFO("IdentifyGpu promoted DLSS-capable adapter {} ({}) to primary; DXGI/NVAPI adapter ordering differed",
+             preferredIndex, gpus.front().name);
+}
+}
 
 std::vector<GpuInformation> IdentifyGpu::checkGpuInfo()
 {
@@ -188,6 +193,8 @@ std::vector<GpuInformation> IdentifyGpu::checkGpuInfo()
             queryNvapi(gpuInfo);
         }
     }
+
+    PreferDlssCapableAdapter(localCachedInfo);
 
     return localCachedInfo;
 }
