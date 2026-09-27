@@ -362,6 +362,7 @@ static void ResetDlssNrSettings(Config* config)
     config->DlssNrPipeline = "SR,NR1,FG";
     config->DlssNrSrPlacement = DlssNrStagePlacement::After;
     config->DlssNrFgPlacement = DlssNrStagePlacement::Before;
+    config->DlssNrPostSrGuideModeSetting = DlssNrPostSrGuideMode::Native;
     config->DlssNrRunBeforeSr = false;
     config->DlssNrFinishedPicture = false;
     config->DlssNrDeferredDlss = false;
@@ -1154,6 +1155,29 @@ void RenderMenu(Config* config, float menuResScale)
     // 抽屉 2: 高级管线时序与实验特性 (Pipeline Routing & Timing)
     if (ImGui::TreeNode(MENU_TEXT("Pipeline Timing & Experiments", u8"\u9AD8\u7EA7\u7BA1\u7EBF\u65F6\u5E8F\u4E0E\u5B9E\u9A8C\u7279\u6027 (Pipeline & Routing)")))
     {
+        int postSrGuideMode = static_cast<int>(config->DlssNrPostSrGuideModeSetting.value_or_default());
+        const char* postSrGuideModes[] = {
+            MENU_TEXT("A: Native game guide (strict resolution)", u8"A：游戏原生 Guide（严格匹配分辨率）"),
+            MENU_TEXT("B: Upscale guides before NR2 (compute pass)", u8"B：NR2 前放大 Guide（Compute Pass）"),
+            MENU_TEXT("C: Low-resolution guide / model mapping", u8"C：低分辨率 Guide（依赖模型映射）")
+        };
+        if (ImGui::Combo(MENU_TEXT("Post-SR Guide strategy", u8"Post-SR Guide 策略"), &postSrGuideMode,
+                         postSrGuideModes, IM_ARRAYSIZE(postSrGuideModes)))
+        {
+            config->DlssNrPostSrGuideModeSetting = static_cast<DlssNrPostSrGuideMode>(postSrGuideMode);
+            // A guide strategy changes the model's spatial contract and must not reuse temporal history.
+            DlssNr::RetryAfterFailure();
+            DlssNr::RetryAfterFailureVk();
+        }
+        ResetOptionButton(MENU_TEXT("Reset##post-sr-guide-mode", u8"重置##post-sr-guide-mode"),
+                          &config->DlssNrPostSrGuideModeSetting, DlssNrPostSrGuideMode::Native);
+        HelpMarker(MENU_TEXT(
+            "A uses the game's guide exactly as supplied and skips NR2 when its active size does not match the SR output. "
+            "B inserts an explicit depth/motion guide upscale pass before NR2. C preserves the low-resolution guide and "
+            "only works when the selected model accepts the MVLowRes/MV_Scale contract; it is not a generic fallback.",
+            u8"A 使用游戏提供的原生 Guide，尺寸不匹配 SR 输出时跳过 NR2。B 在 NR2 前插入显式 Depth/Motion Guide 放大。"
+            u8"C 保留低分辨率 Guide，仅在模型支持 MVLowRes/MV_Scale 映射时有效，不是通用兼容模式。"));
+
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
         if (ImGui::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),

@@ -361,6 +361,11 @@ bool Config::Reload(std::filesystem::path iniPath)
             if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "FGPlacement"))
                 DlssNrFgPlacement.set_from_config(*placement);
 
+            // Missing or invalid values intentionally fall back to Native, preserving old profiles
+            // and keeping an experimental guide path opt-in.
+            if (auto guideMode = readEnum<DlssNrPostSrGuideMode>("DlssNr", "PostSrGuideMode"))
+                DlssNrPostSrGuideModeSetting.set_from_config(*guideMode);
+
             // The pre-SR + after-FG combination executes the model on both sides of the
             // temporal/upscaling and frame-generation boundaries. It is known to deadlock or
             // overwrite the generated image in some games, so migrate old profiles to the safe
@@ -1378,6 +1383,10 @@ bool Config::SaveIni()
                      GetIntValue(std::optional<uint32_t> { (uint32_t) savedSrPlacement }).c_str());
         ini.SetValue("DlssNr", "FGPlacement",
                      GetIntValue(Instance()->DlssNrFgPlacement.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "PostSrGuideMode",
+                     GetIntValue(std::optional<uint32_t> {
+                         static_cast<uint32_t>(Instance()->DlssNrPostSrGuideModeSetting.value_for_config())
+                     }).c_str());
         ini.SetValue("DlssNr", "Pipeline",
                      Instance()->DlssNrPipeline.value_for_config_or("SR,NR1,FG").c_str());
         // Keep the old keys in sync for profiles and tools that still understand only the legacy names.

@@ -235,6 +235,19 @@ enum class DlssNrStagePlacement : uint32_t
     Count
 };
 
+// How the post-SR NR stage obtains guides when the game's guide allocation is smaller than
+// the upscaler output. Native is the safe compatibility default: never reinterpret a guide
+// at a different spatial resolution. Upscale records an explicit guide-resampling pass before
+// NR2. LowResolution keeps the game's guide allocation and relies on the model/API contract
+// to map it; it is intentionally opt-in because not every model accepts low-resolution depth.
+enum class DlssNrPostSrGuideMode : uint32_t
+{
+    Native = 0,
+    Upscale = 1,
+    LowResolution = 2,
+    Count
+};
+
 enum class MenuLanguage : uint32_t
 {
     English = 0,
@@ -295,6 +308,8 @@ class Config
     CustomOptional<std::string> DlssNrPipeline { "SR,NR1,FG" };
     CustomOptional<DlssNrStagePlacement> DlssNrSrPlacement { DlssNrStagePlacement::After };
     CustomOptional<DlssNrStagePlacement> DlssNrFgPlacement { DlssNrStagePlacement::Before };
+    // Post-SR guide strategy. Native is deliberately strict and remains the default for old profiles.
+    CustomOptional<DlssNrPostSrGuideMode> DlssNrPostSrGuideModeSetting { DlssNrPostSrGuideMode::Native };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
     // Legacy alias for DlssNrSrPlacement. It remains readable/writable for old profiles.
     CustomOptional<bool> DlssNrRunBeforeSr { false };
