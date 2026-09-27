@@ -35,6 +35,9 @@
     <ClInclude Include="shaders\fx\precompile\FX_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\dlssnr\DlssNr_Guide_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\dlssnr\precompile\dlssnr_guide_depth_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1512,6 +1515,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="upscalers\IFeature_Vk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\dlssnr\DlssNr_Guide_Vk.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="shaders\magnifier\Magnifier_Vk.cpp">
