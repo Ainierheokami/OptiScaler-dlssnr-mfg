@@ -2058,6 +2058,42 @@ DXGI_FORMAT TypedGuideFormat(DXGI_FORMAT f)
     }
 }
 
+// The game's depth resource may be R24/R32G8X24 and its motion resource may be R16G16. Those
+// formats are valid SRV inputs, but the depth-plane formats in particular are not valid typed UAV
+// outputs. Strategy B therefore writes into canonical single-/two-channel float surfaces instead of
+// mirroring the source format. Feature support is checked before allocation so a driver cannot be
+// handed an illegal UAV view and a recoverable strategy failure cannot become a device removal.
+DXGI_FORMAT GuideUpscaleUavFormat(ID3D12Device* device, DXGI_FORMAT sourceFormat, bool motion,
+                                  const char* guideName)
+{
+    if (device == nullptr)
+        return DXGI_FORMAT_UNKNOWN;
+
+    const DXGI_FORMAT outputFormat = motion ? DXGI_FORMAT_R32G32_FLOAT : DXGI_FORMAT_R32_FLOAT;
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support { outputFormat };
+    const HRESULT result = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support,
+                                                       sizeof(support));
+    if (FAILED(result) ||
+        (support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0)
+    {
+        static bool warnedDepth = false;
+        static bool warnedMotion = false;
+        bool& warned = motion ? warnedMotion : warnedDepth;
+        if (!warned)
+        {
+            warned = true;
+            LOG_WARN("DLSS-NR post-SR {} guide upscale requires typed UAV format {} but the device "
+                     "does not support it (source format {}, CheckFeatureSupport {:X})",
+                     guideName != nullptr ? guideName : (motion ? "motion" : "depth"),
+                     static_cast<int>(outputFormat), static_cast<int>(sourceFormat),
+                     static_cast<unsigned int>(result));
+        }
+        return DXGI_FORMAT_UNKNOWN;
+    }
+
+    return outputFormat;
+}
+
 bool IsTypeless(DXGI_FORMAT f) { return TypedGuideFormat(f) != f; }
 
 // Creates a typed twin of a guide buffer, matching everything but the format.
@@ -4653,7 +4689,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return ok;
     };
 
-    const auto runGuideUpscale = [&](ID3D12Resource*& outputResource, DXGI_FORMAT outputFormat,
+    const auto runGuideUpscale = [&](ID3D12Resource*& outputResource, ID3D12Resource* sourceResource,
+                                     DXGI_FORMAT outputFormat,
                                      const DlssNrGuideUpscaleConstants& constants,
                                      ID3D12PipelineState* pipeline, bool& outputUav,
                                      bool& outputReadable) -> bool
@@ -4669,9 +4706,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         outputUav = true;
         outputReadable = false;
-        if (!DispatchGuidePass(cmdList, constants,
-                                          outputResource == g_nr.depthUpscaled ? depthIn : motionIn,
-                                          outputResource, pipeline))
+        if (!DispatchGuidePass(cmdList, constants, sourceResource, outputResource, pipeline))
         {
             if (!Barrier(cmdList, outputResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
@@ -4701,8 +4736,22 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         // state. The source MV values are not changed in the shader; the host adjusts MV_Scale once.
         const auto depthSourceDesc = depthIn->GetDesc();
         const auto motionSourceDesc = motionIn->GetDesc();
-        const DXGI_FORMAT depthFormat = TypedGuideFormat(depthSourceDesc.Format);
-        const DXGI_FORMAT motionFormat = TypedGuideFormat(motionSourceDesc.Format);
+        const DXGI_FORMAT depthFormat = GuideUpscaleUavFormat(device, depthSourceDesc.Format, false, "depth");
+        const DXGI_FORMAT motionFormat = GuideUpscaleUavFormat(device, motionSourceDesc.Format, true, "motion");
+        if (depthFormat == DXGI_FORMAT_UNKNOWN || motionFormat == DXGI_FORMAT_UNKNOWN)
+        {
+            // Strategy B is deliberately recoverable. The native guides remain untouched, and a
+            // later retry can succeed after a strategy change or on a device with the required UAV
+            // support. Do not mark the whole NR session unavailable.
+            if (!restoreGuides())
+                LOG_WARN("DLSS-NR guide upscale format check could not restore all guide resource states");
+            FinishColor(false);
+            RestorePreOriginal();
+            restoreEncodedSurfaces();
+            LOG_WARN("DLSS-NR post-SR guide upscale skipped: canonical typed UAV format unavailable");
+            device->Release();
+            return;
+        }
 
         DlssNrGuideUpscaleConstants depthConstants {};
         depthConstants.SourceWidth = static_cast<uint32_t>(depthSourceDesc.Width);
@@ -4723,11 +4772,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         motionConstants.SourceActiveWidth = motionWidth;
         motionConstants.SourceActiveHeight = motionHeight;
 
-        const bool depthOk = runGuideUpscale(g_nr.depthUpscaled, depthFormat, depthConstants,
+        const bool depthOk = runGuideUpscale(g_nr.depthUpscaled, depthIn, depthFormat, depthConstants,
                                              _guideDepthPipelineState,
                                              guideUpscaleDepthUav, guideUpscaleDepthReadable);
         const bool motionOk = depthOk &&
-            runGuideUpscale(g_nr.motionUpscaled, motionFormat, motionConstants,
+            runGuideUpscale(g_nr.motionUpscaled, motionIn, motionFormat, motionConstants,
                             _guideMotionPipelineState, guideUpscaleMotionUav,
                             guideUpscaleMotionReadable);
 
