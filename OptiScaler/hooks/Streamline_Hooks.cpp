@@ -132,7 +132,7 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
             localFeaturesToLoad.push_back(sl::kFeatureReflex);
 
         localPref.featuresToLoad = localFeaturesToLoad.data();
-        localPref.numFeaturesToLoad = localFeaturesToLoad.size();
+        localPref.numFeaturesToLoad = static_cast<uint32_t>(localFeaturesToLoad.size());
 
         return o_slInit(localPref, sdkVersion);
     }
@@ -142,7 +142,7 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
         std::erase(localFeaturesToLoad, sl::kFeatureDLSS_G);
 
         localPref.featuresToLoad = localFeaturesToLoad.data();
-        localPref.numFeaturesToLoad = localFeaturesToLoad.size();
+        localPref.numFeaturesToLoad = static_cast<uint32_t>(localFeaturesToLoad.size());
 
         // return so that localFeaturesToLoad is valid
         return o_slInit(localPref, sdkVersion);

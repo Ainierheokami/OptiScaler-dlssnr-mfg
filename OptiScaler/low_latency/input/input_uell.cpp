@@ -1,6 +1,17 @@
 #include "pch.h"
 #include "input_uell.h"
 
+namespace
+{
+std::optional<uint32_t> ToLowLatencyFrameId(int64_t frameId)
+{
+    if (frameId < 0 || static_cast<uint64_t>(frameId) > std::numeric_limits<uint32_t>::max())
+        return std::nullopt;
+
+    return static_cast<uint32_t>(frameId);
+}
+} // namespace
+
 void InputUeLowLatency::init()
 {
     if (inited)
@@ -41,7 +52,7 @@ void InputUeLowLatency::tickStart(int64_t frameId, float DeltaSeconds, bool bIdl
     if (!inited)
         InputUeLowLatency::init();
 
-    auto result = InputCommon::sleep(inputContext, device, frameId);
+    auto result = InputCommon::sleep(inputContext, device, ToLowLatencyFrameId(frameId));
 
     if (result == InputResult::UsingDifferentInput)
         return;
