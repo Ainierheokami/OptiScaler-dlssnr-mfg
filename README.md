@@ -58,8 +58,8 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-014`**. Future delivered integration
-milestones increment this namespace (`heokami-014`, `heokami-015`, ...); upstream
+The current integration package is **`heokami-016`**. Future delivered integration
+milestones increment this namespace (`heokami-014`, `heokami-015`, `heokami-016`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
