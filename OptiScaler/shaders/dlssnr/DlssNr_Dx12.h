@@ -50,12 +50,14 @@ class DlssNr_Dx12 : public Shader_Dx12, public DlssNr_Common
 
     struct DescriptorSlot
     {
-        ID3D12CommandList* producer = nullptr;
+        ID3D12CommandList* producer = nullptr; // identity only; never dereferenced
+        Microsoft::WRL::ComPtr<ID3D12CommandList> producerReference;
         Microsoft::WRL::ComPtr<ID3D12Fence> fence;
         UINT64 nextSignalValue = 0;
         UINT64 pendingSignalValue = 0;
         bool recorded = false;
         bool submitted = false;
+        bool quarantined = false;
     };
 
     DescriptorSlot _descriptorSlots[DLSSNR_NUM_OF_HEAPS];

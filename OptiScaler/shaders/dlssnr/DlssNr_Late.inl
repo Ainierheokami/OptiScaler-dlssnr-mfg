@@ -9,6 +9,7 @@ struct Slot
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> commands;
     ID3D12CommandList* producer = nullptr; // identity only; never dereferenced
+    ComPtr<ID3D12CommandList> producerReference;
     DlssNrFrameInfo frame {};
     uint64_t ready = 0, done = 0, serial = 0;
     bool pending = false, submitted = false, residualOnly = false, sceneLinear = true;
@@ -105,9 +106,8 @@ Slot* Acquire(ID3D12GraphicsCommandList* cmd)
 
 void Arm(Slot& slot, ID3D12GraphicsCommandList* cmd)
 {
-    slot.producer = cmd;
-    ID3D12GraphicsCommandList* real = nullptr;
-    if (Util::CheckForRealObject(__FUNCTION__, cmd, (IUnknown**) &real)) slot.producer = real;
+    slot.producerReference = cmd;
+    slot.producer = DlssNrCommandListIdentity(cmd);
     slot.serial = ++serial;
     slot.ready = slot.done + 1;
     slot.done = slot.ready;
@@ -197,12 +197,15 @@ void FinishedPictureResetCommandList(ID3D12CommandList* cmd)
     std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
     if (g_gpuTime) g_gpuTime->ResetRecording(cmd);
     if (g_ngxTime) g_ngxTime->ResetRecording(cmd);
+    RetiredNrReset(cmd);
     if (g_compose) g_compose->DescriptorSlotsReset(cmd);
     if (!Late::tracking.load()) return;
     for (auto& slot : Late::slots)
-        if (slot.pending && !slot.submitted && slot.producer == cmd)
+        if (slot.pending && !slot.submitted && DlssNrCommandListsMatch(cmd, slot.producer))
         {
             slot.pending = false;
+            slot.producer = nullptr;
+            slot.producerReference.Reset();
             slot.done = slot.ready - 1; // discarded recording: no GPU signal was promised
             Late::reset = true;
         }
@@ -243,7 +246,7 @@ void FinishedPictureSubmitted(ID3D12CommandQueue* queue, UINT count, ID3D12Comma
     for (auto& slot : Late::slots)
         if (slot.pending && !slot.submitted)
             for (UINT i = 0; i < count; ++i)
-                if (lists[i] == slot.producer)
+                if (DlssNrCommandListsMatch(lists[i], slot.producer))
                 {
                     // Signal after ExecuteCommandLists, never when merely recording the copy.
                     slot.submitted = true;

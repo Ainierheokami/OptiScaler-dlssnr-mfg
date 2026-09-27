@@ -43,6 +43,29 @@
 
 namespace
 {
+// Streamline may expose a proxy command list while the queue hook receives the underlying
+// command list. All lifetime tracking must compare the same identity on both sides. The helper
+// intentionally returns an identity-only pointer; callers that need lifetime ownership retain
+// the original command-list reference separately.
+ID3D12CommandList* DlssNrCommandListIdentity(ID3D12CommandList* commandList)
+{
+    if (commandList == nullptr)
+        return nullptr;
+
+    ID3D12GraphicsCommandList* realCommand = nullptr;
+    if (Util::CheckForRealObject("DlssNrCommandListIdentity", commandList,
+                                 reinterpret_cast<IUnknown**>(&realCommand)))
+        return realCommand;
+
+    return commandList;
+}
+
+bool DlssNrCommandListsMatch(ID3D12CommandList* left, ID3D12CommandList* right)
+{
+    return left != nullptr && right != nullptr &&
+           DlssNrCommandListIdentity(left) == DlssNrCommandListIdentity(right);
+}
+
 const char* DlssNrGuideModeName(DlssNrPostSrGuideMode mode)
 {
     switch (mode)
@@ -1067,21 +1090,28 @@ struct NrRetired
     void* feature = nullptr;
     PFN_NrRelease release = nullptr;
     ID3D12Resource* resource = nullptr;
-    ID3D12CommandList* producer = nullptr;
+    ID3D12CommandList* producer = nullptr; // identity only; never dereferenced
+    Microsoft::WRL::ComPtr<ID3D12CommandList> producerReference;
     Microsoft::WRL::ComPtr<ID3D12Fence> fence;
     bool submitted = false;
-    int framesLeft = 32;
+    bool quarantined = false;
+    bool discarded = false;
 };
 
 std::array<std::vector<NrRetired>, 4> g_nrRetired;
 Microsoft::WRL::ComPtr<ID3D12Device> g_nrRetirementDevice;
 ID3D12CommandList* g_nrRetirementProducer = nullptr;
+Microsoft::WRL::ComPtr<ID3D12CommandList> g_nrRetirementProducerReference;
 
 void PrepareNrRetirement(ID3D12CommandList* producer)
 {
-    g_nrRetirementProducer = producer;
+    g_nrRetirementProducerReference.Reset();
+    g_nrRetirementProducer = nullptr;
     if (producer == nullptr)
         return;
+
+    g_nrRetirementProducerReference = producer;
+    g_nrRetirementProducer = DlssNrCommandListIdentity(producer);
 
     Microsoft::WRL::ComPtr<ID3D12Device> device;
     if (FAILED(producer->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr)
@@ -1106,7 +1136,7 @@ Microsoft::WRL::ComPtr<ID3D12Fence> CreateNrRetirementFence(ID3D12Resource* reso
     Microsoft::WRL::ComPtr<ID3D12Fence> fence;
     if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
     {
-        LOG_WARN("DLSS-NR could not create a retirement fence; using the frame-delay fallback");
+        LOG_WARN("DLSS-NR could not create a retirement fence; quarantining the retired object");
         return {};
     }
 
@@ -1133,7 +1163,9 @@ void ParkNrFeature(void*& feature)
     r.feature = feature;
     r.release = g_nr.release;
     r.producer = g_nrRetirementProducer;
+    r.producerReference = g_nrRetirementProducerReference;
     r.fence = CreateNrRetirementFence();
+    r.quarantined = r.fence == nullptr;
     feature = nullptr;
     ActiveNrRetired().push_back(r);
 }
@@ -1146,7 +1178,9 @@ void ParkNrResource(ID3D12Resource*& res)
     NrRetired r;
     r.resource = res;
     r.producer = g_nrRetirementProducer;
+    r.producerReference = g_nrRetirementProducerReference;
     r.fence = CreateNrRetirementFence(res);
+    r.quarantined = r.fence == nullptr;
     res = nullptr;
     ActiveNrRetired().push_back(r);
 }
@@ -1158,9 +1192,14 @@ void TickNrRetired()
         for (size_t i = 0; i < retired.size();)
         {
             auto& item = retired[i];
-            const bool fenceComplete = item.submitted && item.fence != nullptr &&
+            const bool fenceComplete = item.submitted && !item.quarantined && item.fence != nullptr &&
+                                        item.fence->GetCompletedValue() != UINT64_MAX &&
                                         item.fence->GetCompletedValue() >= 1;
-            if (!fenceComplete && (item.submitted || --item.framesLeft > 0))
+            // A frame-count fallback is not a GPU lifetime guarantee. If submission identity or
+            // fence signaling fails, keep the object quarantined instead of freeing a resource
+            // that the GPU may still reference. A reset hook marks never-submitted recordings as
+            // discarded, which is the only safe early-release path.
+            if (!item.discarded && !fenceComplete)
             {
                 ++i;
                 continue;
@@ -1175,6 +1214,24 @@ void TickNrRetired()
             retired.erase(retired.begin() + i);
         }
     }
+}
+
+void RetiredNrReset(ID3D12CommandList* commandList)
+{
+    if (commandList == nullptr)
+        return;
+
+    for (auto& retired : g_nrRetired)
+        for (auto& item : retired)
+            if (!item.submitted && !item.discarded &&
+                DlssNrCommandListsMatch(item.producer, commandList))
+            {
+                // The command list was reset before submission, so its recorded GPU work was
+                // discarded. It is safe to release the retired object on the next tick.
+                item.discarded = true;
+                item.producer = nullptr;
+                item.producerReference.Reset();
+            }
 }
 
 void RetiredNrSubmitted(ID3D12CommandQueue* queue, UINT count,
@@ -1193,7 +1250,7 @@ void RetiredNrSubmitted(ID3D12CommandQueue* queue, UINT count,
             bool found = false;
             for (UINT i = 0; i < count; ++i)
             {
-                if (lists[i] == item.producer)
+                if (DlssNrCommandListsMatch(lists[i], item.producer))
                 {
                     found = true;
                     break;
@@ -1210,6 +1267,7 @@ void RetiredNrSubmitted(ID3D12CommandQueue* queue, UINT count,
             {
                 // The command list did execute, but without a fence it is never safe to release the
                 // object. Keep it quarantined rather than falling back to a time-based release.
+                item.quarantined = true;
                 item.fence.Reset();
                 LOG_ERROR("DLSS-NR retirement fence signal failed; quarantining the retired object");
             }
@@ -2691,10 +2749,7 @@ bool DlssNr_Dx12::AcquireDescriptorSlot(ID3D12CommandList* producer, uint32_t& s
 
     // Streamline can wrap command lists. Submission/reset hooks see the real object, so store the
     // same identity here rather than leaving a recording permanently pinned to the proxy pointer.
-    ID3D12CommandList* producerIdentity = producer;
-    ID3D12GraphicsCommandList* realProducer = nullptr;
-    if (Util::CheckForRealObject(__FUNCTION__, producer, (IUnknown**) &realProducer))
-        producerIdentity = realProducer;
+    const auto producerIdentity = DlssNrCommandListIdentity(producer);
 
     for (uint32_t offset = 0; offset < DLSSNR_NUM_OF_HEAPS; ++offset)
     {
@@ -2704,12 +2759,15 @@ bool DlssNr_Dx12::AcquireDescriptorSlot(ID3D12CommandList* producer, uint32_t& s
         if (state.recorded && state.submitted)
         {
             const UINT64 completed = state.fence != nullptr ? state.fence->GetCompletedValue() : 0;
-            if (state.fence != nullptr && completed != UINT64_MAX && completed >= state.pendingSignalValue)
+            if (!state.quarantined && state.fence != nullptr && state.pendingSignalValue != 0 &&
+                completed != UINT64_MAX && completed >= state.pendingSignalValue)
             {
                 state.producer = nullptr;
+                state.producerReference.Reset();
                 state.pendingSignalValue = 0;
                 state.recorded = false;
                 state.submitted = false;
+                state.quarantined = false;
             }
         }
 
@@ -2725,10 +2783,12 @@ bool DlssNr_Dx12::AcquireDescriptorSlot(ID3D12CommandList* producer, uint32_t& s
             continue;
         }
 
+        state.producerReference = producer;
         state.producer = producerIdentity;
         state.pendingSignalValue = 0;
         state.recorded = true;
         state.submitted = false;
+        state.quarantined = false;
         slot = candidate;
         _heapIndex = (candidate + 1) % DLSSNR_NUM_OF_HEAPS;
         return true;
@@ -2751,8 +2811,10 @@ void DlssNr_Dx12::ReleaseDescriptorSlot(uint32_t slot)
         return;
 
     state.producer = nullptr;
+    state.producerReference.Reset();
     state.pendingSignalValue = 0;
     state.recorded = false;
+    state.quarantined = false;
 }
 
 void DlssNr_Dx12::DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count,
@@ -2769,7 +2831,7 @@ void DlssNr_Dx12::DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count
         bool found = false;
         for (UINT i = 0; i < count; ++i)
         {
-            if (lists[i] == state.producer)
+            if (DlssNrCommandListsMatch(lists[i], state.producer))
             {
                 found = true;
                 break;
@@ -2785,6 +2847,7 @@ void DlssNr_Dx12::DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count
         state.submitted = true;
         if (state.fence == nullptr)
         {
+            state.quarantined = true;
             LOG_ERROR("[{0}] DLSS-NR descriptor slot has no retirement fence; quarantining slot",
                       _name);
             continue;
@@ -2794,6 +2857,7 @@ void DlssNr_Dx12::DescriptorSlotsSubmitted(ID3D12CommandQueue* queue, UINT count
         state.pendingSignalValue = signalValue;
         if (FAILED(queue->Signal(state.fence.Get(), signalValue)))
         {
+            state.quarantined = true;
             LOG_ERROR("[{0}] DLSS-NR descriptor slot fence signal failed; quarantining slot",
                       _name);
         }
@@ -2805,19 +2869,16 @@ void DlssNr_Dx12::DescriptorSlotsReset(ID3D12CommandList* commandList)
     if (commandList == nullptr)
         return;
 
-    ID3D12CommandList* commandIdentity = commandList;
-    ID3D12GraphicsCommandList* realCommand = nullptr;
-    if (Util::CheckForRealObject(__FUNCTION__, commandList, (IUnknown**) &realCommand))
-        commandIdentity = realCommand;
-
     for (auto& state : _descriptorSlots)
     {
-        if (!state.recorded || state.submitted || state.producer != commandIdentity)
+        if (!state.recorded || state.submitted || !DlssNrCommandListsMatch(commandList, state.producer))
             continue;
 
         state.producer = nullptr;
+        state.producerReference.Reset();
         state.pendingSignalValue = 0;
         state.recorded = false;
+        state.quarantined = false;
     }
 }
 
