@@ -81,6 +81,20 @@ struct NrEpochSchedule
     bool deferredCreate = false;
 };
 
+// A context that cannot safely run on the current seam must not keep the other isolated context
+// waiting for a feature that will never be created. Keep this scheduler predicate independent of
+// D3D12 state so the deadlock regression is testable without loading the game runtime.
+inline bool ShouldBlockNrContextEvaluation(bool failed, bool unavailable, bool hasFeature,
+                                           bool featurePendingSubmission,
+                                           unsigned long long featureCreateEpoch,
+                                           unsigned long long epoch)
+{
+    if (failed || unavailable)
+        return false;
+
+    return !hasFeature || (featurePendingSubmission && featureCreateEpoch == epoch);
+}
+
 inline void ObserveNrEpoch(NrEpochSchedule& schedule, unsigned long long epoch)
 {
     if (!schedule.valid || schedule.epoch != epoch)

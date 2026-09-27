@@ -510,6 +510,9 @@ struct NrState
     // Once something fails there is no recovering it mid-session, and retrying every frame turns a
     // failure into a crash. It stays off and says why.
     bool failed = false;
+    // Some pipeline seams can be safely skipped when the game's resource contract is incompatible
+    // with the model. Unlike a model failure, that must not block another isolated context forever.
+    bool unavailable = false;
     const char* reason = "";
 };
 
@@ -588,15 +591,14 @@ bool PipelineUsesNrContext(const DlssNr::PipelineLayout& layout,
 
 bool ContextBlocksEvaluation(const NrState& state, unsigned long long epoch)
 {
-    if (state.failed)
-        return false;
-
     // A context with no feature has not had its first CreateFeature recorded yet. A feature created
     // in this same submission is just as unsafe to run alongside another context's evaluate: the
     // bridge records creation work on the game's command list and the list must be submitted before
-    // any other NR work is appended.
-    return state.feature == nullptr ||
-           (state.featurePendingSubmission && state.featureCreateEpoch == epoch);
+    // any other NR work is appended. A seam marked unavailable is a deliberate safe skip, not a
+    // feature creation that another context needs to wait for.
+    return DlssNr::ShouldBlockNrContextEvaluation(
+        state.failed, state.unavailable, state.feature != nullptr, state.featurePendingSubmission,
+        state.featureCreateEpoch, epoch);
 }
 
 bool AnotherNrContextBlocksEvaluation(const DlssNr::PipelineLayout& layout,
@@ -5223,6 +5225,7 @@ void RetryAfterFailure()
     for (NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
     {
         state->failed = false;
+        state->unavailable = false;
         state->reason = "";
         state->reset = true;
         state->wroteTarget = false;
@@ -5756,6 +5759,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         const auto depthDesc = depth->GetDesc();
         if (targetDesc.Width != depthDesc.Width || targetDesc.Height != depthDesc.Height)
         {
+            g_nr.unavailable = true;
             static bool warnedResolutionMismatch = false;
             if (!warnedResolutionMismatch)
             {

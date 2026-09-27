@@ -109,6 +109,17 @@ int main()
     Check(!CanClaimNrFeatureCreate(claim, 0, 43, PipelineRuntimeContext::Shared),
           "an invalid command-list identity is rejected");
 
+    Check(ShouldBlockNrContextEvaluation(false, false, false, false, 0, 50),
+          "a healthy context without a feature still blocks evaluation ordering");
+    Check(!ShouldBlockNrContextEvaluation(false, true, false, false, 0, 50),
+          "an unavailable isolated context does not block its peer forever");
+    Check(!ShouldBlockNrContextEvaluation(true, false, false, false, 0, 50),
+          "a failed context does not block its peer");
+    Check(ShouldBlockNrContextEvaluation(false, false, true, true, 50, 50),
+          "a feature created in the current epoch still blocks evaluation");
+    Check(!ShouldBlockNrContextEvaluation(false, false, true, true, 49, 50),
+          "a feature created in an earlier epoch is ready for evaluation");
+
     NrEpochSchedule schedule;
     MarkNrEvaluationStarted(schedule, 100);
     Check(NrEpochEvaluationStarted(schedule, 100),
