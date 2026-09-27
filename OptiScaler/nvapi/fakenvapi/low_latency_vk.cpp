@@ -8,12 +8,6 @@
 #include "config.h"
 #include "low_latency/input/input_common.h"
 
-#include <mutex>
-
-namespace
-{
-std::mutex vk_frame_reports_mutex {};
-}
 
 // private
 bool LowLatency::update_low_latency_tech(HANDLE vkDevice)
@@ -75,7 +69,7 @@ void LowLatency::get_latency_result(NV_VULKAN_LATENCY_RESULT_PARAMS* pGetLatency
         return;
     }
 
-    std::lock_guard reportLock(vk_frame_reports_mutex);
+    std::lock_guard reportLock(frame_reports_mutex);
 
     std::memset(pGetLatencyParams->frameReport, 0, sizeof(pGetLatencyParams->frameReport));
 
@@ -120,7 +114,7 @@ void LowLatency::add_marker_to_report(NV_VULKAN_LATENCY_MARKER_PARAMS* pSetLaten
     auto current_timestamp = get_timestamp() / 1000;
     FrameReport reportForMenu {};
     {
-        std::lock_guard reportLock(vk_frame_reports_mutex);
+        std::lock_guard reportLock(frame_reports_mutex);
         static auto last_sim_start = current_timestamp;
         static auto _2nd_last_sim_start = current_timestamp;
         auto current_report = &frame_reports[pSetLatencyMarkerParams->frameID % FRAME_REPORTS_BUFFER_SIZE];

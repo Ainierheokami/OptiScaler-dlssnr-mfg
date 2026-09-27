@@ -7,12 +7,14 @@
 
 #include "low_latency/ll_util.h"
 #include <optional>
+#include <mutex>
 
 class LowLatency
 {
   private:
     std::atomic<std::shared_ptr<LowLatencyTech>> currently_active_tech;
     FrameReport frame_reports[FRAME_REPORTS_BUFFER_SIZE] {};
+    std::mutex frame_reports_mutex {};
     std::optional<bool> forced_fg;
     bool fg;
     uint32_t delay_deinit = 0;

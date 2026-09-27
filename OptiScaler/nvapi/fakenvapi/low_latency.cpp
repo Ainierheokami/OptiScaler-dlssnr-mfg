@@ -42,7 +42,10 @@ bool LowLatency::deinit_current_tech()
 
         old_tech->deinit();
 
-        std::memset(frame_reports, 0, sizeof(frame_reports));
+        {
+            std::lock_guard reportLock(frame_reports_mutex);
+            std::memset(frame_reports, 0, sizeof(frame_reports));
+        }
 
         return true;
     }
