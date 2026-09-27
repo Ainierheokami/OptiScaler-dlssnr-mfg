@@ -38,8 +38,10 @@
   <PropertyGroup>
     <TargetName>nvngx.dll_dlssnr</TargetName>
     <TargetExt>.dll</TargetExt>
-    <OutDir>$(SolutionDir)x64\$(Configuration)\a\</OutDir>
-    <IntDir>$(SolutionDir)x64\$(Configuration)\dlssnr_forwarder\</IntDir>
+    <!-- Always use the repository-level staging directory, even when this project is built standalone. -->
+    <RepositoryRoot>$(MSBuildThisFileDirectory)..\..\..\</RepositoryRoot>
+    <OutDir>$(RepositoryRoot)x64\$(Configuration)\a\</OutDir>
+    <IntDir>$(RepositoryRoot)x64\$(Configuration)\dlssnr_forwarder\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

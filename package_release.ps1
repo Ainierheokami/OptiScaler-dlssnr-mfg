@@ -99,18 +99,9 @@ $runtimeLicenses = @(
     "reflex.license.txt"
 )
 
-# The forwarder is taken from its own build output, not from the shared folder. The solution build
-# does not reliably rebuild it, and a stale one here would ship silently.
-#
-# A fresh checkout has no per-project output directory until that project has been built on its own,
-# so fall back to the shared folder rather than failing. The export check below is what actually
-# guards against a stale one, and it runs either way.
-$forwarder = "$root\OptiScaler\dlssnr\forwarder\x64\Release\a\nvngx.dll_dlssnr.dll"
-
-if (-not (Test-Path $forwarder)) {
-    $forwarder = "$root\x64\Release\a\nvngx.dll_dlssnr.dll"
-    Write-Host "forwarder: using the shared build output ($forwarder)"
-}
+# Both the standalone forwarder project and the solution write to the same repository-level
+# staging directory. This prevents an older per-project copy from being packaged accidentally.
+$forwarder = "$root\x64\Release\a\nvngx.dll_dlssnr.dll"
 
 if (-not (Test-Path -LiteralPath $forwarder)) { throw "DLSS-NR forwarder was not found: $forwarder" }
 
