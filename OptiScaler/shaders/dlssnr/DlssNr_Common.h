@@ -292,6 +292,28 @@ struct alignas(256) DlssNrConstants
 };
 static_assert(sizeof(DlssNrConstants) == 256);
 
+// Constants shared by the explicit post-SR guide resampling passes. The shader only consumes the
+// first fields that apply to its guide type, but keeping the block 256-byte aligned lets it reuse the
+// existing DLSS-NR descriptor/root-signature path without introducing a second constant-buffer ABI.
+struct alignas(256) DlssNrGuideUpscaleConstants
+{
+    uint32_t SourceWidth = 0;
+    uint32_t SourceHeight = 0;
+    uint32_t SourceBaseX = 0;
+    uint32_t SourceBaseY = 0;
+
+    uint32_t SourceActiveWidth = 0;
+    uint32_t SourceActiveHeight = 0;
+    uint32_t TargetWidth = 0;
+    uint32_t TargetHeight = 0;
+
+    float MotionScaleX = 1.0f;
+    float MotionScaleY = 1.0f;
+    uint32_t DepthInverted = 0;
+    uint32_t Reserved = 0;
+};
+static_assert(sizeof(DlssNrGuideUpscaleConstants) == 256);
+
 // Local mode numbering for dlssnr_residual.hlsl (a separate blob / PSO from the DlssNrMode shader).
 enum DlssNrResidualMode : uint32_t
 {

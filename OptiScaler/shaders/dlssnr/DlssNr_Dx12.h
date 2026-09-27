@@ -65,6 +65,16 @@ class DlssNr_Dx12 : public Shader_Dx12, public DlssNr_Common
     ID3D12PipelineState* _residualPipelineState = nullptr;
     ID3D12PipelineState* _finishedColorPipelineState = nullptr;
 
+    // Explicit post-SR guide resampling (strategy B). These PSOs use the same descriptor heap and
+    // root signature as the composition shader, but keep depth and motion in separate typed UAVs.
+    ID3D12PipelineState* _guideDepthPipelineState = nullptr;
+    ID3D12PipelineState* _guideMotionPipelineState = nullptr;
+
+    bool DispatchGuidePass(ID3D12GraphicsCommandList* InCmdList,
+                           const DlssNrGuideUpscaleConstants& InConstants,
+                           ID3D12Resource* InSource, ID3D12Resource* OutTarget,
+                           ID3D12PipelineState* pipeline);
+
   public:
     DlssNr_Dx12(std::string InName, ID3D12Device* InDevice);
     ~DlssNr_Dx12();
