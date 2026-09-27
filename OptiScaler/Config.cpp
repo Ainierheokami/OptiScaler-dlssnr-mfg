@@ -361,9 +361,8 @@ bool Config::Reload(std::filesystem::path iniPath)
             if (auto placement = readEnum<DlssNrStagePlacement>("DlssNr", "FGPlacement"))
                 DlssNrFgPlacement.set_from_config(*placement);
 
-            // Missing or invalid values intentionally use explicit guide upscaling. Native remains
-            // available as an explicit strict fallback, but it skips NR2 when the game's post-SR
-            // guide allocation is smaller than the SR output.
+            // Missing or invalid values use Auto. Explicit numeric values 0/1/2 remain compatible
+            // with existing profiles; the string spellings are accepted for hand-edited INIs.
             if (auto guideMode = readEnum<DlssNrPostSrGuideMode>("DlssNr", "PostSrGuideMode"))
                 DlssNrPostSrGuideModeSetting.set_from_config(*guideMode);
 
@@ -1384,11 +1383,18 @@ bool Config::SaveIni()
                      GetIntValue(std::optional<uint32_t> { (uint32_t) savedSrPlacement }).c_str());
         ini.SetValue("DlssNr", "FGPlacement",
                      GetIntValue(Instance()->DlssNrFgPlacement.value_for_config()).c_str());
-        ini.SetValue("DlssNr", "PostSrGuideMode",
-                     GetIntValue(std::optional<uint32_t> {
-                         static_cast<uint32_t>(Instance()->DlssNrPostSrGuideModeSetting.value_for_config_or(
-                             DlssNrPostSrGuideMode::Upscale))
-                     }).c_str());
+        const auto savedGuideMode = Instance()->DlssNrPostSrGuideModeSetting.value_for_config_or(
+            DlssNrPostSrGuideMode::Auto);
+        const char* savedGuideModeName = "auto";
+        switch (savedGuideMode)
+        {
+        case DlssNrPostSrGuideMode::Native: savedGuideModeName = "native"; break;
+        case DlssNrPostSrGuideMode::Upscale: savedGuideModeName = "upscale"; break;
+        case DlssNrPostSrGuideMode::LowResolution: savedGuideModeName = "low-resolution"; break;
+        case DlssNrPostSrGuideMode::Auto:
+        default: savedGuideModeName = "auto"; break;
+        }
+        ini.SetValue("DlssNr", "PostSrGuideMode", savedGuideModeName);
         ini.SetValue("DlssNr", "Pipeline",
                      Instance()->DlssNrPipeline.value_for_config_or("SR,NR1,FG").c_str());
         // Keep the old keys in sync for profiles and tools that still understand only the legacy names.
@@ -2251,16 +2257,37 @@ template <typename Enum> std::optional<Enum> Config::readEnum(std::string sectio
 {
     static_assert(std::is_enum_v<Enum>, "Enum type required");
 
-    auto value = readUInt(section, key);
-    if (!value.has_value())
+    if constexpr (std::is_same_v<Enum, DlssNrPostSrGuideMode>)
+    {
+        // readString intentionally treats the literal "auto" as an unset optional. For this enum
+        // that is a real value, so map an absent/auto string to the new default explicitly.
+        const auto text = readString(section, key, true);
+        if (!text.has_value())
+            return DlssNrPostSrGuideMode::Auto;
+
+        if (*text == "native" || *text == "a" || *text == "0")
+            return DlssNrPostSrGuideMode::Native;
+        if (*text == "upscale" || *text == "b" || *text == "1")
+            return DlssNrPostSrGuideMode::Upscale;
+        if (*text == "low-resolution" || *text == "lowres" || *text == "c" || *text == "2")
+            return DlssNrPostSrGuideMode::LowResolution;
+        if (*text == "auto" || *text == "3")
+            return DlssNrPostSrGuideMode::Auto;
         return std::nullopt;
+    }
+    else
+    {
+        auto value = readUInt(section, key);
+        if (!value.has_value())
+            return std::nullopt;
 
-    using Underlying = std::underlying_type_t<Enum>;
+        using Underlying = std::underlying_type_t<Enum>;
 
-    if (*value < static_cast<Underlying>(Enum::Count))
-        return static_cast<Enum>(*value);
+        if (*value < static_cast<Underlying>(Enum::Count))
+            return static_cast<Enum>(*value);
 
-    return std::nullopt;
+        return std::nullopt;
+    }
 }
 
 Config* Config::Instance()

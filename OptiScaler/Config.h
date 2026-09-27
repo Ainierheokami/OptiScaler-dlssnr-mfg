@@ -236,17 +236,16 @@ enum class DlssNrStagePlacement : uint32_t
 };
 
 // How the post-SR NR stage obtains guides when the game's guide allocation is smaller than
-// the upscaler output. Upscale is the recommended default because it preserves the post-SR
-// NR stage when the game reports render-resolution guides. Native remains a strict compatibility
-// fallback that never reinterprets a guide at a different spatial resolution. Upscale records an
-// explicit guide-resampling pass before NR2. LowResolution keeps the game's guide allocation
-// and relies on the model/API contract to map it; it is intentionally opt-in because not every
-// model accepts low-resolution depth.
+// the upscaler output. Auto is the default and probes the available paths in B -> C -> A order.
+// Upscale records an explicit guide-resampling pass before NR2. LowResolution keeps the game's
+// guide allocation and relies on the model/API contract to map it. Native remains a strict
+// compatibility fallback that never reinterprets a guide at a different spatial resolution.
 enum class DlssNrPostSrGuideMode : uint32_t
 {
     Native = 0,
     Upscale = 1,
     LowResolution = 2,
+    Auto = 3,
     Count
 };
 
@@ -310,10 +309,9 @@ class Config
     CustomOptional<std::string> DlssNrPipeline { "SR,NR1,FG" };
     CustomOptional<DlssNrStagePlacement> DlssNrSrPlacement { DlssNrStagePlacement::After };
     CustomOptional<DlssNrStagePlacement> DlssNrFgPlacement { DlssNrStagePlacement::Before };
-    // Post-SR guide strategy. Explicit upscaling is the recommended default because it preserves
-    // NR2 when a game exposes post-SR guides at render resolution. Native remains available as a
-    // strict compatibility fallback for games whose guide contract must not be resampled.
-    CustomOptional<DlssNrPostSrGuideMode> DlssNrPostSrGuideModeSetting { DlssNrPostSrGuideMode::Upscale };
+    // Post-SR guide strategy. Auto probes B -> C -> A and is the default; the three explicit modes
+    // remain available for compatibility testing and user-selected tuning.
+    CustomOptional<DlssNrPostSrGuideMode> DlssNrPostSrGuideModeSetting { DlssNrPostSrGuideMode::Auto };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
     // Legacy alias for DlssNrSrPlacement. It remains readable/writable for old profiles.
     CustomOptional<bool> DlssNrRunBeforeSr { false };

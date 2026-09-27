@@ -73,6 +73,7 @@ const char* DlssNrGuideModeName(DlssNrPostSrGuideMode mode)
     case DlssNrPostSrGuideMode::Native: return "native";
     case DlssNrPostSrGuideMode::Upscale: return "upscale";
     case DlssNrPostSrGuideMode::LowResolution: return "low-resolution";
+    case DlssNrPostSrGuideMode::Auto: return "auto";
     default: return "unknown";
     }
 }
@@ -80,7 +81,7 @@ const char* DlssNrGuideModeName(DlssNrPostSrGuideMode mode)
 DlssNrPostSrGuideMode ConfiguredDlssNrGuideMode(const Config& cfg)
 {
     const auto mode = cfg.DlssNrPostSrGuideModeSetting.value_or_default();
-    return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Upscale;
+    return mode < DlssNrPostSrGuideMode::Count ? mode : DlssNrPostSrGuideMode::Auto;
 }
 
 // NGX result codes, by name.
