@@ -4,6 +4,7 @@
 
 #include <low_latency/low_latency_tech/low_latency_tech.h>
 #include <Config.h>
+#include <mutex>
 
 enum class InputMarkerMode
 {
@@ -50,6 +51,7 @@ class InputCommon
     inline static std::mutex create_tech_mutex {};
 
     inline static FrameReport frame_reports[FRAME_REPORTS_BUFFER_SIZE] {};
+    inline static std::mutex frame_reports_mutex {};
     inline static std::atomic_uint64_t last_present_start_frame_id = 0;
     inline static std::atomic_uint32_t delay_deinit = 0;
     inline static std::array<SleepMode, static_cast<size_t>(LowLatencyInput::_)> sleep_mode_copies {};
@@ -81,6 +83,7 @@ class InputCommon
     get_latency(const InputContext& inputContext, IUnknown* pDev,
                 void* latency_params); // NV_LATENCY_RESULT_PARAMS* for reflex, xell_frame_report_t* for xell,
     static bool get_timing_data(TimingData& timingDataOut);
+    static void import_vulkan_frame_report(const FrameReport& report);
     static uint64_t get_last_present_start_frame_id() { return last_present_start_frame_id; };
     static flag_set<LowLatencyInput> get_avaliable_inputs() { return avaliableInputs; };
     static void get_currently_active(LowLatencyInput& activeInput, LowLatencyMode& activeOutput)

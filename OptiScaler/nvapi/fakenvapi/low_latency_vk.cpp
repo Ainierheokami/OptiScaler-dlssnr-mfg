@@ -6,6 +6,14 @@
 
 #include "log.h"
 #include "config.h"
+#include "low_latency/input/input_common.h"
+
+#include <mutex>
+
+namespace
+{
+std::mutex vk_frame_reports_mutex {};
+}
 
 // private
 bool LowLatency::update_low_latency_tech(HANDLE vkDevice)
@@ -67,28 +75,29 @@ void LowLatency::get_latency_result(NV_VULKAN_LATENCY_RESULT_PARAMS* pGetLatency
         return;
     }
 
-    // Assume no frame reports collected yet, report all zeros
-    if (frame_reports[FRAME_REPORTS_BUFFER_SIZE - 1].frameID == 0)
-    {
-        std::memset(pGetLatencyParams->frameReport, 0, sizeof(pGetLatencyParams->frameReport));
-        // spdlog::warn("GetLatency: Not enough data to report");
-        return;
-    }
+    std::lock_guard reportLock(vk_frame_reports_mutex);
 
-    // Sort frame reports, find the oldest
+    std::memset(pGetLatencyParams->frameReport, 0, sizeof(pGetLatencyParams->frameReport));
+
+    // Find the oldest valid report. The ring is not necessarily full yet.
     size_t minIdx = 0;
-    uint64_t minID = frame_reports[0].frameID;
-    for (size_t i = 1; i < FRAME_REPORTS_BUFFER_SIZE; i++)
+    uint64_t minID = UINT64_MAX;
+    bool hasReport = false;
+    for (size_t i = 0; i < FRAME_REPORTS_BUFFER_SIZE; i++)
     {
-        if (frame_reports[i].frameID < minID)
+        if (frame_reports[i].frameID != 0 && frame_reports[i].frameID < minID)
         {
             minID = frame_reports[i].frameID;
             minIdx = i;
+            hasReport = true;
         }
     }
 
+    if (!hasReport)
+        return;
+
     // Copy starting from older before wrapping around
-    size_t firstChunk = std::min<uint64_t>(NVAPI_BUFFER_SIZE, FRAME_REPORTS_BUFFER_SIZE - minIdx);
+    size_t firstChunk = std::min<size_t>(NVAPI_BUFFER_SIZE, FRAME_REPORTS_BUFFER_SIZE - minIdx);
     std::memcpy(pGetLatencyParams->frameReport, frame_reports + minIdx, firstChunk * sizeof(FrameReport));
 
     // Copy the rest after wrapping around
@@ -109,52 +118,60 @@ void LowLatency::get_latency_result(NV_VULKAN_LATENCY_RESULT_PARAMS* pGetLatency
 void LowLatency::add_marker_to_report(NV_VULKAN_LATENCY_MARKER_PARAMS* pSetLatencyMarkerParams)
 {
     auto current_timestamp = get_timestamp() / 1000;
-    static auto last_sim_start = current_timestamp;
-    static auto _2nd_last_sim_start = current_timestamp;
-    auto current_report = &frame_reports[pSetLatencyMarkerParams->frameID % FRAME_REPORTS_BUFFER_SIZE];
-
-    if (current_report->frameID != pSetLatencyMarkerParams->frameID)
+    FrameReport reportForMenu {};
     {
-        *current_report = FrameReport {};
+        std::lock_guard reportLock(vk_frame_reports_mutex);
+        static auto last_sim_start = current_timestamp;
+        static auto _2nd_last_sim_start = current_timestamp;
+        auto current_report = &frame_reports[pSetLatencyMarkerParams->frameID % FRAME_REPORTS_BUFFER_SIZE];
+
+        if (current_report->frameID != pSetLatencyMarkerParams->frameID)
+        {
+            *current_report = FrameReport {};
+        }
+
+        current_report->frameID = pSetLatencyMarkerParams->frameID;
+        current_report->gpuFrameTimeUs = (uint32_t) (last_sim_start - _2nd_last_sim_start);
+        current_report->gpuActiveRenderTimeUs = 100;
+        current_report->driverStartTime = current_timestamp;
+        current_report->driverEndTime = current_timestamp + 100;
+        current_report->gpuRenderStartTime = current_timestamp;
+        current_report->gpuRenderEndTime = current_timestamp + 100;
+        current_report->osRenderQueueStartTime = current_timestamp;
+        current_report->osRenderQueueEndTime = current_timestamp + 100;
+        switch (pSetLatencyMarkerParams->markerType)
+        {
+        case VULKAN_SIMULATION_START:
+            _2nd_last_sim_start = last_sim_start;
+            last_sim_start = get_timestamp() / 1000;
+            current_report->simStartTime = last_sim_start;
+            break;
+        case VULKAN_SIMULATION_END:
+            current_report->simEndTime = get_timestamp() / 1000;
+            break;
+        case VULKAN_RENDERSUBMIT_START:
+            current_report->renderSubmitStartTime = get_timestamp() / 1000;
+            break;
+        case VULKAN_RENDERSUBMIT_END:
+            current_report->renderSubmitEndTime = get_timestamp() / 1000;
+            break;
+        case VULKAN_PRESENT_START:
+            current_report->presentStartTime = get_timestamp() / 1000;
+            break;
+        case VULKAN_PRESENT_END:
+            current_report->presentEndTime = get_timestamp() / 1000;
+            break;
+        case VULKAN_INPUT_SAMPLE:
+            current_report->inputSampleTime = get_timestamp() / 1000;
+            break;
+        default:
+            break;
+        }
+
+        reportForMenu = *current_report;
     }
 
-    current_report->frameID = pSetLatencyMarkerParams->frameID;
-    current_report->gpuFrameTimeUs = (uint32_t) (last_sim_start - _2nd_last_sim_start);
-    current_report->gpuActiveRenderTimeUs = 100;
-    current_report->driverStartTime = current_timestamp;
-    current_report->driverEndTime = current_timestamp + 100;
-    current_report->gpuRenderStartTime = current_timestamp;
-    current_report->gpuRenderEndTime = current_timestamp + 100;
-    current_report->osRenderQueueStartTime = current_timestamp;
-    current_report->osRenderQueueEndTime = current_timestamp + 100;
-    switch (pSetLatencyMarkerParams->markerType)
-    {
-    case VULKAN_SIMULATION_START:
-        _2nd_last_sim_start = last_sim_start;
-        last_sim_start = get_timestamp() / 1000;
-        current_report->simStartTime = last_sim_start;
-        break;
-    case VULKAN_SIMULATION_END:
-        current_report->simEndTime = get_timestamp() / 1000;
-        break;
-    case VULKAN_RENDERSUBMIT_START:
-        current_report->renderSubmitStartTime = get_timestamp() / 1000;
-        break;
-    case VULKAN_RENDERSUBMIT_END:
-        current_report->renderSubmitEndTime = get_timestamp() / 1000;
-        break;
-    case VULKAN_PRESENT_START:
-        current_report->presentStartTime = get_timestamp() / 1000;
-        break;
-    case VULKAN_PRESENT_END:
-        current_report->presentEndTime = get_timestamp() / 1000;
-        break;
-    case VULKAN_INPUT_SAMPLE:
-        current_report->inputSampleTime = get_timestamp() / 1000;
-        break;
-    default:
-        break;
-    }
+    InputCommon::import_vulkan_frame_report(reportForMenu);
 }
 
 // public

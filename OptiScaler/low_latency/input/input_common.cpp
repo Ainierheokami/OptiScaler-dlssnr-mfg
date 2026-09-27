@@ -22,7 +22,10 @@ bool InputCommon::deinit_current_tech()
 
         old_tech->deinit();
 
-        std::memset(frame_reports, 0, sizeof(frame_reports));
+        {
+            std::lock_guard reportLock(frame_reports_mutex);
+            std::memset(frame_reports, 0, sizeof(frame_reports));
+        }
 
         return true;
     }
@@ -251,6 +254,7 @@ bool InputCommon::update_low_latency_tech(IUnknown* pDevice, std::optional<LowLa
 void InputCommon::add_marker_to_report(const MarkerParams& marker_params)
 {
     auto current_timestamp = get_timestamp() / 1000;
+    std::lock_guard reportLock(frame_reports_mutex);
     static auto last_sim_start = current_timestamp;
     static auto _2nd_last_sim_start = current_timestamp;
     auto current_report = &frame_reports[marker_params.frame_id % FRAME_REPORTS_BUFFER_SIZE];
@@ -297,6 +301,25 @@ void InputCommon::add_marker_to_report(const MarkerParams& marker_params)
     default:
         break;
     }
+}
+
+void InputCommon::import_vulkan_frame_report(const FrameReport& report)
+{
+    if (report.frameID == 0)
+        return;
+
+    std::lock_guard reportLock(frame_reports_mutex);
+    auto& currentReport = frame_reports[report.frameID % FRAME_REPORTS_BUFFER_SIZE];
+
+    // Markers for one frame arrive incrementally, but an older frame must not
+    // overwrite a newer report after the ring wraps or calls complete out of order.
+    if (currentReport.frameID != 0 && currentReport.frameID != report.frameID &&
+        report.frameID < currentReport.frameID)
+    {
+        return;
+    }
+
+    currentReport = report;
 }
 
 // public
@@ -480,6 +503,8 @@ InputResult InputCommon::get_latency(const InputContext& inputContext, IUnknown*
             return InputResult::InvalidParameter;
         }
 
+        std::lock_guard reportLock(frame_reports_mutex);
+
         // Assume no frame reports collected yet, report all zeros
         if (frame_reports[FRAME_REPORTS_BUFFER_SIZE - 1].frameID == 0)
         {
@@ -532,6 +557,7 @@ InputResult InputCommon::get_latency(const InputContext& inputContext, IUnknown*
 
         // Hopefully not too slow
         // XeLL doesn't seem to make any guarantees about ordering so no sort needed
+        std::lock_guard reportLock(frame_reports_mutex);
         for (auto i = 0; i < reportCount; i++)
         {
             auto& reportOut = reports[i];
@@ -555,7 +581,8 @@ InputResult InputCommon::get_latency(const InputContext& inputContext, IUnknown*
 }
 
 #define UPDATE_TIMING_ENTRY(name, type)                                                                                \
-    if (frameReport.name##EndTime >= frameReport.name##StartTime)                                                      \
+    if (frameReport.name##StartTime != 0 && frameReport.name##EndTime != 0 &&                                         \
+        frameReport.name##EndTime >= frameReport.name##StartTime)                                                      \
     {                                                                                                                  \
         double name##Pos = (double) (frameReport.name##StartTime - start) / rangeNs;                                   \
         double name##Length = (double) (frameReport.name##EndTime - frameReport.name##StartTime) / rangeNs;            \
@@ -568,12 +595,15 @@ InputResult InputCommon::get_latency(const InputContext& inputContext, IUnknown*
 
 bool InputCommon::get_timing_data(TimingData& timingDataOut)
 {
-    InputContext tempContext {};
+    timingDataOut = TimingData {};
+
     if (activeOutput == LowLatencyMode::Reflex)
     {
         // TODO: allocate struct and get everything from reflex
-        return true;
+        return false;
     }
+
+    std::lock_guard reportLock(frame_reports_mutex);
 
     // auto processFrameReport = [&](const auto& frameReport) -> bool
     //{
@@ -648,8 +678,8 @@ bool InputCommon::get_timing_data(TimingData& timingDataOut)
 
     {
         size_t maxIdx = 0;
-        uint64_t maxID = frame_reports[0].frameID;
-        for (size_t i = 1; i < FRAME_REPORTS_BUFFER_SIZE; i++)
+        uint64_t maxID = 0;
+        for (size_t i = 0; i < FRAME_REPORTS_BUFFER_SIZE; i++)
         {
             if (frame_reports[i].frameID > maxID)
             {
@@ -658,15 +688,17 @@ bool InputCommon::get_timing_data(TimingData& timingDataOut)
             }
         }
 
-        auto highestValidId = (NVAPI_BUFFER_SIZE + maxIdx) % FRAME_REPORTS_BUFFER_SIZE;
-        auto& frameReport = frame_reports[highestValidId]; // grab last one
+        if (maxID == 0)
+            return false;
+
+        auto& frameReport = frame_reports[maxIdx]; // grab last one
 
         uint64_t start = UINT64_MAX;
         uint64_t end = 0;
 
         // Please don't look, just thought it would be least work
         auto pTimes = (const uint64_t*) &frameReport.simStartTime;
-        for (auto i = 0; i < 11; i++)
+        for (auto i = 0; i < 12; i++)
         {
             auto& time = pTimes[i];
             if (time == 0)
@@ -679,7 +711,7 @@ bool InputCommon::get_timing_data(TimingData& timingDataOut)
                 end = time;
         }
 
-        if (end < start)
+        if (start == UINT64_MAX || end <= start)
             return false;
 
         double rangeNs = static_cast<double>(end - start);
