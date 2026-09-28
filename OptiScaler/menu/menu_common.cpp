@@ -3619,7 +3619,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     config->FGDLSSGAmpereMfgUnlock = unlockMfg;
                     config->FGDLSSGAdaMfgUnlock = false;
                     config->FGDLSSGAdaMfgOptIn = false;
-                config->FGDLSSGUnlockAdaMFG = false;
+                    config->FGDLSSGUnlockAdaMFG = false;
                     if (unlockMfg)
                         config->ExternalFrameGeneration = true;
                 }
@@ -4720,7 +4720,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             {
                 config->FGDLSSGAdaMfgUnlock = unlockMfg;
                 config->FGDLSSGAdaMfgOptIn = unlockMfg;
-                    config->FGDLSSGUnlockAdaMFG = unlockMfg;
+                config->FGDLSSGUnlockAdaMFG = unlockMfg;
                 config->FGDLSSGAmpereMfgUnlock = false;
             }
             else

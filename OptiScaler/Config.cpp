@@ -254,6 +254,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             {
                 ExternalFrameGeneration = true;
                 FGDLSSGAdaMfgUnlock = false;
+                FGDLSSGAdaMfgOptIn = false;
                 FGDLSSGUnlockAdaMFG = false;
             }
             FGDLSSGAmpereMfgHardwareBilinear.set_from_config(readBool("DLSSG", "AmpereMfgHardwareBilinear"));
