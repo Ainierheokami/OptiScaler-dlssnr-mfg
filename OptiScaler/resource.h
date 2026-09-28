@@ -38,7 +38,7 @@
 // The NGX/OptiScaler compatibility identifier is intentionally kept numeric and
 // is separate from the Heokami integration package version shown to users.
 #define OPTI_VERSION "10.0.2-pre3"
-#define HEOKAMI_VERSION_STR "heokami-021"
+#define HEOKAMI_VERSION_STR "heokami-022"
 
 #define VER_PRODUCT_VERSION VER_FILE_VERSION
 

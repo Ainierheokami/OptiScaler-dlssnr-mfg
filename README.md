@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-021`**. Future delivered integration
+The current integration package is **`heokami-022`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -88,6 +88,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-022` (`e302c290`, follow-up `93ac60a6`, 2026-09-28): made the native Ada MFG in-memory patch an explicit opt-in with safe-off defaults, migrated legacy unlock-only configurations to disabled values on load/save, and kept the Ada gate disabled when an Ampere/Turing fallback path is selected. This targets the restart instability reported with persisted settings; no new third-party source or algorithm is claimed.
 - `heokami-021` (local integration work, 2026-09-27): added Vulkan post-SR guide upscale resources and synchronization, made `Auto` select B → C → A across DX12/Vulkan, and repaired Vulkan latency-report import so the menu can display timing data. No new third-party source or algorithm is claimed.
 - `heokami-020` (local integration work, 2026-09-27): made explicit post-SR guide upscaling the recommended default so NR2 remains active for render-resolution guides; retained native strict matching as an explicit compatibility fallback after manual validation showed it correctly skips NR2 on mismatched guides. No new third-party source or algorithm is claimed.
 

@@ -13,8 +13,13 @@ DisableFlipMetering = true
 DisableReflexSync = true
 
 [DLSSG]
-; only needed if you have a 40XX card
-AdaMfgUnlock = true
+; Ada MFG is experimental and patches native nvngx_dlssg.dll in memory.
+; Leave it disabled unless you explicitly want to test it.
+AdaMfgUnlock = auto
+AdaMfgUnlockOptIn = auto
+UnlockAdaMFG = auto
+; Advanced opt-in: set AdaMfgUnlock=true and AdaMfgUnlockOptIn=true.
+; UnlockAdaMFG=true is the legacy alias for older configurations.
 ```
 
 These values should be tried and played with if things don't behave as you expect.
