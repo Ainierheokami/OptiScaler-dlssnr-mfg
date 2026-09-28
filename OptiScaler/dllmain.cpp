@@ -3,6 +3,7 @@
 
 #include "Util.h"
 #include "Config.h"
+#include "MfgUnlockPolicy.h"
 #include "Logger.h"
 #include "resource.h"
 #include "DllNames.h"
@@ -1768,17 +1769,21 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
             const bool ampereUnlock = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(ampereUnlock);
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(false);
+            Config::Instance()->FGDLSSGAdaMfgOptIn.set_volatile_value(false);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(false);
             State::Instance().activeUnlockAmpereMFG = ampereUnlock;
             State::Instance().activeUnlockAdaMFG = false;
         }
         else if (isAda)
         {
-            // The Ada unlock rewrites the native DLSS-G module in memory. It is enabled by default
-            // on Ada, while an explicit false in the INI still leaves native 2X untouched.
-            const bool adaUnlock = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-                                   Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
+            // The Ada unlock rewrites the native DLSS-G module in memory. It is deliberately
+            // opt-in because an unsafe patch can destabilize the driver or game startup.
+            const bool adaUnlock = MfgUnlockPolicy::IsAdaMfgEnabled(
+                Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+                Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+                Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default());
             Config::Instance()->FGDLSSGAdaMfgUnlock.set_volatile_value(adaUnlock);
+            Config::Instance()->FGDLSSGAdaMfgOptIn.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGUnlockAdaMFG.set_volatile_value(adaUnlock);
             Config::Instance()->FGDLSSGAmpereMfgUnlock.set_volatile_value(false);
             State::Instance().activeUnlockAdaMFG = adaUnlock;
@@ -1929,8 +1934,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             State::Instance().activeFgOutput = FGOutput::NoFG;
 
         // Initialize Ada and Ampere MFG unlock from config
-        State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
+        State::Instance().activeUnlockAdaMFG = MfgUnlockPolicy::IsAdaMfgEnabled(
+            Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+            Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default());
         State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         LOG_INFO("MFG policy: Ada unlock explicit={}, Ampere/Turing unlock explicit={}",
                  State::Instance().activeUnlockAdaMFG, State::Instance().activeUnlockAmpereMFG);

@@ -4,6 +4,7 @@
 
 #include "SysUtils.h"
 #include "Config.h"
+#include <MfgUnlockPolicy.h>
 #include <ankerl/unordered_dense.h>
 #include <misc/IdentifyGpu.h>
 #include <framegen/dlssg/MfgUnlock.h>
@@ -810,8 +811,10 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
 
         // Advertise the multi-frame ceiling when Ada MFG unlock or Ampere/Turing MFG is enabled
         uint32_t countMax = 1;
-        if (Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+        if (MfgUnlockPolicy::IsAdaMfgEnabled(
+                Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+                Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+                Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default()))
         {
             MfgUnlock::TryApply();
             countMax = MfgUnlock::UnlockedMax();

@@ -4,6 +4,7 @@
 #include "MfgUnlock.h"
 
 #include <Config.h>
+#include <MfgUnlockPolicy.h>
 #include <State.h>
 #include <Util.h>
 #include <scanner/scanner.h>
@@ -1417,8 +1418,10 @@ bool MfgUnlock::IsSupportedGpu()
 
 void MfgUnlock::TryApply(HMODULE requestedModule)
 {
-    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() &&
-        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (!MfgUnlockPolicy::IsAdaMfgEnabled(
+            Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+            Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default()))
         return;
 
     // The kernel retarget is Ada-specific. Do not patch Ampere/Turing or change Blackwell's working path.
@@ -1520,8 +1523,10 @@ unsigned int MfgUnlock::UnlockedMax()
 
 bool MfgUnlock::Pending()
 {
-    if (!Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() &&
-        !Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default())
+    if (!MfgUnlockPolicy::IsAdaMfgEnabled(
+            Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+            Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+            Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default()))
         return false;
 
     if (g_status.ModuleFound)

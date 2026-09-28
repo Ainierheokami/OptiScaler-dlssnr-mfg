@@ -33,6 +33,7 @@
 #include <misc/IdentifyGpu.h>
 #include <low_latency/input/input_uell.h>
 #include <framegen/dlssg/MfgUnlock.h>
+#include <MfgUnlockPolicy.h>
 
 // #define LOG_LIB_OPERATIONS
 
@@ -187,8 +188,10 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
             MfgUnlock::TryApply(dlssgModule);
 
             if (MfgUnlock::UnlockedMax() > 0)
-                State::Instance().activeUnlockAdaMFG = Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default() ||
-                    Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default();
+                State::Instance().activeUnlockAdaMFG = MfgUnlockPolicy::IsAdaMfgEnabled(
+                    Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
+                    Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
+                    Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default());
         }
         return dlssgModule;
     }

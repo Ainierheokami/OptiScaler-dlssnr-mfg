@@ -3,6 +3,7 @@
 #include "Config.h"
 
 #include "Util.h"
+#include "MfgUnlockPolicy.h"
 
 #include "nvapi/fakenvapi.h"
 #include <hooks/Streamline_Hooks.h>
@@ -211,11 +212,28 @@ bool Config::Reload(std::filesystem::path iniPath)
                 (FGDLSSGInterpolationCount.value() < 1 || FGDLSSGInterpolationCount.value() > 6))
                 FGDLSSGInterpolationCount.reset();
 
-            auto adaUnlock = readBool("DLSSG", "AdaMfgUnlock");
-            if (!adaUnlock.has_value())
-                adaUnlock = readBool("DLSSG", "UnlockAdaMFG");
+            const auto adaUnlock = readBool("DLSSG", "AdaMfgUnlock");
+            const auto adaUnlockAlias = readBool("DLSSG", "UnlockAdaMFG");
+            const auto adaMfgOptIn = readBool("DLSSG", "AdaMfgUnlockOptIn");
             FGDLSSGAdaMfgUnlock.set_from_config(adaUnlock);
-            FGDLSSGUnlockAdaMFG.set_from_config(adaUnlock);
+            FGDLSSGUnlockAdaMFG.set_from_config(adaUnlockAlias);
+            FGDLSSGAdaMfgOptIn.set_from_config(adaMfgOptIn);
+
+            const bool adaMfgRequested = adaUnlock.value_or(false) || adaUnlockAlias.value_or(false);
+            const bool adaMfgEnabled = MfgUnlockPolicy::IsAdaMfgEnabled(adaUnlock, adaUnlockAlias, adaMfgOptIn);
+            if (adaMfgRequested && !adaMfgOptIn.value_or(false))
+            {
+                LOG_WARN("DLSSG Ada MFG unlock was enabled without AdaMfgUnlockOptIn=true; disabling it for safety");
+            }
+            if (!adaMfgEnabled)
+            {
+                // Migrate older configs that implicitly enabled the in-memory patch. Use normal
+                // assignment so SaveIni replaces the unsafe legacy value instead of preserving it
+                // through CustomOptional's volatile-value bookkeeping.
+                FGDLSSGAdaMfgUnlock = false;
+                FGDLSSGUnlockAdaMFG = false;
+                FGDLSSGAdaMfgOptIn = false;
+            }
             FGDLSSGAdaBlackwellKernels.set_from_config(readBool("DLSSG", "AdaBlackwellKernels"));
             FGDLSSGAmpereMfgUnlock.set_from_config(readBool("DLSSG", "AmpereMfgUnlock"));
             FGDLSSGAmpereMfgMaxFrames.set_from_config(readInt("DLSSG", "AmpereMfgMaxFrames"));
@@ -1100,7 +1118,12 @@ bool Config::SaveIni()
     }
 
     const bool ampereUnlock = Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
-    const bool adaUnlock = ampereUnlock ? false : Instance()->FGDLSSGAdaMfgUnlock.value_or_default();
+    const bool adaUnlock = ampereUnlock
+                               ? false
+                               : MfgUnlockPolicy::IsAdaMfgEnabled(
+                                     Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false),
+                                     Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false),
+                                     Instance()->FGDLSSGAdaMfgOptIn.value_for_config_or(false));
 
     // Frame Generation
     {
@@ -1216,6 +1239,8 @@ bool Config::SaveIni()
 
     {
         ini.SetValue("DLSSG", "AdaMfgUnlock",
+                     GetBoolValue(adaUnlock).c_str());
+        ini.SetValue("DLSSG", "AdaMfgUnlockOptIn",
                      GetBoolValue(adaUnlock).c_str());
         ini.SetValue("DLSSG", "AdaBlackwellKernels",
                      GetBoolValue(Instance()->FGDLSSGAdaBlackwellKernels.value_for_config()).c_str());

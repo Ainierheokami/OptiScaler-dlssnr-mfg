@@ -20,6 +20,7 @@
 
 #include <framegen/dlssg/MfgUnlock.h>
 #include <framegen/dlssg/AmpereMfgLoader.h>
+#include <MfgUnlockPolicy.h>
 
 #include <nvapi/fakenvapi.h>
 #include <hooks/Reflex_Hooks.h>
@@ -3502,8 +3503,10 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     if (state.activeFgInput != FGInput::ForceXeLL)
     {
         const bool isNativeDlssgPresent = StreamlineHooks::isNativeDlssgAvailable();
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or_default() ||
-                                config->FGDLSSGUnlockAdaMFG.value_or_default();
+        const bool mfgAdaVal = MfgUnlockPolicy::IsAdaMfgEnabled(
+            config->FGDLSSGAdaMfgUnlock.value_or_default(),
+            config->FGDLSSGUnlockAdaMFG.value_or_default(),
+            config->FGDLSSGAdaMfgOptIn.value_or_default());
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         const bool mfgUnlockVal = isAda ? mfgAdaVal : mfgAmpereVal;
         const bool activeMfgVal = isAda ? state.activeUnlockAdaMFG : state.activeUnlockAmpereMFG;
@@ -3607,6 +3610,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (isAda)
                 {
                     config->FGDLSSGAdaMfgUnlock = unlockMfg;
+                    config->FGDLSSGAdaMfgOptIn = unlockMfg;
                     config->FGDLSSGUnlockAdaMFG = unlockMfg;
                     config->FGDLSSGAmpereMfgUnlock = false;
                 }
@@ -3614,7 +3618,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 {
                     config->FGDLSSGAmpereMfgUnlock = unlockMfg;
                     config->FGDLSSGAdaMfgUnlock = false;
-                    config->FGDLSSGUnlockAdaMFG = false;
+                    config->FGDLSSGAdaMfgOptIn = false;
+                config->FGDLSSGUnlockAdaMFG = false;
                     if (unlockMfg)
                         config->ExternalFrameGeneration = true;
                 }
@@ -4703,8 +4708,10 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
         ImGui::SameLine(0.0f, 16.0f);
 
-        const bool mfgAdaVal = config->FGDLSSGAdaMfgUnlock.value_or_default() ||
-                               config->FGDLSSGUnlockAdaMFG.value_or_default();
+        const bool mfgAdaVal = MfgUnlockPolicy::IsAdaMfgEnabled(
+            config->FGDLSSGAdaMfgUnlock.value_or_default(),
+            config->FGDLSSGUnlockAdaMFG.value_or_default(),
+            config->FGDLSSGAdaMfgOptIn.value_or_default());
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
         if (ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg))
@@ -4712,13 +4719,15 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             if (isAda)
             {
                 config->FGDLSSGAdaMfgUnlock = unlockMfg;
-                config->FGDLSSGUnlockAdaMFG = unlockMfg;
+                config->FGDLSSGAdaMfgOptIn = unlockMfg;
+                    config->FGDLSSGUnlockAdaMFG = unlockMfg;
                 config->FGDLSSGAmpereMfgUnlock = false;
             }
             else
             {
                 config->FGDLSSGAmpereMfgUnlock = unlockMfg;
                 config->FGDLSSGAdaMfgUnlock = false;
+                config->FGDLSSGAdaMfgOptIn = false;
                 config->FGDLSSGUnlockAdaMFG = false;
                 if (unlockMfg)
                     config->ExternalFrameGeneration = true;
