@@ -85,8 +85,13 @@ call :deleteFile "READ ME - DLSS Neural Rendering.txt"
 call :deleteFile "!! EXTRACT ALL FILES TO GAME FOLDER !!"
 call :deleteFile "setup_windows.bat"
 call :deleteFile "Diagnose_Installer.bat"
+call :deleteFile "Collect-OptiScalerDiagnostics.bat"
+call :deleteFile "Collect-OptiScalerDiagnostics.ps1"
 call :deleteFile "set_menu_language.ps1"
 call :deleteFile "setup_linux.sh"
+
+REM Remove bundles made by Collect-OptiScalerDiagnostics.bat. Only the exact generated prefix is targeted.
+call :removeGeneratedDiagnostics
 
 REM Runtime files shipped in the release package.
 call :deleteFile "OptiScaler\amd_fidelityfx_framegeneration_dx12.dll"
@@ -269,3 +274,22 @@ REM @ui 0026 5bey5Yig6Zmk
 REM @ui 0027 5L+d55WZ6Z2e56m655uu5b2V
 REM @ui 0028 5bey5Y+W5raI77yM5pyq5Yig6Zmk5Lu75L2V5paH5Lu244CC
 REM @ui 0029 5oyJ5Lu75oSP6ZSu57un57ut4oCm4oCm
+
+:removeGeneratedDiagnostics
+for /f "delims=" %%D in ('%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'OptiScaler-Diagnostics-*' } | ForEach-Object { $_.FullName }}"') do call :deleteDiagnosticPath "%%D"
+exit /b 0
+
+:deleteDiagnosticPath
+if not exist "%~1" exit /b 0
+if exist "%~1\NUL" (
+    rd /s /q "%~1" >nul 2>&1
+) else (
+    del /f /q "%~1" >nul 2>&1
+)
+if exist "%~1" (
+    set "CLEANUP_FAILED=1"
+    if "%UI_LANG%"=="zh" (echo [%OS_UI_0025%] %~1) else echo [not removed] %~1
+) else (
+    if "%UI_LANG%"=="zh" (echo [%OS_UI_0026%] %~1) else echo [removed] %~1
+)
+exit /b 0

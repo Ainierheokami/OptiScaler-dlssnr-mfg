@@ -122,6 +122,8 @@ $files = @(
     "OptiScaler.ini",
     "setup_windows.bat",
     "Remove_OptiScaler.bat",
+    "Collect-OptiScalerDiagnostics.bat",
+    "Collect-OptiScalerDiagnostics.ps1",
     "Diagnose_Installer.bat",
     "set_menu_language.ps1",
     "setup_linux.sh",
@@ -130,7 +132,7 @@ $files = @(
 )
 
 foreach ($f in $files) {
-    $fileSource = if ($f -in @("setup_windows.bat", "Remove_OptiScaler.bat", "Diagnose_Installer.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
+    $fileSource = if ($f -in @("setup_windows.bat", "Remove_OptiScaler.bat", "Collect-OptiScalerDiagnostics.bat", "Collect-OptiScalerDiagnostics.ps1", "Diagnose_Installer.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
     if (-not (Test-Path -LiteralPath $fileSource)) { throw "Required package file is missing: $fileSource" }
     Copy-Item -LiteralPath $fileSource -Destination "$stage\$f" -Force
 }
