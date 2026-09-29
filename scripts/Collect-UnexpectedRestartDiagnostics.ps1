@@ -40,7 +40,7 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$scriptVersion = "1.0"
+$scriptVersion = "1.1"
 $collectedAt = Get-Date
 $since = $collectedAt.AddHours(-$EventHours)
 $collectionErrors = New-Object System.Collections.Generic.List[string]
@@ -532,9 +532,11 @@ if (-not $SkipDumps) {
     }
 }
 else {
-    Save-Text (Join-Path $OutputRoot "minidumps\README.txt") "Minidump copying was disabled with -SkipDumps."
+    $skipDumpDirectory = Join-Path $OutputRoot "minidumps"
+    New-Item -ItemType Directory -Path $skipDumpDirectory -Force | Out-Null
+    Save-Text (Join-Path $skipDumpDirectory "README.txt") "Minidump copying was disabled with -SkipDumps."
 }
-Save-ObjectCsv "dump-inventory.csv" @($dumpInventory)
+Save-ObjectCsv "dump-inventory.csv" $dumpInventory.ToArray()
 
 Write-Status "Collecting DirectX diagnostic information."
 $dxdiagTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("UnexpectedRestart-dxdiag-{0}.txt" -f [Guid]::NewGuid())
