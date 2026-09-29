@@ -44,6 +44,3 @@ echo Collection cancelled. No diagnostic files were collected.
 pause
 popd
 exit /b 0
-
-
-

@@ -109,7 +109,3 @@ Save-Text (Join-Path $OutputRoot 'dump-summary.txt') ("Dump roots scanned: {0}`r
 $dxdiagTemp=Join-Path ([IO.Path]::GetTempPath()) ("OptiScaler-dxdiag-{0}.txt" -f [Guid]::NewGuid()); try { $dxdiag=Join-Path $env:SystemRoot 'System32\dxdiag.exe'; if(Test-Path $dxdiag){Start-Process $dxdiag -ArgumentList "/whql:off /t `"$dxdiagTemp`"" -WindowStyle Hidden -Wait | Out-Null; if(Test-Path $dxdiagTemp){Copy-RedactedText $dxdiagTemp (Join-Path $OutputRoot 'dxdiag.txt')|Out-Null}} } catch {Save-Text (Join-Path $OutputRoot 'dxdiag.error.txt') $_.Exception.Message} finally {Remove-Item $dxdiagTemp -Force -ErrorAction SilentlyContinue}
 if($Zip) { $zipPath="$OutputRoot.zip"; if(Test-Path $zipPath){Remove-Item $zipPath -Force}; Compress-Archive -Path (Join-Path $OutputRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal; Write-Output "Diagnostic zip: $zipPath" }
 Write-Output "Diagnostic folder: $OutputRoot"; Write-Output "Scanned executables: $($executables.Count)"; Write-Output "Copied application logs: $($copied.Count)"; Write-Output "Copied dumps: $dumpCount"
-
-
-
-
