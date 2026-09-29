@@ -1,5 +1,12 @@
 # OptiScaler-dlssnr-mfg heokami-014 (Private Test Build)
 
+## heokami-023
+
+- Restored native Ada MFG as the default for RTX 40 while keeping explicit `false` values as reliable disable switches.
+- Treats missing/`auto` Ada MFG settings as enabled without removing GPU checks, signature validation, patch rollback, or Ampere/Turing fallback ownership.
+- The supplied diagnostic bundle did not show evidence that MFG caused the reported startup crash.
+
+
 Welcome to **OptiScaler-dlssnr-mfg (heokami-014)**! 🚀 🎮
 
 ### 🧩 What's New in heokami-014:

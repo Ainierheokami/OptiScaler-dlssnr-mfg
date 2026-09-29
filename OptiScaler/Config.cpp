@@ -221,14 +221,14 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             const bool adaMfgRequested = adaUnlock.value_or(false) || adaUnlockAlias.value_or(false);
             const bool adaMfgEnabled = MfgUnlockPolicy::IsAdaMfgEnabled(adaUnlock, adaUnlockAlias, adaMfgOptIn);
-            if (adaMfgRequested && !adaMfgOptIn.value_or(false))
+            if (adaMfgRequested && adaMfgOptIn.has_value() && !adaMfgOptIn.value())
             {
-                LOG_WARN("DLSSG Ada MFG unlock was enabled without AdaMfgUnlockOptIn=true; disabling it for safety");
+                LOG_WARN("DLSSG Ada MFG unlock was explicitly disabled with AdaMfgUnlockOptIn=false");
             }
             if (!adaMfgEnabled)
             {
-                // Migrate older configs that implicitly enabled the in-memory patch. Use normal
-                // assignment so SaveIni replaces the unsafe legacy value instead of preserving it
+                // Normalize an explicitly disabled MFG policy. Use normal assignment so SaveIni
+                // preserves the user's off choice instead of treating it as an auto/default value
                 // through CustomOptional's volatile-value bookkeeping.
                 FGDLSSGAdaMfgUnlock = false;
                 FGDLSSGUnlockAdaMFG = false;
@@ -249,7 +249,7 @@ bool Config::Reload(std::filesystem::path iniPath)
                 else
                     FGDLSSGAmpereMfgKernelImage.set_from_config("Auto");
             }
-            // "auto" is intentionally not an opt-in for the experimental MFG sidecar.
+            // Ampere/Turing MFG is still opt-in and owns external frame-generation routing.
             if (FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
             {
                 ExternalFrameGeneration = true;
@@ -1122,9 +1122,9 @@ bool Config::SaveIni()
     const bool adaUnlock = ampereUnlock
                                ? false
                                : MfgUnlockPolicy::IsAdaMfgEnabled(
-                                     Instance()->FGDLSSGAdaMfgUnlock.value_for_config_or(false),
-                                     Instance()->FGDLSSGUnlockAdaMFG.value_for_config_or(false),
-                                     Instance()->FGDLSSGAdaMfgOptIn.value_for_config_or(false));
+                                     Instance()->FGDLSSGAdaMfgUnlock.value_for_config(),
+                                     Instance()->FGDLSSGUnlockAdaMFG.value_for_config(),
+                                     Instance()->FGDLSSGAdaMfgOptIn.value_for_config());
 
     // Frame Generation
     {

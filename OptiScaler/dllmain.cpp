@@ -1776,8 +1776,8 @@ DWORD WINAPI getGpuInfo(LPVOID hModuleVoid)
         }
         else if (isAda)
         {
-            // The Ada unlock rewrites the native DLSS-G module in memory. It is deliberately
-            // opt-in because an unsafe patch can destabilize the driver or game startup.
+            // The Ada unlock rewrites the native DLSS-G module in memory and is enabled by
+            // default. Unsupported or invalid signatures are still left unchanged by the patcher.
             const bool adaUnlock = MfgUnlockPolicy::IsAdaMfgEnabled(
                 Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
                 Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
@@ -1939,7 +1939,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
             Config::Instance()->FGDLSSGAdaMfgOptIn.value_or_default());
         State::Instance().activeUnlockAmpereMFG = Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
-        LOG_INFO("MFG policy: Ada unlock explicit={}, Ampere/Turing unlock explicit={}",
+        LOG_INFO("MFG policy: Ada unlock enabled={}, Ampere/Turing unlock enabled={}",
                  State::Instance().activeUnlockAdaMFG, State::Instance().activeUnlockAmpereMFG);
 
         // Init Kernel proxies

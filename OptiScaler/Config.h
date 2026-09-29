@@ -1010,10 +1010,10 @@ class Config
     CustomOptional<bool> FGXeFGForceBorderless { false };
 
     // DLSSG
-    CustomOptional<bool> FGDLSSGAdaMfgUnlock { false };         // In-memory RTX 40 MFG unlock
-    CustomOptional<bool> FGDLSSGAdaMfgOptIn { false };          // Explicit safety gate for the experimental patch
+    CustomOptional<bool> FGDLSSGAdaMfgUnlock { true };          // In-memory RTX 40 MFG unlock (default on)
+    CustomOptional<bool> FGDLSSGAdaMfgOptIn { true };           // Compatibility kill switch (default on)
     CustomOptional<bool, NoDefault> FGDLSSGAdaBlackwellKernels; // Automatically retarget Blackwell kernels to Ada sm_89
-    CustomOptional<bool> FGDLSSGUnlockAdaMFG { false };         // Backward compatibility alias
+    CustomOptional<bool> FGDLSSGUnlockAdaMFG { false };          // Backward compatibility alias
     CustomOptional<bool> FGDLSSGAmpereMfgUnlock { false };       // Sideloads SM86/SM75 MFG for RTX 30 / RTX 20
     CustomOptional<int> FGDLSSGAmpereMfgMaxFrames { 3 };        // 0-3: 0=runtime default (3X), 1=2X, 2=3X, 3=4X
     CustomOptional<std::string, NoDefault> FGDLSSGAmpereMfgKernelImage;     // Auto / PTX / Cubin

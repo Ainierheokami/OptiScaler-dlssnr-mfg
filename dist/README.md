@@ -13,12 +13,11 @@ DisableFlipMetering = true
 DisableReflexSync = true
 
 [DLSSG]
-; Ada MFG is experimental and patches native nvngx_dlssg.dll in memory.
-; Leave it disabled unless you explicitly want to test it.
-AdaMfgUnlock = auto
-AdaMfgUnlockOptIn = auto
+; Ada MFG patches native nvngx_dlssg.dll in memory and is enabled by default on RTX 40.
+; Unsupported or invalid signatures are left unchanged. Set either switch to false to disable it.
+AdaMfgUnlock = true
+AdaMfgUnlockOptIn = true
 UnlockAdaMFG = auto
-; Advanced opt-in: set AdaMfgUnlock=true and AdaMfgUnlockOptIn=true.
 ; UnlockAdaMFG=true is the legacy alias for older configurations.
 ```
 
