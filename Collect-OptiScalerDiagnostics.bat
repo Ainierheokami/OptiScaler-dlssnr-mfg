@@ -17,8 +17,7 @@ if not defined DIAG_UI_READY (
     exit /b 1
 )
 
-for /f "delims=" %%D in ('%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -Command "[Environment]::GetFolderPath('Desktop')"') do set "DIAG_DESKTOP=%%D"
-if not defined DIAG_DESKTOP set "DIAG_DESKTOP=%USERPROFILE%\Desktop"
+set "DIAG_OUTPUT=%~dp0"
 
 cls
 echo %DIAG_UI_0001%
@@ -45,7 +44,7 @@ if "%DIAG_LANG%"=="zh" (
     echo   - %DIAG_UI_0023%
     echo   - %DIAG_UI_0024%
     echo.
-    echo %DIAG_UI_0011% "%DIAG_DESKTOP%"
+    echo %DIAG_UI_0011% "%DIAG_OUTPUT%"
     echo   OptiScaler-Diagnostics-YYYYMMDD-HHMMSS
     echo   %DIAG_UI_0028% OptiScaler-Diagnostics-YYYYMMDD-HHMMSS.zip
     echo.
@@ -65,7 +64,7 @@ if "%DIAG_LANG%"=="zh" (
     echo   - matching recent user-mode crash dumps and WER reports
     echo   - system, display adapter, process and dxdiag information
     echo.
-    echo %DIAG_UI_0006% "%DIAG_DESKTOP%"
+    echo %DIAG_UI_0006% "%DIAG_OUTPUT%"
     echo   OptiScaler-Diagnostics-YYYYMMDD-HHMMSS
     echo   ZIP: OptiScaler-Diagnostics-YYYYMMDD-HHMMSS.zip
     echo.
@@ -120,7 +119,7 @@ REM @diagui 0002 5Lit5paH
 REM @diagui 0003 6K+36YCJ5oupIDEg5oiWIDLvvJo=
 REM @diagui 0004 5bCG5LuO5b2T5YmN5a6J6KOF55uu5b2V5pS26ZuG5Lul5LiL5L+h5oGv77ya
 REM @diagui 0005 VGhpcyB3aWxsIGNvbGxlY3QgZnJvbSB0aGUgaW5zdGFsbGF0aW9uIGZvbGRlcjo=
-REM @diagui 0006 T3V0cHV0IGZvbGRlcjo=
+REM @diagui 0006 T3V0cHV0IGZvbGRlciAtIGN1cnJlbnQgaW5zdGFsbGF0aW9uIGZvbGRlcjo=
 REM @diagui 0007 UHJpdmFjeTo=
 REM @diagui 0008 UmV2aWV3IHRoZSBidW5kbGUgYmVmb3JlIHNoYXJpbmcgaXQu
 REM @diagui 0009 U3RhcnQgY29sbGVjdGlvbiBub3c/

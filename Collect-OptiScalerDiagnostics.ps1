@@ -22,8 +22,8 @@ function Resolve-ExistingPath([string]$Path) { try { if ($Path) { return (Resolv
 $resolvedInstallRoot = Resolve-ExistingPath $InstallRoot
 if (-not $resolvedInstallRoot) { throw "Installation folder not found: $InstallRoot" }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
-    $desktop = [Environment]::GetFolderPath("Desktop"); if (-not $desktop) { $desktop = (Get-Location).Path }
-    $OutputRoot = Join-Path $desktop ("OptiScaler-Diagnostics-{0:yyyyMMdd-HHmmss}" -f $collectedAt)
+    # Keep the bundle beside the shipped collector so the uninstaller can remove it.
+    $OutputRoot = Join-Path $resolvedInstallRoot ("OptiScaler-Diagnostics-{0:yyyyMMdd-HHmmss}" -f $collectedAt)
 }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null

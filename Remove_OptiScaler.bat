@@ -276,7 +276,8 @@ REM @ui 0028 5bey5Y+W5raI77yM5pyq5Yig6Zmk5Lu75L2V5paH5Lu244CC
 REM @ui 0029 5oyJ5Lu75oSP6ZSu57un57ut4oCm4oCm
 
 :removeGeneratedDiagnostics
-for /f "delims=" %%D in ('%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'OptiScaler-Diagnostics-*' } | ForEach-Object { $_.FullName }}"') do call :deleteDiagnosticPath "%%D"
+for /d %%D in ("OptiScaler-Diagnostics-*") do call :deleteDiagnosticPath "%%~fD"
+for %%F in ("OptiScaler-Diagnostics-*.zip") do call :deleteDiagnosticPath "%%~fF"
 exit /b 0
 
 :deleteDiagnosticPath
