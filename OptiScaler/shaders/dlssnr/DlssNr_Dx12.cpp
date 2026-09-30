@@ -5917,6 +5917,15 @@ std::string DeferredDlssStatus() { return SynchronousDeferredDlssStatus(); }
 
 void RetryAfterFailure()
 {
+    // ResidualAcrossRR is a frame-to-frame bridge, not a per-NR-context resource. Clear it once
+    // before resetting the isolated NR contexts so no pre-SR result can be paired with a later RR
+    // call after a setting change or recovery.
+    g_nrResidual.residualPair.Cancel();
+    g_nrResidual.residualHistoryPrimed = false;
+    g_nrResidual.residualStoreValid = false;
+    g_nrResidual.residualModeActive = false;
+    g_nrResidual.residualHistoryIndex = 0;
+
     for (NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
     {
         state->failed = false;
@@ -5931,8 +5940,6 @@ void RetryAfterFailure()
         state->guideStrategy = ConfiguredDlssNrGuideMode(*Config::Instance());
         state->guideUpscaleWidth = 0;
         state->guideUpscaleHeight = 0;
-        g_nrResidual.residualHistoryPrimed = false;
-        g_nrResidual.residualStoreValid = false;
         state->temporalContext.valid = false;
         state->lastSubmissionView.valid = false;
         state->alternateViewSkips = 0;
@@ -6289,10 +6296,31 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         runBeforeSr && carryResidualAcrossRr && rayReconstruction;
     if (residualMode != g_nrResidual.residualModeActive)
     {
+        const bool wasActive = g_nrResidual.residualModeActive;
         g_nrResidual.residualPair.Cancel();
         g_nrResidual.residualHistoryPrimed = false;
         g_nrResidual.residualStoreValid = false;
+        g_nrResidual.residualHistoryIndex = 0;
         g_nrResidual.residualModeActive = residualMode;
+
+        // Switching between ordinary NR and the residual bridge changes which frame is the temporal
+        // source. Reset every isolated model context, not just the context of this seam, otherwise
+        // NR1/NR2 can reproject history produced under the other topology and leave a persistent RR
+        // trail until the user toggles the option again.
+        for (NrState* state : { &g_nrDefault, &g_nrIsolated[0], &g_nrIsolated[1], &g_nrIsolated[2] })
+        {
+            state->reset = true;
+            state->wroteTarget = false;
+            state->preOriginalReady = false;
+            state->temporalContext.valid = false;
+            state->lastSubmissionView.valid = false;
+            state->alternateViewSkips = 0;
+            state->pendingDlssReset = true;
+            for (unsigned int pass = 1; pass < DlssNr::MaxPassCount; ++pass)
+                state->passNeedsReset[pass] = true;
+        }
+        LOG_INFO("DLSS-NR: RR residual mode changed {} -> {}; resetting temporal contexts",
+                 wasActive, residualMode);
     }
     if (!cfg.DlssNrEnabled.value_or_default() || !deferredPipeline || rayReconstruction || runAfterFg)
     {

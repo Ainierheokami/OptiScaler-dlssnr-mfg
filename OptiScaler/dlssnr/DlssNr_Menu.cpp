@@ -1261,7 +1261,14 @@ void RenderMenu(Config* config, float menuResScale)
             if (ImGui::Checkbox(MENU_TEXT("Carry the pre-SR edit across RR (experimental)",
                                            u8"\u5C06 SR \u524D\u7F16\u8F91\u8DE8\u8D8A RR\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualAcrossRr))
+            {
                 config->DlssNrResidualAcrossRr = residualAcrossRr;
+                // This changes the temporal topology of the pipeline. Do not let an old ordinary NR
+                // history or residual bridge survive into the other mode; the next DLSS/DLSSD call
+                // must receive a reset just like the adjacent structural options above.
+                DlssNr::RetryAfterFailure();
+                DlssNr::RetryAfterFailureVk();
+            }
             ResetOptionButton(MENU_TEXT("Reset##nr-residual-across-rr", u8"\u91CD\u7F6E##nr-residual-across-rr"),
                               &config->DlssNrResidualAcrossRr, false);
             ImGui::EndDisabled();
