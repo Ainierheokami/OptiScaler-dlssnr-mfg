@@ -419,12 +419,32 @@ inline PipelineLayout RuntimePipeline(const Config& config)
 }
 
 // ResidualAcrossRR is tri-state in the INI: an explicit true/false overrides the
-// topology, while an omitted value follows the presence of a pre-SR NR stage.
+// topology, while an omitted value keeps the experimental cross-RR accumulator off.
+// The accumulator is deliberately opt-in: its temporal reprojection can smear moving scenes,
+// so the normal `auto` setting must not silently enable it for every pre-SR NR pipeline.
 // Keep this decision pure so the DX12/Vulkan seams and the smoke test cannot drift apart.
 inline bool ShouldCarryResidualAcrossRR(const PipelineLayout& layout,
                                         std::optional<bool> configured)
 {
-    return layout.valid && configured.value_or(layout.beforeSr > 0);
+    return layout.valid && configured.value_or(false);
+}
+
+enum class ResidualAcrossRrAction : unsigned int
+{
+    None,
+    ApplyOnly,
+    ApplyThenRunStage,
+};
+
+inline ResidualAcrossRrAction DecideResidualAcrossRrAction(bool residualAcrossRr,
+                                                           bool afterRayReconstruction,
+                                                           bool stageConfigured)
+{
+    if (!residualAcrossRr || !afterRayReconstruction)
+        return ResidualAcrossRrAction::None;
+
+    return stageConfigured ? ResidualAcrossRrAction::ApplyThenRunStage
+                           : ResidualAcrossRrAction::ApplyOnly;
 }
 
 inline PipelineRuntimeContext PipelineContextFor(const PipelineLayout& layout, bool beforeUpscale,

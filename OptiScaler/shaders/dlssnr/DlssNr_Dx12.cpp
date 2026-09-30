@@ -6402,7 +6402,9 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         ReportSkipOnce("disable Hold frame, Compare and Debug view for residual-across-RR");
         return;
     }
-    if (residualAcrossRr && afterRayReconstruction)
+    const auto residualAction = DlssNr::DecideResidualAcrossRrAction(
+        residualAcrossRr, afterRayReconstruction, stageConfigured);
+    if (residualAction != DlssNr::ResidualAcrossRrAction::None)
     {
         ApplyResidualAcrossRr(cmdList, params);
 
@@ -6413,7 +6415,11 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             LOG_INFO("DLSS-NR: residual-across-RR active -- MV-reprojected accumulator, blend {:.2f}",
                      std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f));
         }
-        return;
+
+        // A residual-only topology (NR -> RR) is complete here. When an explicit post-RR NR stage
+        // exists (NR -> RR -> NR -> FG), the residual is only the bridge and must not suppress NR2.
+        if (residualAction == DlssNr::ResidualAcrossRrAction::ApplyOnly)
+            return;
     }
     if (!stageConfigured)
         return;

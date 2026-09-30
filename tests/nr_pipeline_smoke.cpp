@@ -70,14 +70,21 @@ int main()
     Check(post.valid && post.betweenSrFg == 2 && !post.requiresStageIsolation,
           "single post-SR block remains supported");
 
-    Check(ShouldCarryResidualAcrossRR(split, std::nullopt),
-          "ResidualAcrossRR=auto follows a pre-SR NR stage");
+    Check(!ShouldCarryResidualAcrossRR(split, std::nullopt),
+          "ResidualAcrossRR=auto keeps the experimental accumulator off");
     Check(!ShouldCarryResidualAcrossRR(post, std::nullopt),
-          "ResidualAcrossRR=auto stays off without a pre-SR NR stage");
-    Check(ShouldCarryResidualAcrossRR(post, true),
-          "ResidualAcrossRR=true overrides the pipeline topology");
+          "ResidualAcrossRR=auto stays off without an explicit opt-in");
+    Check(ShouldCarryResidualAcrossRR(split, true),
+          "ResidualAcrossRR=true enables the pre-SR topology");
     Check(!ShouldCarryResidualAcrossRR(split, false),
-          "ResidualAcrossRR=false overrides the pipeline topology");
+          "ResidualAcrossRR=false disables the pre-SR topology");
+
+    Check(DecideResidualAcrossRrAction(true, true, false) == ResidualAcrossRrAction::ApplyOnly,
+          "NR -> RR applies the residual and stops");
+    Check(DecideResidualAcrossRrAction(true, true, true) == ResidualAcrossRrAction::ApplyThenRunStage,
+          "NR -> RR -> NR applies the residual and still runs post-RR NR");
+    Check(DecideResidualAcrossRrAction(false, true, true) == ResidualAcrossRrAction::None,
+          "without residual transport the post-RR NR stage is ordinary");
 
     const auto pre = ParsePipeline("NR1 -> NR2 -> SR/RR -> FG");
     Check(pre.valid && pre.beforeSr == 2 && !pre.requiresStageIsolation,
