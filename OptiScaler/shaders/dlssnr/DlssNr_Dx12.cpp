@@ -20,6 +20,7 @@
 #include "DlssNr_ActiveColor.h"
 #include "DlssNr_Guides.h"
 #include "DlssNr_TemporalContext.h"
+#include <shaders/dlssnr/DlssNr_StartupGuard.h>
 
 #include <Config.h>
 #include <State.h>
@@ -368,6 +369,7 @@ struct NrState
     // feeding that frozen picture through NR. The upscaler/FG seam can still be called, but the
     // model must wait until a real FG frame resumes or its temporal history will flash on every tick.
     bool frameGenerationPaused = false;
+    DlssNrStartupGuard startupGuard;
     DlssNrTemporalContext temporalContext {};
     NrSubmissionView lastSubmissionView {};
     unsigned long long alternateViewSkips = 0;
@@ -3168,17 +3170,49 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
-    const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
-    if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
+    const auto startupMode = cfg.DlssNrStartupGuard.value_or_default();
+    if (startupMode == DlssNrStartupGuardMode::Frames)
     {
-        static bool loggedStartupSkip = false;
-        if (!loggedStartupSkip)
+        const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
+        if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
         {
-            loggedStartupSkip = true;
-            LOG_INFO("DLSS-NR: skipping the first {} host frames before creating/evaluating the feature",
-                     startupSkip);
+            static bool loggedStartupSkip = false;
+            if (!loggedStartupSkip)
+            {
+                loggedStartupSkip = true;
+                LOG_INFO("DLSS-NR: legacy frame startup guard is holding NR for {} host frames", startupSkip);
+            }
+            return;
         }
-        return;
+    }
+    else if (startupMode == DlssNrStartupGuardMode::Auto)
+    {
+        DlssNrStartupContract contract {};
+        contract.submissionEpoch = frame.SubmissionEpoch;
+        contract.historyKey = frame.HistoryKey;
+        contract.renderWidth = frame.RenderSubrectWidth != 0 ? frame.RenderSubrectWidth : frame.OutputWidth;
+        contract.renderHeight = frame.RenderSubrectHeight != 0 ? frame.RenderSubrectHeight : frame.OutputHeight;
+        contract.outputWidth = frame.OutputWidth;
+        contract.outputHeight = frame.OutputHeight;
+        contract.depthBaseX = frame.DepthSubrectBaseX;
+        contract.depthBaseY = frame.DepthSubrectBaseY;
+        contract.motionBaseX = frame.MotionSubrectBaseX;
+        contract.motionBaseY = frame.MotionSubrectBaseY;
+        contract.beforeUpscale = frame.BeforeUpscale;
+        contract.afterRayReconstruction = frame.AfterRayReconstruction;
+        contract.motionVectorsLowResolution = frame.MotionVectorsLowResolution;
+        const bool valid = contract.renderWidth != 0 && contract.renderHeight != 0 &&
+                           contract.outputWidth != 0 && contract.outputHeight != 0;
+        if (!g_nr.startupGuard.Observe(contract, valid, frame.Reset))
+        {
+            static bool loggedStartupGuard = false;
+            if (!loggedStartupGuard)
+            {
+                loggedStartupGuard = true;
+                LOG_INFO("DLSS-NR: auto startup guard is observing the first stable resource contract");
+            }
+            return;
+        }
     }
 
     PrepareNrRetirement(cmdList);

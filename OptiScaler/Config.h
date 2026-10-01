@@ -2,6 +2,7 @@
 
 #include "SysUtils.h"
 #include "State.h"
+#include "shaders/dlssnr/DlssNr_StartupGuard.h"
 
 #include <optional>
 #include <filesystem>
@@ -305,6 +306,8 @@ class Config
     // Skip NR feature creation/evaluation during the first N host frames. This is an opt-in
     // startup guard for engines that invoke NGX while their login/loading renderer is still being built.
     CustomOptional<int, NoDefault> DlssNrSkipInitialFrames;
+    // Startup guard: auto waits for a stable resource contract; frames keeps the legacy timer.
+    CustomOptional<DlssNrStartupGuardMode> DlssNrStartupGuard { DlssNrStartupGuardMode::Auto };
     // Explicit placement controls. Defaults preserve the established path:
     // original -> SR -> NR -> FG.
     // The dynamic editor stores the complete sequence here. The older placement fields remain a

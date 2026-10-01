@@ -351,6 +351,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
             DlssNrEnabled.set_from_config(readBool("DlssNr", "Enabled"));
             DlssNrSkipInitialFrames.set_from_config(readInt("DlssNr", "SkipInitialFrames"));
+            DlssNrStartupGuard.set_from_config(readEnum<DlssNrStartupGuardMode>("DlssNr", "StartupGuard"));
             DlssNrPipeline.set_from_config(readString("DlssNr", "Pipeline"));
             // y4my4my4m's branch called this option PreUpscale. Keep accepting that spelling so
             // an existing merged-config file does not silently turn the feature off. An explicit
@@ -1403,6 +1404,10 @@ bool Config::SaveIni()
         // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
         ini.SetValue("DlssNr", "Enabled", GetBoolValue(Instance()->DlssNrEnabled.value_for_config()).c_str());
         ini.SetValue("DlssNr", "SkipInitialFrames", GetIntValue(Instance()->DlssNrSkipInitialFrames.value_for_config()).c_str());
+        const auto startupGuard = Instance()->DlssNrStartupGuard.value_for_config_or(DlssNrStartupGuardMode::Auto);
+        const char* startupGuardName = startupGuard == DlssNrStartupGuardMode::Off ? "off" :
+                                       startupGuard == DlssNrStartupGuardMode::Frames ? "frames" : "auto";
+        ini.SetValue("DlssNr", "StartupGuard", startupGuardName);
         const auto savedSrPlacement = Instance()->DlssNrSrPlacement.has_value()
             ? Instance()->DlssNrSrPlacement.value()
             : (Instance()->DlssNrRunBeforeSr.value_or_default() ? DlssNrStagePlacement::Before
@@ -2285,7 +2290,16 @@ template <typename Enum> std::optional<Enum> Config::readEnum(std::string sectio
 {
     static_assert(std::is_enum_v<Enum>, "Enum type required");
 
-    if constexpr (std::is_same_v<Enum, DlssNrPostSrGuideMode>)
+    if constexpr (std::is_same_v<Enum, DlssNrStartupGuardMode>)
+    {
+        const auto text = readString(section, key, true);
+        if (!text.has_value() || *text == "auto") return DlssNrStartupGuardMode::Auto;
+        if (*text == "off" || *text == "0") return DlssNrStartupGuardMode::Off;
+        if (*text == "frames" || *text == "frame" || *text == "2") return DlssNrStartupGuardMode::Frames;
+        if (*text == "auto" || *text == "1") return DlssNrStartupGuardMode::Auto;
+        return std::nullopt;
+    }
+    else if constexpr (std::is_same_v<Enum, DlssNrPostSrGuideMode>)
     {
         // readString intentionally treats the literal "auto" as an unset optional. For this enum
         // that is a real value, so map an absent/auto string to the new default explicitly.

@@ -13,6 +13,7 @@
 #include <shaders/dlssnr/DlssNr_Vk.h>
 #include <shaders/dlssnr/DlssNr_Guide_Vk.h>
 #include <shaders/dlssnr/DlssNr_Guides.h>
+#include <shaders/dlssnr/DlssNr_StartupGuard.h>
 #include <shaders/output_scaling/OS_Vk.h>
 
 #include <algorithm>
@@ -225,6 +226,7 @@ struct VkState
     std::array<unsigned int, MaxPassCount> builtStyle {};
     unsigned int activePasses = 0;
     bool frameGenerationPaused = false;
+    DlssNrStartupGuard startupGuard;
     bool builtBeforeUpscale = false;
     NVSDK_NGX_Parameter* capabilityParams = nullptr;
 
@@ -972,17 +974,20 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     auto& cfg = *Config::Instance();
 
-    const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
-    if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
+    const auto startupMode = cfg.DlssNrStartupGuard.value_or_default();
+    if (startupMode == DlssNrStartupGuardMode::Frames)
     {
-        static bool loggedStartupSkip = false;
-        if (!loggedStartupSkip)
+        const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
+        if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
         {
-            loggedStartupSkip = true;
-            LOG_INFO("DLSS-NR Vulkan: skipping the first {} host frames before creating/evaluating the feature",
-                     startupSkip);
+            static bool loggedStartupSkip = false;
+            if (!loggedStartupSkip)
+            {
+                loggedStartupSkip = true;
+                LOG_INFO("DLSS-NR Vulkan: legacy frame startup guard is holding NR for {} host frames", startupSkip);
+            }
+            return;
         }
-        return;
     }
 
     if (cfg.DlssNrDeferredDlss.value_or_default())
@@ -1231,6 +1236,31 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         g_vk.waitingReason = "the depth or motion subrect is outside its image allocation";
 
         return;
+    }
+
+    if (startupMode == DlssNrStartupGuardMode::Auto)
+    {
+        DlssNrStartupContract contract {};
+        contract.submissionEpoch = State::Instance().frameCount;
+        contract.historyKey = reinterpret_cast<uintptr_t>(params);
+        contract.renderWidth = renderWidth != 0 ? renderWidth : width;
+        contract.renderHeight = renderHeight != 0 ? renderHeight : height;
+        contract.outputWidth = outputWidth;
+        contract.outputHeight = outputHeight;
+        contract.depthBaseX = depthX;
+        contract.depthBaseY = depthY;
+        contract.motionBaseX = motionX;
+        contract.motionBaseY = motionY;
+        contract.beforeUpscale = beforeUpscale;
+        contract.afterRayReconstruction = afterRayReconstruction;
+        contract.motionVectorsLowResolution = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
+        const bool valid = contract.renderWidth != 0 && contract.renderHeight != 0 &&
+                           contract.outputWidth != 0 && contract.outputHeight != 0;
+        if (!g_vk.startupGuard.Observe(contract, valid, g_vk.reset))
+        {
+            g_vk.waitingReason = "waiting for a stable Vulkan resource contract";
+            return;
+        }
     }
 
     const auto configuredGuideMode = ConfiguredDlssNrGuideMode(cfg);
