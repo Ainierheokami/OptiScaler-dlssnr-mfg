@@ -302,6 +302,9 @@ class Config
     // DLSS Neural Rendering: a detail-synthesis pass over the upscaler's output. Off by default -- it is
     // an undocumented feature driven directly through its snippet, not something NVIDIA exposes.
     CustomOptional<bool> DlssNrEnabled { false };
+    // Skip NR feature creation/evaluation during the first N host frames. This is an opt-in
+    // startup guard for engines that invoke NGX while their login/loading renderer is still being built.
+    CustomOptional<int, NoDefault> DlssNrSkipInitialFrames;
     // Explicit placement controls. Defaults preserve the established path:
     // original -> SR -> NR -> FG.
     // The dynamic editor stores the complete sequence here. The older placement fields remain a

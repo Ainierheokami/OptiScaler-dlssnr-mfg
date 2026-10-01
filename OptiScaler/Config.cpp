@@ -350,6 +350,7 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
             DlssNrEnabled.set_from_config(readBool("DlssNr", "Enabled"));
+            DlssNrSkipInitialFrames.set_from_config(readInt("DlssNr", "SkipInitialFrames"));
             DlssNrPipeline.set_from_config(readString("DlssNr", "Pipeline"));
             // y4my4my4m's branch called this option PreUpscale. Keep accepting that spelling so
             // an existing merged-config file does not silently turn the feature off. An explicit
@@ -1401,6 +1402,7 @@ bool Config::SaveIni()
 
         // --- DLSS 5 Neural Rendering (OptiScaler/dlssnr) ---
         ini.SetValue("DlssNr", "Enabled", GetBoolValue(Instance()->DlssNrEnabled.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "SkipInitialFrames", GetIntValue(Instance()->DlssNrSkipInitialFrames.value_for_config()).c_str());
         const auto savedSrPlacement = Instance()->DlssNrSrPlacement.has_value()
             ? Instance()->DlssNrSrPlacement.value()
             : (Instance()->DlssNrRunBeforeSr.value_or_default() ? DlssNrStagePlacement::Before

@@ -972,6 +972,19 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     auto& cfg = *Config::Instance();
 
+    const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
+    if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
+    {
+        static bool loggedStartupSkip = false;
+        if (!loggedStartupSkip)
+        {
+            loggedStartupSkip = true;
+            LOG_INFO("DLSS-NR Vulkan: skipping the first {} host frames before creating/evaluating the feature",
+                     startupSkip);
+        }
+        return;
+    }
+
     if (cfg.DlssNrDeferredDlss.value_or_default())
     {
         static bool warnedDeferred = false;

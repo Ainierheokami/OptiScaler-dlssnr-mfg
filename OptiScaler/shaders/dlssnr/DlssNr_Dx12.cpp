@@ -3168,6 +3168,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
+    const auto startupSkip = cfg.DlssNrSkipInitialFrames.value_or(-1);
+    if (startupSkip > 0 && State::Instance().frameCount < static_cast<uint64_t>(startupSkip))
+    {
+        static bool loggedStartupSkip = false;
+        if (!loggedStartupSkip)
+        {
+            loggedStartupSkip = true;
+            LOG_INFO("DLSS-NR: skipping the first {} host frames before creating/evaluating the feature",
+                     startupSkip);
+        }
+        return;
+    }
+
     PrepareNrRetirement(cmdList);
 
     ID3D12Resource* target = output;
