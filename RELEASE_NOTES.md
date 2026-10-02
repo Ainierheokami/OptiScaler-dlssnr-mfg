@@ -1,4 +1,11 @@
-# OptiScaler-dlssnr-mfg heokami-014 (Private Test Build)
+# OptiScaler-dlssnr-mfg heokami-024 (Private Test Build)
+
+## heokami-024
+
+- Confirmed the DLSS-NR startup crash fix for Unreal Engine login/loading before game content is entered.
+- Added resource-contract and submission-epoch startup gating (`StartupGuard=auto`) so NR no longer relies on a hard frame timer by default; `StartupGuard=frames` remains as an explicit compatibility fallback.
+- Hardened NR resource retirement, descriptor-slot fencing and reset/option-change lifecycle handling across isolated contexts.
+- Release package rebuilt from the verified x64 Release output; MFG was not changed as part of this crash fix.
 
 ## heokami-023
 
@@ -7,9 +14,9 @@
 - The supplied diagnostic bundle did not show evidence that MFG caused the reported startup crash.
 
 
-Welcome to **OptiScaler-dlssnr-mfg (heokami-014)**! 🚀 🎮
+Welcome to **OptiScaler-dlssnr-mfg (heokami-024)**! 🚀 🎮
 
-### 🧩 What's New in heokami-014:
+### 🧩 Historical heokami-014 changes:
 - **Optional FX final filter**: adds a DX12-only post-processing pass after FG or finished-picture NR and before the overlay, with brightness, exposure, contrast, color, tone, detail, denoise, blur, bloom, vignette, chromatic aberration and film-grain controls.
 - **Safe default**: `FX.Enabled=auto` resolves to disabled, so existing profiles and the default startup path do not record any additional command lists. Unsupported formats, interop/DXVK paths and non-direct queues are skipped.
 - **Scope**: curves, HSL and LUT resources are intentionally not implemented in this build; the new effects are lightweight display-space approximations and use no new third-party code.

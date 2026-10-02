@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-023`**. Future delivered integration
+The current integration package is **`heokami-024`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -75,6 +75,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 | Source | Adopted work | Trace kept in this repository |
 | --- | --- | --- |
+| Local integration work | DLSS-NR startup guard and lifecycle hardening: retired-generation/fence safeguards plus resource-contract/submission-epoch startup gating; replaces timer-only startup skipping in the default path | `3a3c03e5`, `94abbf19`; no new third-party source or algorithm is claimed. |
 | [OptiScaler](https://github.com/optiscaler/OptiScaler) | Core middleware, NGX/Streamline/FFX interfaces, menu and compatibility baseline | Upstream compatibility ports `bd6407d`, `f6bba06`, `1ec11b8`, `7168655`, `42dc02a`, `b0dd6b0`, `04bf0b0`, `d817d5b`; local ports `6c455193`, `68d39e23`, `fafefa39`, `e4fd0f48`, `df699ee5` |
 | [Dagherbou/OptiScaler_DLSSNR](https://github.com/Dagherbou/OptiScaler_DLSSNR) and [wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass) | DLSS Neural Rendering forwarder, DX12/Vulkan/D3D11 bridge architecture, multipass routing, exposure tools and precompiled shaders | Integration merge `c9a64726`; full architecture merge `fd3023ad`; exposure and Vulkan follow-ups `e67e2dfb`, `59855487`, `b5b0d7bc`, `f8dab565`, `6e3b3fa2`. The source project's reviewed PR trail is retained in history, including PRs [#2](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/2), [#8](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/8), [#11](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/11), [#13](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/13), [#17](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/17) and [#26](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/pull/26). |
 | [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG) | Ada/Turing/Ampere MFG unlock flow, Streamline presentation path, kernel loader and unified menu | Combined at `c9a64726` and `fd3023ad`; the verified-kernel and hybrid-status work is traceable to [PR #23](https://github.com/evairx/OptiScaler-MFG/pull/23) and [PR #28](https://github.com/evairx/OptiScaler-MFG/pull/28). |
