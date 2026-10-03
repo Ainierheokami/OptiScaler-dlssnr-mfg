@@ -89,6 +89,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-025` (local integration work, 2026-10-04): latched DXGI device-loss after a failed Present and bypassed further injected FG/NR/FX submissions, reducing cascading command-list work after the reported RTX 4090 `DXGI_ERROR_DEVICE_HUNG` TDR. No new third-party source or algorithm is claimed.
 - `heokami-022` (`e302c290`, follow-up `93ac60a6`, 2026-09-28): made the native Ada MFG in-memory patch an explicit opt-in with safe-off defaults, migrated legacy unlock-only configurations to disabled values on load/save, and kept the Ada gate disabled when an Ampere/Turing fallback path is selected. This targets the restart instability reported with persisted settings; no new third-party source or algorithm is claimed.
 - `heokami-023` (local integration work, 2026-09-29): restored native Ada MFG as the default while preserving explicit false kill switches, compatibility with `auto`/missing settings, GPU/architecture guards and all-or-nothing signature/patch fallbacks. The supplied diagnostics did not implicate MFG in the reported startup crash; no new third-party source or algorithm is claimed.
 - `heokami-021` (local integration work, 2026-09-27): added Vulkan post-SR guide upscale resources and synchronization, made `Auto` select B → C → A across DX12/Vulkan, and repaired Vulkan latency-report import so the menu can display timing data. No new third-party source or algorithm is claimed.

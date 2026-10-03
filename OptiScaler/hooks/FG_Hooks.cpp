@@ -1113,8 +1113,11 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     auto& state = State::Instance();
     auto config = Config::Instance();
 
-    if (state.isShuttingDown)
+    if (state.isShuttingDown || state.deviceLost.load(std::memory_order_acquire))
     {
+        // After DXGI reports a removed device, do not record more FG/NR/FX work against
+        // objects owned by the dead device. Passing through lets the game perform its
+        // normal device-lost/restart path without another injected submission.
         if (pPresentParameters == nullptr)
             return o_FGSCPresent(This, SyncInterval, Flags);
         else
@@ -1304,7 +1307,14 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     else
     {
         if (result == DXGI_ERROR_DEVICE_REMOVED && state.currentD3D12Device != nullptr)
+        {
             Util::GetDeviceRemovedReason(state.currentD3D12Device);
+            // The diagnostic showed Present returning DEVICE_REMOVED while the device
+            // reason was DEVICE_HUNG. Stop issuing injected GPU work after that TDR.
+            const bool alreadyLatched = state.deviceLost.exchange(true, std::memory_order_acq_rel);
+            if (!alreadyLatched)
+                LOG_ERROR("FGHooks::FGPresent latched device-lost state after Present failure");
+        }
     }
 
     if (tokenResult == sl::Result::eOk && localToken != nullptr && fgFeatureActive &&

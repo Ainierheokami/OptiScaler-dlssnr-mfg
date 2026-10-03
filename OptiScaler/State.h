@@ -10,6 +10,7 @@
 #include <set>
 #include <deque>
 #include <mutex>
+#include <atomic>
 #include <sl_dlss_g.h>
 #include <vulkan/vulkan.h>
 #include <ankerl/unordered_dense.h>
@@ -336,6 +337,9 @@ class State
     ApiUpscalerInput currentInputApiName;
 
     bool isShuttingDown = false;
+    // A removed/hung device cannot safely accept another OptiScaler/FG command list;
+    // keep the latch for the process lifetime because the game normally restarts after TDR.
+    std::atomic_bool deviceLost = false;
     std::set<PVOID> modulesToFree;
 
     // menu warnings
