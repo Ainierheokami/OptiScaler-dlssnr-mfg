@@ -21,6 +21,7 @@
 #include "DlssNr_Guides.h"
 #include "DlssNr_TemporalContext.h"
 #include <shaders/dlssnr/DlssNr_StartupGuard.h>
+#include <dlssnr/DlssNrTransition.h>
 
 #include <Config.h>
 #include <State.h>
@@ -561,6 +562,7 @@ struct NrState
     float builtSkinStructure = 0.0f;
     bool builtAutoMask = false;
     unsigned long long settledAt = 0;
+    DlssNr::NrTuningTransition tuningTransition;
 
     // Once something fails there is no recovering it mid-session, and retrying every frame turns a
     // failure into a crash. It stays off and says why.
@@ -3539,7 +3541,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // effect when the feature is rebuilt. TuningMatchesFeature was written to notice that and then
     // never called, which is why every one of these controls appeared to do nothing until something
     // else -- a resolution change -- happened to force a rebuild by accident.
-    const bool tuningChanged = !TuningMatchesFeature(cfg, passOffset, requestedPasses);
+    const bool rawTuningChanged = !TuningMatchesFeature(cfg, passOffset, requestedPasses);
+    const bool tuningOnlyChanged = g_nr.feature != nullptr && rawTuningChanged && !formatChanged &&
+                                   !resolutionChanged && !placementChanged && !proxyBackend;
+    if (tuningOnlyChanged)
+        g_nr.tuningTransition.StartOrReverse(true);
+    else if (!rawTuningChanged)
+        g_nr.tuningTransition.CancelIfSettingReverted(false, g_nr.feature != nullptr);
+    const bool tuningTransitionRebuild =
+        tuningOnlyChanged && g_nr.tuningTransition.phase == DlssNr::NrTuningTransition::Phase::AwaitingCreate;
+    const bool tuningChanged = rawTuningChanged &&
+                               (!tuningOnlyChanged || tuningTransitionRebuild);
 
     // Two isolated contexts may legitimately own separate features, but NGX feature creation is not
     // safe twice on one D3D12 command list in one submission epoch. Claim before any barrier,
@@ -3929,6 +3941,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.featurePendingSubmission = true;
         g_nr.featureCreateEpoch = frame.SubmissionEpoch;
         RecordBuiltPrimaryTuning(cfg);
+        g_nr.tuningTransition.FeatureCreated(tuningTransitionRebuild);
         LOG_INFO("DLSS-NR model feature created from {}", snippet->string());
         LOG_INFO("DLSS-NR running {}: target {}x{}, model {}x{} (scale {:.2f}), guides {}x{} "
                  "(preset {}, intensity {}, style {}, build epoch {})",
@@ -5268,7 +5281,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         const unsigned int pass = passOffset + localPass;
         void* const passFeature = pass == 0 ? g_nr.feature : g_nr.passFeature[pass];
         const bool passReset = g_nr.reset || (pass > 0 && g_nr.passNeedsReset[pass]);
-        const auto tuning = PassTuning(cfg, pass);
+        const auto& tuning = g_nr.builtPassTuning[pass];
 
         if (!MakeModelWritable(passOutput))
         {
@@ -5281,7 +5294,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             workWidth, workHeight, guideWidth, guideHeight, motionWidth, motionHeight,
             depthBaseX, depthBaseY, motionBaseX, motionBaseY, g_nr.guideDepthInverted ? 1 : 0,
             passReset ? 1 : 0, tuning.intensity,
-            (int) PassStyle(cfg, pass), tuning.structure,
+            (int) g_nr.builtStyle[pass], tuning.structure,
             tuning.tone, tuning.skin,
             tuning.autoMask ? 1 : 0, g_nr.guideMvScaleX * mvToWorkX,
             g_nr.guideMvScaleY * mvToWorkY);
@@ -5311,6 +5324,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_ngxTime->End(cmdList);
 
     g_nr.reset = false;
+
+    g_nr.tuningTransition.Advance(frame.SubmissionEpoch);
 
     // Supersampling probe: report the model working ABOVE native so a test log tells us whether NGX even
     // accepts a super-native evaluate and what it returns. Once per working-size change, or on any error.
@@ -5436,7 +5451,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         resolveParams.UseExposureWhitePoint = useExposureWhitePoint;
         resolveParams.Width = width;
         resolveParams.Height = height;
-        resolveParams.TransferStrength = cfg.DlssNrTransferStrength.value_or_default();
+        const float transitionWeight = std::clamp(g_nr.tuningTransition.weight, 0.0f, 1.0f);
+        resolveParams.TransferStrength = cfg.DlssNrTransferStrength.value_or_default() * transitionWeight;
         const auto strength = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 1.0f; };
         resolveParams.SkinProtection = cfg.DlssNrSkinProtection.value_or_default();
         resolveParams.ShowSkinMask = cfg.DlssNrShowSkinMask.value_or_default();
@@ -5444,7 +5460,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         resolveParams.SkinColour = cfg.DlssNrSkinToneEnabled.value_or_default() ? strength(cfg.DlssNrSkinColour.value_or_default()) : 0.0f;
         resolveParams.EnvironmentDetail = strength(cfg.DlssNrEnvironmentDetail.value_or_default());
         resolveParams.EnvironmentColour = strength(cfg.DlssNrEnvironmentColour.value_or_default());
-        resolveParams.ColourStrength = cfg.DlssNrColourStrength.value_or_default();
+        resolveParams.ColourStrength = cfg.DlssNrColourStrength.value_or_default() * transitionWeight;
         resolveParams.ChromaGuard = std::isfinite(cfg.DlssNrChromaGuard.value_or_default())
                                         ? std::clamp(cfg.DlssNrChromaGuard.value_or_default(), 0.0f, 4.0f)
                                         : 0.0f;
@@ -6104,7 +6120,7 @@ void ApplyResidualAcrossRr(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramet
     apply.Mode = DlssNrResidualMode_Apply;
     apply.Width = (unsigned) desc.Width;
     apply.Height = desc.Height;
-    apply.TransferStrength = std::clamp(strength, 0.0f, 1.0f);
+    apply.TransferStrength = std::clamp(strength * std::clamp(g_nr.tuningTransition.weight, 0.0f, 1.0f), 0.0f, 1.0f);
     const bool composed = g_compose->DispatchResidualPass(cmdList, apply, output,
         g_nrResidual.residualHistory[g_nrResidual.residualHistoryIndex & 1u], nullptr, nullptr, g_nrResidual.residualComposed);
     if (!composed)

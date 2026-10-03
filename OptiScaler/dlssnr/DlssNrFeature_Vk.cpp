@@ -14,6 +14,7 @@
 #include <shaders/dlssnr/DlssNr_Guide_Vk.h>
 #include <shaders/dlssnr/DlssNr_Guides.h>
 #include <shaders/dlssnr/DlssNr_StartupGuard.h>
+#include <dlssnr/DlssNrTransition.h>
 #include <shaders/output_scaling/OS_Vk.h>
 
 #include <algorithm>
@@ -224,6 +225,7 @@ struct VkState
     std::array<NrPassTuning, MaxPassCount> builtTuning {};
     std::array<unsigned int, MaxPassCount> builtPreset {};
     std::array<unsigned int, MaxPassCount> builtStyle {};
+    NrTuningTransition tuningTransition;
     unsigned int activePasses = 0;
     bool frameGenerationPaused = false;
     DlssNrStartupGuard startupGuard;
@@ -1463,7 +1465,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         }
     }
 
-    bool tuningChanged = false;
+    bool rawTuningChanged = false;
     // Check inactive-but-already-built layers too. A user can tune pass 2 while running one pass;
     // keeping that stale feature around would make the later pass silently ignore the new setting.
     for (unsigned int pass = 0; pass < MaxPassCount; ++pass)
@@ -1472,13 +1474,24 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             (g_vk.builtTuning[pass] != PassTuning(cfg, pass) ||
              g_vk.builtPreset[pass] != PassPreset(cfg, pass) ||
              g_vk.builtStyle[pass] != PassStyle(cfg, pass)))
-            tuningChanged = true;
+            rawTuningChanged = true;
     }
+
+    const bool dimensionChanged = g_vk.width != width || g_vk.height != height ||
+                                  g_vk.workWidth != workWidth || g_vk.workHeight != workHeight;
+    const bool tuningOnlyChanged = g_vk.feature != nullptr && rawTuningChanged && !dimensionChanged;
+    if (tuningOnlyChanged)
+        g_vk.tuningTransition.StartOrReverse(true);
+    else if (!rawTuningChanged)
+        g_vk.tuningTransition.CancelIfSettingReverted(false, g_vk.feature != nullptr);
+    const bool tuningTransitionRebuild =
+        tuningOnlyChanged && g_vk.tuningTransition.phase == NrTuningTransition::Phase::AwaitingCreate;
+    const bool tuningChanged = rawTuningChanged &&
+                               (!tuningOnlyChanged || tuningTransitionRebuild);
 
     // Resize. The feature is built for a size and has to be rebuilt when the frame OR the working
     // size changes -- moving the slider is a rebuild, which is why it is compared here.
-    if (g_vk.width != width || g_vk.height != height || g_vk.workWidth != workWidth ||
-        g_vk.workHeight != workHeight || tuningChanged)
+    if (dimensionChanged || tuningChanged)
     {
         // This block releases the feature and frees the surfaces below IMMEDIATELY. A frame-size
         // change is already fenced by the game -- it recreates the swapchain around it -- but moving
@@ -1623,6 +1636,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
         LOG_INFO("DLSS-NR Vulkan: feature up at {}x{} (frame {}x{})", workWidth, workHeight, width, height);
         g_vk.builtTuning[0] = tuning;
+        g_vk.tuningTransition.FeatureCreated(tuningTransitionRebuild);
         g_vk.builtPreset[0] = PassPreset(cfg, 0);
         g_vk.builtStyle[0] = PassStyle(cfg, 0);
         vkCmdSetEvent(cmdBuffer, g_vk.createdEvents[0], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
@@ -1878,7 +1892,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     encode.Passthrough = linearHdr ? 0u : 1u;
     encode.ReversibleMode = cfg.DlssNrReversibleMode.value_or_default();
     encode.ApplyModel = cfg.DlssNrApplyModel.value_or_default() ? 1u : 0u;
-    encode.TransferStrength = cfg.DlssNrTransferStrength.value_or_default();
+    const float transitionWeight = std::clamp(g_vk.tuningTransition.weight, 0.0f, 1.0f);
+    encode.TransferStrength = cfg.DlssNrTransferStrength.value_or_default() * transitionWeight;
     const auto strength = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 1.0f; };
     encode.SkinProtection = cfg.DlssNrSkinProtection.value_or_default();
     encode.ShowSkinMask = cfg.DlssNrShowSkinMask.value_or_default();
@@ -1886,7 +1901,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     encode.SkinColour = cfg.DlssNrSkinToneEnabled.value_or_default() ? strength(cfg.DlssNrSkinColour.value_or_default()) : 0.0f;
     encode.EnvironmentDetail = strength(cfg.DlssNrEnvironmentDetail.value_or_default());
     encode.EnvironmentColour = strength(cfg.DlssNrEnvironmentColour.value_or_default());
-    encode.ColourStrength = cfg.DlssNrColourStrength.value_or_default();
+    encode.ColourStrength = cfg.DlssNrColourStrength.value_or_default() * transitionWeight;
     encode.ChromaGuard = std::isfinite(cfg.DlssNrChromaGuard.value_or_default())
                              ? std::clamp(cfg.DlssNrChromaGuard.value_or_default(), 0.0f, 4.0f)
                              : 0.0f;
@@ -2231,7 +2246,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     {
         const unsigned int pass = passOffset + localPass;
         void* const feature = pass == 0 ? g_vk.feature : g_vk.passFeatures[pass];
-        const auto tuning = PassTuning(cfg, pass);
+        const auto& tuning = g_vk.builtTuning[pass];
         const bool reset = resetAll || g_vk.passNeedsReset[pass];
 
         // NGX receives read/write resource wrappers in GENERAL, matching the original single-pass
@@ -2244,7 +2259,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             motionForEvaluate, &passOutput->ngx, workWidth, workHeight, guideWidth, guideHeight,
             motionWidth, motionHeight, depthBaseX, depthBaseY, motionBaseX, motionBaseY,
             depthInverted ? 1 : 0,
-            reset ? 1 : 0, tuning.intensity, (int) PassStyle(cfg, pass), tuning.structure, tuning.tone,
+            reset ? 1 : 0, tuning.intensity, (int) g_vk.builtStyle[pass], tuning.structure, tuning.tone,
             tuning.skin, tuning.autoMask ? 1 : 0, mvX, mvY);
 
         if (evaluated != 1)

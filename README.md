@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-027`**. Future delivered integration
+The current integration package is **`heokami-028`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -90,6 +90,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 ### Recent Heokami milestones
 
 - `heokami-027` (local integration work, 2026-10-03): hardened dump collection by enabling per-user LocalDumps from the shipped batch collector, scanning additional standard dump locations, correlating generic WER dump names with report metadata, and recording scan failures and evidence timestamps.
+- `heokami-028` (local integration work, 2026-10-03): added guarded DLSS-NR tuning transitions that fade model composition out before a create-time parameter rebuild and fade it back in after the replacement feature is ready; DX12/Vulkan keep their existing GPU ordering and wait guards, and no third-party algorithm is claimed.
 - `heokami-026` (local integration work, 2026-10-03): restored the DLSS-NR model preset controls in the live NR layer editor, including per-pass inheritance and overrides for model preset indices 0..3.
 - `heokami-025` (local integration work, 2026-10-04): latched DXGI device-loss after a failed Present and bypassed further injected FG/NR/FX submissions, reducing cascading command-list work after the reported RTX 4090 `DXGI_ERROR_DEVICE_HUNG` TDR. No new third-party source or algorithm is claimed.
 - `heokami-022` (`e302c290`, follow-up `93ac60a6`, 2026-09-28): made the native Ada MFG in-memory patch an explicit opt-in with safe-off defaults, migrated legacy unlock-only configurations to disabled values on load/save, and kept the Ada gate disabled when an Ampere/Turing fallback path is selected. This targets the restart instability reported with persisted settings; no new third-party source or algorithm is claimed.
@@ -250,5 +251,3 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the MFG compatibility a
 Licensed under the **GNU General Public License v3.0**, same as upstream OptiScaler. See [LICENSE](LICENSE).
 
 This is an unofficial integration fork: modifications are documented by this repository's history and in [NOTICE.md](NOTICE.md). Third-party components (including the GPLv3-derived `dlssg_sm86` runtime, the MIT-licensed MFGAdaUnlock-RenoDx work, and the DLSS-NR colour-composition attribution) are covered in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-
