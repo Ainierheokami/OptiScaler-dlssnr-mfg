@@ -15,7 +15,7 @@ param(
     [switch]$Zip
 )
 $ErrorActionPreference = "Stop"
-$scriptVersion = "2.1"
+$scriptVersion = "2.2"
 $collectedAt = Get-Date
 $since = $collectedAt.AddHours(-$EventHours)
 if ([string]::IsNullOrWhiteSpace($InstallRoot)) { $InstallRoot = $GameRoot }
@@ -95,32 +95,150 @@ Save-Report 'application-crash-events.txt' { Get-WinEvent -FilterHashtable @{Log
 Save-Report 'system-graphics-events.txt' { Get-WinEvent -FilterHashtable @{LogName='System';StartTime=$since} -MaxEvents 5000 | Where-Object { $_.Id -in @(14,17,18,19,4101,6008) -or $_.ProviderName -match '(?i)display|nvlddmkm|amdwddmg|whea|dxgkrnl|kernel-power' } | Select-Object TimeCreated,ProviderName,Id,LevelDisplayName,Message | Format-List }
 
 # Inventory and copy relevant recent user-mode dumps; skip full memory dumps and cap size.
+# WER often gives the dump a generic name, so matching only the dump filename misses the crash.
 $dumpRoots = New-Object System.Collections.Generic.List[string]
-foreach($root in @((Join-Path $env:LOCALAPPDATA 'CrashDumps'),(Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportArchive'),(Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportQueue'),(Join-Path $env:SystemRoot 'Minidump'),(Join-Path $env:TEMP 'CrashDumps'))) {
-    try { $resolved = (Resolve-Path -LiteralPath $root -ErrorAction Stop).Path; if(-not ($dumpRoots -contains $resolved)){$dumpRoots.Add($resolved)} } catch {}
+$dumpCandidates = @(
+    (Join-Path $env:LOCALAPPDATA 'CrashDumps'),
+    (Join-Path $env:ProgramData 'CrashDumps'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportArchive'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportQueue'),
+    (Join-Path $env:ProgramData 'Microsoft\Windows\WER\Temp'),
+    (Join-Path $env:SystemRoot 'Minidump'),
+    (Join-Path $env:SystemRoot 'LiveKernelReports'),
+    (Join-Path $env:TEMP 'CrashDumps'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\CrashDumps'),
+    $resolvedInstallRoot
+)
+foreach($root in $dumpCandidates) {
+    try {
+        $resolved = (Resolve-Path -LiteralPath $root -ErrorAction Stop).Path
+        if(-not ($dumpRoots -contains $resolved)) { $dumpRoots.Add($resolved) }
+    } catch {}
 }
-foreach($root in @($resolvedInstallRoot)) { try { $resolved=(Resolve-Path -LiteralPath $root -ErrorAction Stop).Path; if(-not ($dumpRoots -contains $resolved)){$dumpRoots.Add($resolved)} } catch {} }
 $customDumpFolders = New-Object System.Collections.Generic.List[string]
 foreach($hive in @('HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps','HKLM:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps')) {
     if(Test-Path -LiteralPath $hive) {
-        foreach($key in @(Get-ChildItem -LiteralPath $hive -ErrorAction SilentlyContinue)) { try { $folder=(Get-ItemProperty -LiteralPath $key.PSPath -Name DumpFolder -ErrorAction SilentlyContinue).DumpFolder; if($folder){$resolved=(Resolve-Path -LiteralPath $folder -ErrorAction SilentlyContinue).Path; if($resolved -and -not ($customDumpFolders -contains $resolved)){$customDumpFolders.Add($resolved)}} } catch {} }
-        try { $folder=(Get-ItemProperty -LiteralPath $hive -Name DumpFolder -ErrorAction SilentlyContinue).DumpFolder; if($folder){$resolved=(Resolve-Path -LiteralPath $folder -ErrorAction SilentlyContinue).Path; if($resolved -and -not ($customDumpFolders -contains $resolved)){$customDumpFolders.Add($resolved)}} } catch {}
+        foreach($key in @(Get-ChildItem -LiteralPath $hive -ErrorAction SilentlyContinue)) {
+            try {
+                $folder=(Get-ItemProperty -LiteralPath $key.PSPath -Name DumpFolder -ErrorAction SilentlyContinue).DumpFolder
+                if($folder) {
+                    $resolved=(Resolve-Path -LiteralPath $folder -ErrorAction SilentlyContinue).Path
+                    if($resolved -and -not ($customDumpFolders -contains $resolved)) { $customDumpFolders.Add($resolved) }
+                }
+            } catch {}
+        }
+        try {
+            $folder=(Get-ItemProperty -LiteralPath $hive -Name DumpFolder -ErrorAction SilentlyContinue).DumpFolder
+            if($folder) {
+                $resolved=(Resolve-Path -LiteralPath $folder -ErrorAction SilentlyContinue).Path
+                if($resolved -and -not ($customDumpFolders -contains $resolved)) { $customDumpFolders.Add($resolved) }
+            }
+        } catch {}
     }
 }
-foreach($root in $customDumpFolders){if(-not ($dumpRoots -contains $root)){$dumpRoots.Add($root)}}
-Save-Report 'crash-dump-configuration.txt' { 'LocalDumps registry configuration (read-only):'; foreach($regPath in @('HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps','HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps')) { ''; "[$regPath]"; & reg.exe query $regPath /s 2>&1; if($LASTEXITCODE -ne 0){'(key not found or inaccessible)'} }; ''; 'This collector does not enable LocalDumps or change registry settings.' }
-$dumpRows=New-Object System.Collections.Generic.List[object]; $dumpCount=0; $dumpBytes=[int64]0; $maxDumpBytes=[int64](512MB); $maxTotalDumpBytes=[int64](1GB); $dumpExtensions=@('.dmp','.mdmp','.hdmp'); $targetRegex=(($matchNames | ForEach-Object {[Regex]::Escape($_)}) -join '|'); $werReportCache=@{}
-if($ConfigureLocalDumps) { try { $localDumpFolder=Join-Path $env:LOCALAPPDATA 'OptiScaler\CrashDumps'; New-Item -ItemType Directory -Path $localDumpFolder -Force | Out-Null; $localDumpRoot='HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps'; New-Item -ItemType Directory -Path $localDumpRoot -Force | Out-Null; foreach($exe in @($executables)) { $key=Join-Path $localDumpRoot $exe.Name; New-Item -ItemType Directory -Path $key -Force -ErrorAction Stop | Out-Null; New-ItemProperty -LiteralPath $key -Name DumpFolder -PropertyType String -Value $localDumpFolder -Force -ErrorAction Stop | Out-Null; New-ItemProperty -LiteralPath $key -Name DumpType -PropertyType DWord -Value 2 -Force -ErrorAction Stop | Out-Null; New-ItemProperty -LiteralPath $key -Name DumpCount -PropertyType DWord -Value 5 -Force -ErrorAction Stop | Out-Null }; Save-Text (Join-Path $OutputRoot 'local-dumps-configured.txt') (("Configured per-user WER LocalDumps for discovered executables.`r`nDump folder: {0}`r`nDumpType: 2 (full user-mode dump)`r`nDumpCount: 5`r`nReproduce the crash, then run this collector again with -IncludeDumps." -f $localDumpFolder)) } catch { Save-Text (Join-Path $OutputRoot 'local-dumps-configured.txt') ('Could not configure per-user WER LocalDumps: '+$_.Exception.Message) } }
+foreach($root in $customDumpFolders) { if(-not ($dumpRoots -contains $root)) { $dumpRoots.Add($root) } }
+Save-Text (Join-Path $OutputRoot 'dump-roots.txt') (($dumpRoots | ForEach-Object { $_ }) -join [Environment]::NewLine)
+Save-Report 'crash-dump-configuration.txt' {
+    'LocalDumps registry configuration (read-only):'
+    foreach($regPath in @('HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps','HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps')) {
+        ''
+        "[$regPath]"
+        & reg.exe query $regPath /s 2>&1
+        if($LASTEXITCODE -ne 0) { '(key not found or inaccessible)' }
+    }
+    ''
+    'This collector only changes registry settings when -ConfigureLocalDumps is supplied.'
+}
+$dumpRows=New-Object System.Collections.Generic.List[object]
+$dumpCount=0
+$dumpBytes=[int64]0
+$maxDumpBytes=[int64](512MB)
+$maxTotalDumpBytes=[int64]1GB
+$dumpExtensions=@('.dmp','.mdmp','.hdmp')
+$targetRegex=(($matchNames | ForEach-Object {[Regex]::Escape($_)}) -join '|')
+$werReportCache=@{}
+$dumpScanErrors=New-Object System.Collections.Generic.List[string]
+if($ConfigureLocalDumps) {
+    try {
+        $localDumpFolder=Join-Path $env:LOCALAPPDATA 'OptiScaler\CrashDumps'
+        New-Item -ItemType Directory -Path $localDumpFolder -Force | Out-Null
+        $localDumpRoot='HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+        New-Item -ItemType Directory -Path $localDumpRoot -Force | Out-Null
+        foreach($exe in @($executables)) {
+            $key=Join-Path $localDumpRoot $exe.Name
+            New-Item -ItemType Directory -Path $key -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DumpFolder -PropertyType String -Value $localDumpFolder -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DumpType -PropertyType DWord -Value 2 -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -LiteralPath $key -Name DumpCount -PropertyType DWord -Value 5 -Force -ErrorAction Stop | Out-Null
+        }
+        Save-Text (Join-Path $OutputRoot 'local-dumps-configured.txt') (('Configured per-user WER LocalDumps for discovered executables.`r`nDump folder: {0}`r`nDumpType: 2 (full user-mode dump)`r`nDumpCount: 5`r`nReproduce the crash, then run this collector again with -IncludeDumps.' -f $localDumpFolder))
+    } catch {
+        Save-Text (Join-Path $OutputRoot 'local-dumps-configured.txt') ('Could not configure per-user WER LocalDumps: '+$_.Exception.Message)
+    }
+}
 foreach($root in $dumpRoots) {
-    foreach($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension.ToLowerInvariant() -in $dumpExtensions })) {
-        if($file.FullName -like ($OutputRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar + '*')){continue}; $relevant=$false; $reason=''; if($file.LastWriteTime -lt $since){$reason='outside event window'} else { $relevant=($file.Name -match $targetRegex); if(-not $relevant -and $file.FullName -match '(?i)\\Report(?:Archive|Queue)\\'){ $reportDir=Split-Path -Parent $file.FullName; if(-not $werReportCache.ContainsKey($reportDir)){$werReportCache[$reportDir]=((Get-ChildItem -LiteralPath $reportDir -Filter '*.wer' -File -ErrorAction SilentlyContinue | ForEach-Object {try{[IO.File]::ReadAllText($_.FullName)}catch{''}})-join "`n")}; $relevant=$werReportCache[$reportDir] -match $targetRegex }; if(-not $relevant){$reason='name/path/report did not match target process'} }
-        $row=[PSCustomObject]@{Source=$file.FullName;Length=$file.Length;LastWriteTime=$file.LastWriteTime;Relevant=$relevant;Copied=$false;Destination='';Reason=$reason}
-        if($IncludeDumps -and $relevant){ if($file.Length -gt $maxDumpBytes){$row.Reason='per-file size cap (512 MB)'} elseif(($dumpBytes+$file.Length) -gt $maxTotalDumpBytes){$row.Reason='total size cap (1 GB)'} else {try{$dest=Join-Path $OutputRoot ("dumps\\{0:D3}-{1}" -f (++$dumpCount,(SafeName $file.Name)));Copy-Item -LiteralPath $file.FullName -Destination $dest -Force -ErrorAction Stop;$dumpBytes+=$file.Length;$row.Copied=$true;$row.Destination=$dest}catch{$row.Reason='copy failed: '+$_.Exception.Message}} }
+    $files = @()
+    try {
+        $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction Stop | Where-Object { $_.Extension.ToLowerInvariant() -in $dumpExtensions })
+    } catch {
+        $dumpScanErrors.Add(('{0}: {1}' -f $root, $_.Exception.Message))
+        $files = @(Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension.ToLowerInvariant() -in $dumpExtensions })
+    }
+    foreach($file in $files) {
+        $outputPrefix=$OutputRoot.TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        if($file.FullName.StartsWith($outputPrefix,[StringComparison]::OrdinalIgnoreCase)) { continue }
+        $isWer = $file.FullName -match '(?i)\\Report(?:Archive|Queue|Temp)\\'
+        $reportText=''
+        $reportTime=$null
+        $reportDirectoryTime=$null
+        if($isWer) {
+            $reportDir=Split-Path -Parent $file.FullName
+            if(-not $werReportCache.ContainsKey($reportDir)) {
+                $werFiles=@(Get-ChildItem -LiteralPath $reportDir -Filter '*.wer' -File -ErrorAction SilentlyContinue)
+                $werReportCache[$reportDir]=[PSCustomObject]@{
+                    Text=(($werFiles | ForEach-Object { try { [IO.File]::ReadAllText($_.FullName) } catch { '' } }) -join "`n")
+                    Time=($werFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+                    DirectoryTime=(Get-Item -LiteralPath $reportDir -ErrorAction SilentlyContinue).LastWriteTime
+                }
+            }
+            $reportText=$werReportCache[$reportDir].Text
+            $reportTime=$werReportCache[$reportDir].Time
+            $reportDirectoryTime=$werReportCache[$reportDir].DirectoryTime
+        }
+        $eventTime=$file.LastWriteTime
+        if($reportTime -and $reportTime -gt $eventTime) { $eventTime=$reportTime }
+        if($reportDirectoryTime -and $reportDirectoryTime -gt $eventTime) { $eventTime=$reportDirectoryTime }
+        $recent=($eventTime -ge $since)
+        $knownCrashFolder=($root -match '(?i)(?:CrashDumps|Minidump|LiveKernelReports)$')
+        $nameMatch=($targetRegex -and $file.Name -match $targetRegex)
+        $pathMatch=($targetRegex -and $file.FullName -match $targetRegex)
+        $reportMatch=($targetRegex -and $reportText -match $targetRegex)
+        $relevant=$false
+        $reason=''
+        if(-not $recent) { $reason='outside event window' }
+        elseif($nameMatch -or $pathMatch -or $reportMatch) { $relevant=$true; $reason='matched target process metadata' }
+        elseif($knownCrashFolder) { $relevant=$true; $reason='recent dump in known crash-dump folder' }
+        else { $reason='name/path/report did not match target process' }
+        $row=[PSCustomObject]@{Source=$file.FullName;Length=$file.Length;LastWriteTime=$file.LastWriteTime;EvidenceTime=$eventTime;Relevant=$relevant;Copied=$false;Destination='';Reason=$reason}
+        if($IncludeDumps -and $relevant) {
+            if($file.Length -gt $maxDumpBytes) { $row.Reason='per-file size cap (512 MB)' }
+            elseif(($dumpBytes+$file.Length) -gt $maxTotalDumpBytes) { $row.Reason='total size cap (1 GB)' }
+            else {
+                try {
+                    $dest=Join-Path $OutputRoot ("dumps\{0:D3}-{1}" -f (++$dumpCount,(SafeName $file.Name)))
+                    Copy-Item -LiteralPath $file.FullName -Destination $dest -Force -ErrorAction Stop
+                    $dumpBytes+=$file.Length
+                    $row.Copied=$true
+                    $row.Destination=$dest
+                } catch { $row.Reason='copy failed: '+$_.Exception.Message }
+            }
+        }
         $dumpRows.Add($row)
     }
 }
+Save-Text (Join-Path $OutputRoot 'dump-scan-errors.txt') (($dumpScanErrors | ForEach-Object { $_ }) -join [Environment]::NewLine)
 Save-Text (Join-Path $OutputRoot 'dump-inventory.csv') (($dumpRows | ConvertTo-Csv -NoTypeInformation) -join [Environment]::NewLine)
-Save-Text (Join-Path $OutputRoot 'dump-summary.txt') (("Dump roots scanned: {0}`r`nCandidate dump files: {1}`r`nRelevant dumps copied: {2}`r`nCopied bytes: {3}`r`nDump copying requested: {4}`r`nIf no dump is present, configure WER LocalDumps before reproducing." -f $dumpRoots.Count,$dumpRows.Count,$dumpCount,$dumpBytes,$IncludeDumps))
+Save-Text (Join-Path $OutputRoot 'dump-summary.txt') (("Dump roots scanned: {0}`r`nCandidate dump files: {1}`r`nRelevant dumps copied: {2}`r`nCopied bytes: {3}`r`nDump copying requested: {4}`r`nLocalDumps configured this run: {5}`r`nIf no dump is present, run the collector with -ConfigureLocalDumps, reproduce the crash, then run it again with -IncludeDumps." -f $dumpRoots.Count,$dumpRows.Count,$dumpCount,$dumpBytes,$IncludeDumps,$ConfigureLocalDumps))
 
 $dxdiagTemp=Join-Path ([IO.Path]::GetTempPath()) ("OptiScaler-dxdiag-{0}.txt" -f [Guid]::NewGuid()); try { $dxdiag=Join-Path $env:SystemRoot 'System32\dxdiag.exe'; if(Test-Path $dxdiag){Start-Process $dxdiag -ArgumentList "/whql:off /t `"$dxdiagTemp`"" -WindowStyle Hidden -Wait | Out-Null; if(Test-Path $dxdiagTemp){Copy-RedactedText $dxdiagTemp (Join-Path $OutputRoot 'dxdiag.txt')|Out-Null}} } catch {Save-Text (Join-Path $OutputRoot 'dxdiag.error.txt') $_.Exception.Message} finally {Remove-Item $dxdiagTemp -Force -ErrorAction SilentlyContinue}
 if($Zip) { $zipPath="$OutputRoot.zip"; if(Test-Path $zipPath){Remove-Item $zipPath -Force}; Compress-Archive -Path (Join-Path $OutputRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal; Write-Output "Diagnostic zip: $zipPath" }
