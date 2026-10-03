@@ -85,7 +85,7 @@ if errorlevel 1 (
     pause
     goto finishError
 )
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Collect-OptiScalerDiagnostics.ps1" -InstallRoot "%~dp0." -EventHours 1 -Zip
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Collect-OptiScalerDiagnostics.ps1" -InstallRoot "%~dp0." -EventHours 1 -IncludeDumps -Zip
 set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 if "%EXIT_CODE%"=="0" (

@@ -8,6 +8,8 @@ rem so no separate log path is needed when both live in the same folder.
 set "GAME_ROOT=H:\game\Wuthering Waves\Wuthering Waves Game\Client\Binaries\Win64"
 set "EVENT_HOURS=72"
 set "INCLUDE_DUMP_INVENTORY=1"
+rem Set to 1 before reproducing to configure per-user WER full dumps.
+set "CONFIGURE_LOCAL_DUMPS=0"
 set "CREATE_ZIP=1"
 rem ==============================================================
 
@@ -39,7 +41,9 @@ echo Log path:  "%GAME_ROOT%\OptiScaler.log" (auto-detected)
 echo.
 
 set "DUMP_SWITCH="
-if "%INCLUDE_DUMP_INVENTORY%"=="1" set "DUMP_SWITCH=-IncludeDumpInventory"
+if "%INCLUDE_DUMP_INVENTORY%"=="1" set "DUMP_SWITCH=-IncludeDumps"
+set "CONFIGURE_DUMP_SWITCH="
+if "%CONFIGURE_LOCAL_DUMPS%"=="1" set "CONFIGURE_DUMP_SWITCH=-ConfigureLocalDumps"
 set "ZIP_SWITCH="
 if "%CREATE_ZIP%"=="1" set "ZIP_SWITCH=-Zip"
 
@@ -52,6 +56,7 @@ powershell.exe ^
     -GameRoot "%GAME_ROOT%" ^
     -EventHours %EVENT_HOURS% ^
     %DUMP_SWITCH% ^
+    %CONFIGURE_DUMP_SWITCH% ^
     %ZIP_SWITCH%
 set "EXIT_CODE=%ERRORLEVEL%"
 
