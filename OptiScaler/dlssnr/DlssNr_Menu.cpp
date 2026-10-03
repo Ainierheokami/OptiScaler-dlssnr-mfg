@@ -724,6 +724,19 @@ static void RenderPipelineEditor(Config* config)
 
 static void RenderNrLayerBody(Config* config, unsigned int source)
 {
+    static const char* presets[] = {
+        MENU_TEXT("Model preset 0", u8"\u6A21\u578B\u9884\u8BBE 0"),
+        MENU_TEXT("Model preset 1", u8"\u6A21\u578B\u9884\u8BBE 1"),
+        MENU_TEXT("Model preset 2", u8"\u6A21\u578B\u9884\u8BBE 2"),
+        MENU_TEXT("Model preset 3", u8"\u6A21\u578B\u9884\u8BBE 3")
+    };
+    static const char* inheritedPresets[] = {
+        MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u5C42\uFF09"),
+        MENU_TEXT("Model preset 0", u8"\u6A21\u578B\u9884\u8BBE 0"),
+        MENU_TEXT("Model preset 1", u8"\u6A21\u578B\u9884\u8BBE 1"),
+        MENU_TEXT("Model preset 2", u8"\u6A21\u578B\u9884\u8BBE 2"),
+        MENU_TEXT("Model preset 3", u8"\u6A21\u578B\u9884\u8BBE 3")
+    };
     static const char* styles[] = {
         MENU_TEXT("Standard", u8"\u6807\u51C6"),
         MENU_TEXT("Natural", u8"\u81EA\u7136"),
@@ -738,6 +751,16 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
 
     if (source == 0)
     {
+        int preset = static_cast<int>(std::min(config->DlssNrPreset.value_or_default(), 3u));
+        if (ImGui::Combo(MENU_TEXT("Model preset##nr-dynamic", u8"\u6A21\u578B\u9884\u8BBE##nr-dynamic"), &preset, presets,
+                         IM_ARRAYSIZE(presets)))
+            config->DlssNrPreset = static_cast<uint32_t>(preset);
+        ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-preset", u8"\u91CD\u7F6E##nr-dynamic-preset"),
+                          &config->DlssNrPreset, 0u);
+        HelpMarker(MENU_TEXT(
+            "Selects one of the built-in processing profiles in the NVIDIA DLSS-NR model. This is not a user-trained model or a separate model file.",
+            u8"\u9009\u62E9 NVIDIA DLSS-NR \u6A21\u578B\u5185\u7F6E\u7684\u5904\u7406\u914D\u7F6E\u3002\u8FD9\u4E0D\u662F\u7528\u6237\u8BAD\u7EC3\u7684\u6A21\u578B\uFF0C\u4E5F\u4E0D\u662F\u72EC\u7ACB\u7684\u6A21\u578B\u6587\u4EF6\u3002"));
+
         int style = static_cast<int>(std::min(config->DlssNrStyle.value_or_default(), 2u));
         if (ImGui::Combo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &style, styles,
                          IM_ARRAYSIZE(styles)))
@@ -762,6 +785,10 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
 
     if (source == 1)
     {
+        InheritedProfileCombo(MENU_TEXT("Model preset##nr-dynamic", u8"\u6A21\u578B\u9884\u8BBE##nr-dynamic"), &config->DlssNrPass2Preset,
+                              inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+        ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-preset", u8"\u91CD\u7F6E##nr-dynamic-preset"),
+                                   &config->DlssNrPass2Preset);
         InheritedProfileCombo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &config->DlssNrPass2Style,
                               inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
         ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
@@ -785,6 +812,10 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
         return;
     }
 
+    InheritedProfileCombo(MENU_TEXT("Model preset##nr-dynamic", u8"\u6A21\u578B\u9884\u8BBE##nr-dynamic"), &config->DlssNrPass3Preset,
+                          inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
+    ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-preset", u8"\u91CD\u7F6E##nr-dynamic-preset"),
+                               &config->DlssNrPass3Preset);
     InheritedProfileCombo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &config->DlssNrPass3Style,
                           inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
     ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
