@@ -15,7 +15,7 @@ param(
     [switch]$Zip
 )
 $ErrorActionPreference = "Stop"
-$scriptVersion = "2.2"
+$scriptVersion = "2.3"
 $collectedAt = Get-Date
 $since = $collectedAt.AddHours(-$EventHours)
 if ([string]::IsNullOrWhiteSpace($InstallRoot)) { $InstallRoot = $GameRoot }
@@ -157,6 +157,8 @@ $maxTotalDumpBytes=[int64]1GB
 $dumpExtensions=@('.dmp','.mdmp','.hdmp')
 $targetRegex=(($matchNames | ForEach-Object {[Regex]::Escape($_)}) -join '|')
 $werReportCache=@{}
+$copiedDumpKeys=@{}
+$installPrefix=$resolvedInstallRoot.TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 $dumpScanErrors=New-Object System.Collections.Generic.List[string]
 if($ConfigureLocalDumps) {
     try {
@@ -187,6 +189,9 @@ foreach($root in $dumpRoots) {
     foreach($file in $files) {
         $outputPrefix=$OutputRoot.TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
         if($file.FullName.StartsWith($outputPrefix,[StringComparison]::OrdinalIgnoreCase)) { continue }
+        # Earlier bundles sit beside this one and match the 'optiscaler' keyword; re-copying them
+        # nested every previous run's dumps into the new bundle.
+        if($file.FullName -match '(?i)[\\/]OptiScaler-Diagnostics-\d{8}-\d{6}[\\/]') { continue }
         $isWer = $file.FullName -match '(?i)\\Report(?:Archive|Queue|Temp)\\'
         $reportText=''
         $reportTime=$null
@@ -209,7 +214,12 @@ foreach($root in $dumpRoots) {
         if($reportTime -and $reportTime -gt $eventTime) { $eventTime=$reportTime }
         if($reportDirectoryTime -and $reportDirectoryTime -gt $eventTime) { $eventTime=$reportDirectoryTime }
         $recent=($eventTime -ge $since)
-        $knownCrashFolder=($root -match '(?i)(?:CrashDumps|Minidump|LiveKernelReports)$')
+        # Kernel and watchdog reports (GPU TDRs) are system-wide evidence for a graphics hang. The
+        # per-user CrashDumps folder holds every application's dumps, so it needs a name match.
+        $knownCrashFolder=($root -match '(?i)(?:Minidump|LiveKernelReports)$')
+        # Dumps the game's own crash reporter writes inside the installation (CrashSight, Unreal
+        # Saved\Crashes, ...) are named after the reporter rather than the executable.
+        $insideInstall=$file.FullName.StartsWith($installPrefix,[StringComparison]::OrdinalIgnoreCase)
         $nameMatch=($targetRegex -and $file.Name -match $targetRegex)
         $pathMatch=($targetRegex -and $file.FullName -match $targetRegex)
         $reportMatch=($targetRegex -and $reportText -match $targetRegex)
@@ -217,17 +227,21 @@ foreach($root in $dumpRoots) {
         $reason=''
         if(-not $recent) { $reason='outside event window' }
         elseif($nameMatch -or $pathMatch -or $reportMatch) { $relevant=$true; $reason='matched target process metadata' }
-        elseif($knownCrashFolder) { $relevant=$true; $reason='recent dump in known crash-dump folder' }
+        elseif($insideInstall) { $relevant=$true; $reason='recent dump written inside the game installation' }
+        elseif($knownCrashFolder) { $relevant=$true; $reason='recent kernel/watchdog report' }
         else { $reason='name/path/report did not match target process' }
         $row=[PSCustomObject]@{Source=$file.FullName;Length=$file.Length;LastWriteTime=$file.LastWriteTime;EvidenceTime=$eventTime;Relevant=$relevant;Copied=$false;Destination='';Reason=$reason}
+        $dumpKey=('{0}|{1}|{2:o}' -f $file.Name.ToLowerInvariant(),$file.Length,$file.LastWriteTimeUtc)
         if($IncludeDumps -and $relevant) {
-            if($file.Length -gt $maxDumpBytes) { $row.Reason='per-file size cap (512 MB)' }
+            if($copiedDumpKeys.ContainsKey($dumpKey)) { $row.Reason='duplicate of an already copied dump' }
+            elseif($file.Length -gt $maxDumpBytes) { $row.Reason='per-file size cap (512 MB)' }
             elseif(($dumpBytes+$file.Length) -gt $maxTotalDumpBytes) { $row.Reason='total size cap (1 GB)' }
             else {
                 try {
                     $dest=Join-Path $OutputRoot ("dumps\{0:D3}-{1}" -f (++$dumpCount,(SafeName $file.Name)))
                     Copy-Item -LiteralPath $file.FullName -Destination $dest -Force -ErrorAction Stop
                     $dumpBytes+=$file.Length
+                    $copiedDumpKeys[$dumpKey]=$true
                     $row.Copied=$true
                     $row.Destination=$dest
                 } catch { $row.Reason='copy failed: '+$_.Exception.Message }
