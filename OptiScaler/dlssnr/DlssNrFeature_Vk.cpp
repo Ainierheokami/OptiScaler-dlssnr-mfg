@@ -1810,9 +1810,40 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             if (guideDiag != 0 && loggedGuideDiag != guideDiag)
             {
                 loggedGuideDiag = guideDiag;
+                static const char* const kDiagNames[] = {
+                    "off", "upscale runs, model gets the game's guides",
+                    "game guides not read, model gets zeroed upscaled guides",
+                    "only the game's depth is read, model gets the game's guides",
+                    "only the game's motion is read, model gets the game's guides" };
                 LOG_WARN("DLSS-NR Vulkan: guide upscale diagnostic mode {} active ({})", guideDiag,
-                         guideDiag == 1 ? "upscale runs, model gets the game's guides"
-                                        : "game guides not read, model gets zeroed upscaled guides");
+                         kDiagNames[std::min(guideDiag, 4u)]);
+            }
+
+            // What the game handed over, once per change: the shape of an image is the first suspect
+            // when sampling it is what fails, and Vulkan cannot be asked for it after creation.
+            {
+                static VkImage loggedDepthImage = VK_NULL_HANDLE;
+                static VkImage loggedMotionImage = VK_NULL_HANDLE;
+                const auto describe = [](const char* what, const NVSDK_NGX_Resource_VK* r)
+                {
+                    const auto& info = r->Resource.ImageViewInfo;
+                    LOG_INFO("DLSS-NR Vulkan guide source {}: format {}, {}x{}, aspect 0x{:X}, mips {}+{}, "
+                             "layers {}+{}, type {}, read/write {}",
+                             what, (int) info.Format, info.Width, info.Height,
+                             (uint32_t) info.SubresourceRange.aspectMask, info.SubresourceRange.baseMipLevel,
+                             info.SubresourceRange.levelCount, info.SubresourceRange.baseArrayLayer,
+                             info.SubresourceRange.layerCount, (int) r->Type, r->ReadWrite ? "yes" : "no");
+                };
+                if (depth->Resource.ImageViewInfo.Image != loggedDepthImage)
+                {
+                    loggedDepthImage = depth->Resource.ImageViewInfo.Image;
+                    describe("depth", depth);
+                }
+                if (motion->Resource.ImageViewInfo.Image != loggedMotionImage)
+                {
+                    loggedMotionImage = motion->Resource.ImageViewInfo.Image;
+                    describe("motion", motion);
+                }
             }
 
             if (guideDiag == 2)
@@ -1866,10 +1897,12 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
             Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_GENERAL);
             Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_GENERAL);
-            const bool depthOk = guideDiag == 2 || g_vk.guidePass->DispatchDepth(
+            const bool skipDepthRead = guideDiag == 2 || guideDiag == 4;
+            const bool skipMotionRead = guideDiag == 2 || guideDiag == 3;
+            const bool depthOk = skipDepthRead || g_vk.guidePass->DispatchDepth(
                 cmdBuffer, depthConstants, DepthReadView(device, depth), g_vk.depthUpscaled.view,
                 GuideSourceLayout(depth->Resource.ImageViewInfo.Format));
-            const bool motionOk = depthOk && (guideDiag == 2 || g_vk.guidePass->DispatchMotion(
+            const bool motionOk = depthOk && (skipMotionRead || g_vk.guidePass->DispatchMotion(
                 cmdBuffer, motionConstants, motion->Resource.ImageViewInfo.ImageView,
                 g_vk.motionUpscaled.view, GuideSourceLayout(motion->Resource.ImageViewInfo.Format)));
             if (!depthOk || !motionOk)
@@ -1888,9 +1921,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-            // Diagnostic mode 1: the other half of B -- the game's guides are read and upscaled, but the
-            // model evaluates with the originals, exactly as strategy C would.
-            if (guideDiag == 1)
+            // Diagnostic modes 1, 3 and 4: the game's guides (both, depth only, motion only) are read and
+            // upscaled, but the model evaluates with the originals, exactly as strategy C would.
+            if (guideDiag == 1 || guideDiag == 3 || guideDiag == 4)
                 return true;
 
             depthForEvaluate = &g_vk.depthUpscaled.ngx;

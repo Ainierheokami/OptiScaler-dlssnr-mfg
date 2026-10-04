@@ -612,7 +612,8 @@ class Config
     // passes are sequential and each one needs the last one's output.
     CustomOptional<uint32_t> DlssNrPasses { 1 };
     // Vulkan strategy B diagnostics: 0 off, 1 = run the guide upscale but evaluate with the game's
-    // guides, 2 = skip reading the game's guides and evaluate with zeroed upscaled guides.
+    // guides, 2 = skip reading the game's guides and evaluate with zeroed upscaled guides,
+    // 3 / 4 = like 1 but read only the game's depth / motion.
     CustomOptional<uint32_t> DlssNrGuideUpscaleDiag { 0 };
     // Stable layer identities mapped onto sequential evaluations. The default keeps the legacy
     // Pass 1 -> Pass 2 -> Pass 3 order; the UI may reorder active layers without changing their

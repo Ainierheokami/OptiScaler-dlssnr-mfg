@@ -1261,16 +1261,18 @@ void RenderMenu(Config* config, float menuResScale)
         // upscaler has been seen, so it stays reachable after NR has failed.
         if (vulkan || DlssNr::HasSeenUpscalerVk())
         {
-            int guideDiag = (int) std::min(config->DlssNrGuideUpscaleDiag.value_or_default(), 2u);
+            int guideDiag = (int) std::min(config->DlssNrGuideUpscaleDiag.value_or_default(), 4u);
             const char* guideDiagLabels[] = {
                 MENU_TEXT("Off", u8"关闭"),
                 MENU_TEXT("1: Upscale runs, model gets game guides", u8"1：执行放大，模型使用游戏原始 Guide"),
-                MENU_TEXT("2: Skip game guides, model gets zeroed guides", u8"2：不读取游戏 Guide，模型使用清零 Guide")
+                MENU_TEXT("2: Skip game guides, model gets zeroed guides", u8"2：不读取游戏 Guide，模型使用清零 Guide"),
+                MENU_TEXT("3: Read game depth only", u8"3：只读取游戏深度"),
+                MENU_TEXT("4: Read game motion vectors only", u8"4：只读取游戏运动矢量")
             };
             if (ImGui::Combo(MENU_TEXT("Strategy B diagnostics (Vulkan)", u8"B 方案诊断（Vulkan）"), &guideDiag,
                              guideDiagLabels, IM_ARRAYSIZE(guideDiagLabels)))
             {
-                config->DlssNrGuideUpscaleDiag = (uint32_t) std::clamp(guideDiag, 0, 2);
+                config->DlssNrGuideUpscaleDiag = (uint32_t) std::clamp(guideDiag, 0, 4);
                 // The model's guide inputs change shape; start its history over, as a strategy change does.
                 DlssNr::RetryAfterFailureVk();
             }
@@ -1278,10 +1280,12 @@ void RenderMenu(Config* config, float menuResScale)
                 "Testing only, with strategy B selected. Splits B in two to find which half fails: "
                 "1 reads and upscales the game's guides but gives the model the originals; "
                 "2 never reads the game's guides and gives the model zeroed full-resolution guides "
-                "(the picture will look wrong). Set back to Off afterwards.",
+                "(the picture will look wrong); 3 / 4 read only the game's depth / motion vectors and give "
+                "the model the originals. Set back to Off afterwards.",
                 u8"仅用于测试，需先选择 B 方案。把 B 拆成两半以确定哪一半出错："
                 u8"1 会读取并放大游戏 Guide，但模型使用原始 Guide；"
-                u8"2 完全不读取游戏 Guide，模型使用清零的全分辨率 Guide（画面会不正常）。测试后请改回关闭。"));
+                u8"2 完全不读取游戏 Guide，模型使用清零的全分辨率 Guide（画面会不正常）。"
+                u8"3 / 4 只读取游戏深度 / 运动矢量，模型使用原始 Guide。测试后请改回关闭。"));
         }
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
