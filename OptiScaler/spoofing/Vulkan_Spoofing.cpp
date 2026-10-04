@@ -109,7 +109,9 @@ inline static void hkvkGetPhysicalDeviceProperties(VkPhysicalDevice physical_dev
         targetDeviceIdMatches)
     {
         auto deviceName = wstring_to_string(Config::Instance()->SpoofedGPUName.value_or_default());
-        std::strcpy(properties->deviceName, deviceName.c_str());
+        // deviceName is a fixed VK_MAX_PHYSICAL_DEVICE_NAME_SIZE array and the spoofed name comes
+        // from the ini; a long (or multi-byte) name overflowed it.
+        strncpy_s(properties->deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, deviceName.c_str(), _TRUNCATE);
 
         properties->vendorID = Config::Instance()->SpoofedVendorId.value_or_default();
         properties->deviceID = Config::Instance()->SpoofedDeviceId.value_or_default();
@@ -138,7 +140,9 @@ inline static void hkvkGetPhysicalDeviceProperties2(VkPhysicalDevice phys_dev, V
         targetDeviceIdMatches)
     {
         auto deviceName = wstring_to_string(Config::Instance()->SpoofedGPUName.value_or_default());
-        std::strcpy(properties2->properties.deviceName, deviceName.c_str());
+        // deviceName is a fixed VK_MAX_PHYSICAL_DEVICE_NAME_SIZE array and the spoofed name comes
+        // from the ini; a long (or multi-byte) name overflowed it.
+        strncpy_s(properties2->properties.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, deviceName.c_str(), _TRUNCATE);
         properties2->properties.vendorID = Config::Instance()->SpoofedVendorId.value_or_default();
         properties2->properties.deviceID = Config::Instance()->SpoofedDeviceId.value_or_default();
         properties2->properties.driverVersion = VK_MAKE_API_VERSION(999, 99, 0, 0);
@@ -186,7 +190,9 @@ inline static void hkvkGetPhysicalDeviceProperties2KHR(VkPhysicalDevice phys_dev
         targetDeviceIdMatches)
     {
         auto deviceName = wstring_to_string(Config::Instance()->SpoofedGPUName.value_or_default());
-        std::strcpy(properties2->properties.deviceName, deviceName.c_str());
+        // deviceName is a fixed VK_MAX_PHYSICAL_DEVICE_NAME_SIZE array and the spoofed name comes
+        // from the ini; a long (or multi-byte) name overflowed it.
+        strncpy_s(properties2->properties.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, deviceName.c_str(), _TRUNCATE);
         properties2->properties.vendorID = Config::Instance()->SpoofedVendorId.value_or_default();
         properties2->properties.deviceID = Config::Instance()->SpoofedDeviceId.value_or_default();
         properties2->properties.driverVersion = VK_MAKE_API_VERSION(999, 99, 0, 0);
