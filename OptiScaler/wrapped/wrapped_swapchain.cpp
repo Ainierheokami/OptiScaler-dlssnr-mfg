@@ -175,52 +175,61 @@ static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
              magic_enum::enum_name(info.model), info.valid);
 }
 
+static ID3D12Device* resizeFenceDevice = nullptr; // not owned; identifies which device owns resizeFence
+
+// Drain the swap chain's queue before its buffers are released and recreated.
+//
+// The original condition required resizeFence to exist, but the fence was only ever created inside
+// that branch, so the wait never ran and buffers were resized with GPU work possibly still using
+// them. It also released the queue before signalling on it. The fence is now created lazily on the
+// queue's own device (recreated if the device changes) and the queue is held until the wait ends.
 static void WaitForGPUIdle(IUnknown* object)
 {
-    if (State::Instance().currentD3D12Device == nullptr || object == nullptr)
+    if (object == nullptr)
         return;
 
     ID3D12CommandQueue* queue = nullptr;
 
-    if (object->QueryInterface(IID_PPV_ARGS(&queue)) == S_OK)
-    {
-        LOG_DEBUG("Command queue obtained for GPU idle wait");
-        queue->Release();
-    }
+    if (object->QueryInterface(IID_PPV_ARGS(&queue)) != S_OK || queue == nullptr)
+        return;
 
-    if (queue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
+    ID3D12Device* device = nullptr;
+
+    if (queue->GetDevice(IID_PPV_ARGS(&device)) == S_OK && device != nullptr)
     {
-        if (State::Instance().currentD3D12Device != nullptr)
+        if (resizeFence != nullptr && resizeFenceDevice != device)
         {
-            if (resizeFence != nullptr)
-            {
-                resizeFence->Release();
-                resizeFence = nullptr;
-            }
+            resizeFence->Release();
+            resizeFence = nullptr;
+            resizeFenceValue = 0;
+        }
 
-            if (resizeFenceEvent != nullptr)
-            {
-                CloseHandle(resizeFenceEvent);
-                resizeFenceEvent = nullptr;
-            }
+        if (resizeFence == nullptr && device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&resizeFence)) == S_OK)
+            resizeFenceDevice = device;
 
-            State::Instance().currentD3D12Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&resizeFence));
+        if (resizeFenceEvent == nullptr)
             resizeFenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-        }
 
-        LOG_DEBUG("Waiting for GPU to finish before resizing buffers");
-
-        resizeFenceValue++;
-        queue->Signal(resizeFence, resizeFenceValue);
-
-        if (resizeFence->GetCompletedValue() < resizeFenceValue)
+        if (resizeFence != nullptr && resizeFenceEvent != nullptr)
         {
-            resizeFence->SetEventOnCompletion(resizeFenceValue, resizeFenceEvent);
-            // Max 5 sec
-            auto waitResult = WaitForSingleObject(resizeFenceEvent, 5000);
-            LOG_DEBUG("WaitForSingleObject result: {:X}", waitResult);
+            LOG_DEBUG("Waiting for GPU to finish before resizing buffers");
+
+            const UINT64 value = ++resizeFenceValue;
+
+            if (queue->Signal(resizeFence, value) == S_OK && resizeFence->GetCompletedValue() < value &&
+                resizeFence->SetEventOnCompletion(value, resizeFenceEvent) == S_OK)
+            {
+                // Max 5 sec; a removed device completes the fence on its own.
+                auto waitResult = WaitForSingleObject(resizeFenceEvent, 5000);
+                if (waitResult != WAIT_OBJECT_0)
+                    LOG_WARN("GPU idle wait before resize returned {:X}", waitResult);
+            }
         }
+
+        device->Release();
     }
+
+    queue->Release();
 }
 
 #ifdef DXGI_DEBUG_ENABLED
