@@ -2401,6 +2401,16 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     }
 
     g_vk.reset = false;
+
+    // Move the tuning cross-fade along once per frame, as the D3D12 path does. It was never advanced
+    // here, so a preset, style or strength change left the transition in FadeOut for good: the
+    // feature was never rebuilt and the new setting never reached the model. Same epoch as the
+    // startup guard -- presented frames, or evaluate calls when presents are not being counted.
+    {
+        const uint64_t presented = State::Instance().frameCount;
+        g_vk.tuningTransition.Advance(presented != 0 ? (1ull << 40) + presented : g_vk.evaluateCalls);
+    }
+
     if (g_vk.activePasses != effectivePasses)
         LOG_INFO("DLSS-NR Vulkan: {} of {} requested model passes evaluated", effectivePasses, requestedPasses);
     g_vk.activePasses = effectivePasses;
