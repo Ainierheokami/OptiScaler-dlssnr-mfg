@@ -1,4 +1,13 @@
+// Explicit SPIR-V bindings. Without them DXC puts b0, t0 and u0 all at binding 0, so on Vulkan the
+// texture read and the image write went through the constant buffer's descriptor -- a write to a
+// wild address that lost the device (Arknights: Endfield, strategy B). They must match
+// DlssNr_Guide_Vk: 0 = Params, 1 = gSource, 2 = gTarget.
+#ifdef VK_MODE
+[[vk::binding(0, 0)]]
+cbuffer Params : register(b0, space0)
+#else
 cbuffer Params : register(b0)
+#endif
 {
     uint gSourceWidth;
     uint gSourceHeight;
@@ -14,7 +23,13 @@ cbuffer Params : register(b0)
     uint gReserved;
 };
 
+#ifdef VK_MODE
+[[vk::binding(1, 0)]]
+#endif
 Texture2D<float> gSource : register(t0);
+#ifdef VK_MODE
+[[vk::binding(2, 0)]]
+#endif
 RWTexture2D<float> gTarget : register(u0);
 
 int2 ClampSource(int2 p)
