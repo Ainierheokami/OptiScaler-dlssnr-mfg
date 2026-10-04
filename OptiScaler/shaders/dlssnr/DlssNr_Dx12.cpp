@@ -5153,10 +5153,13 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.guideUpscaleHeight = height;
         g_nr.guideWidth = width;
         g_nr.guideHeight = height;
+        // Vectors keep the game's values on the upscaled grid, where the same motion spans
+        // target/source times as many pixels -- so the scale grows by that ratio. This used
+        // source/target, leaving vectors 2.25x short at a 66% render scale.
         g_nr.guideMvScaleX = frame.MvScaleX *
-            (motionWidth != 0 ? static_cast<float>(sourceMotionWidth) / static_cast<float>(motionWidth) : 1.0f);
+            (sourceMotionWidth != 0 ? static_cast<float>(motionWidth) / static_cast<float>(sourceMotionWidth) : 1.0f);
         g_nr.guideMvScaleY = frame.MvScaleY *
-            (motionHeight != 0 ? static_cast<float>(sourceMotionHeight) / static_cast<float>(motionHeight) : 1.0f);
+            (sourceMotionHeight != 0 ? static_cast<float>(motionHeight) / static_cast<float>(sourceMotionHeight) : 1.0f);
 
         // Once per geometry change, not once per frame.
         static unsigned int loggedUpscale[8] = {};

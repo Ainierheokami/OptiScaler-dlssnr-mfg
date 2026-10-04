@@ -100,26 +100,13 @@ bool FormatSupports(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatFe
     return (properties.optimalTilingFeatures & required) == required;
 }
 
-bool IsDepthFormat(VkFormat format)
+// The layout NGX inputs arrive in. Depth included: OptiScaler's Vulkan->D3D12 bridge and its depth
+// transfer pass read the same NGX depth as SHADER_READ_ONLY_OPTIMAL across many games. This used to
+// declare DEPTH_STENCIL_READ_ONLY_OPTIMAL for depth -- a descriptor layout that does not match the
+// image's actual layout is undefined, and strategy B (the only reader) lost the device in Endfield.
+VkImageLayout GuideSourceLayout(VkFormat /*format*/)
 {
-    switch (format)
-    {
-    case VK_FORMAT_D16_UNORM:
-    case VK_FORMAT_X8_D24_UNORM_PACK32:
-    case VK_FORMAT_D32_SFLOAT:
-    case VK_FORMAT_D16_UNORM_S8_UINT:
-    case VK_FORMAT_D24_UNORM_S8_UINT:
-    case VK_FORMAT_D32_SFLOAT_S8_UINT:
-        return true;
-    default:
-        return false;
-    }
-}
-
-VkImageLayout GuideSourceLayout(VkFormat format)
-{
-    return IsDepthFormat(format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
 bool GuideUpscaleFormatsSupported(VkPhysicalDevice physicalDevice, const NVSDK_NGX_Resource_VK* depth,
@@ -2246,12 +2233,14 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     if (!std::isfinite(mvY) || mvY == 0.0f)
         mvY = 1.0f;
 
-    // The game encodes motion at its own input resolution. Adjust only for the optional NR working
-    // scale; the independent resource extents and bases above remain in the game's coordinate space.
+    // The game's scale turns its vectors into pixels of ITS motion grid. Strategy B resamples the values
+    // unchanged onto the output grid, where the same motion spans output/source times as many pixels,
+    // so the scale grows by that ratio. It was multiplied by source/output, leaving vectors 2.25x short
+    // at a 66% render scale.
     if (guideWasUpscaled)
     {
-        mvX *= (float) sourceMotionWidth / outputWidth;
-        mvY *= (float) sourceMotionHeight / outputHeight;
+        mvX *= sourceMotionWidth != 0 ? (float) outputWidth / sourceMotionWidth : 1.0f;
+        mvY *= sourceMotionHeight != 0 ? (float) outputHeight / sourceMotionHeight : 1.0f;
     }
     mvX *= (float) workWidth / width;
     mvY *= (float) workHeight / height;
