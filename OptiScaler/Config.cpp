@@ -449,6 +449,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             DlssNrScanMeter.set_from_config(readBool("DlssNr", "ScanMeter"));
             DlssNrScanTrim.set_from_config(readFloat("DlssNr", "ScanTrim"));
             DlssNrPasses.set_from_config(readUInt("DlssNr", "Passes"));
+            DlssNrGuideUpscaleDiag.set_from_config(readUInt("DlssNr", "GuideUpscaleDiag"));
             DlssNrPassOrder.set_from_config(readString("DlssNr", "PassOrder"));
             DlssNrScanAnchorValue.set_from_config(readFloat("DlssNr", "ScanAnchorValue"));
             DlssNrScanAnchorWhitePoint.set_from_config(readFloat("DlssNr", "ScanAnchorWhitePoint"));
@@ -1502,6 +1503,8 @@ bool Config::SaveIni()
     ini.SetValue("DlssNr", "ScanInverted", GetBoolValue(Instance()->DlssNrScanInverted.value_for_config()).c_str());
     ini.SetValue("DlssNr", "ScanMeter", GetBoolValue(Instance()->DlssNrScanMeter.value_for_config()).c_str());
     ini.SetValue("DlssNr", "Passes", GetIntValue(Instance()->DlssNrPasses.value_for_config()).c_str());
+    ini.SetValue("DlssNr", "GuideUpscaleDiag",
+                 GetIntValue(Instance()->DlssNrGuideUpscaleDiag.value_for_config()).c_str());
     ini.SetValue("DlssNr", "PassOrder", Instance()->DlssNrPassOrder.value_for_config_or("1,2,3").c_str());
     ini.SetValue("DlssNr", "UseProxy", GetBoolValue(Instance()->DlssNrUseProxy.value_for_config()).c_str());
     ini.SetValue("DlssNr", "ProxyProbe", GetBoolValue(Instance()->DlssNrProxyProbe.value_for_config()).c_str());

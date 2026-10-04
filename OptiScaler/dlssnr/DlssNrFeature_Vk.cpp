@@ -250,6 +250,10 @@ struct VkState
     std::unique_ptr<DlssNr_Guide_Vk> guidePass;
     OwnedImage depthUpscaled;
     OwnedImage motionUpscaled;
+    // Depth-aspect-only views of the game's depth image, one per guide upscale, destroyed when their
+    // ring slot comes round again. Not cached by VkImage: a destroyed image's handle can be reused.
+    std::array<VkImageView, 16> depthReadViews {};
+    uint32_t depthReadViewSlot = 0;
     DlssNrPostSrGuideMode guideStrategy = DlssNrPostSrGuideMode::Auto;
     bool guideStrategyValid = false;
 
@@ -952,6 +956,46 @@ AutoExposureStatus GetAutoExposureStatusVk()
 }
 
 std::optional<double> LastGpuTimeVk() { return g_lastVk->lastGpuTime; }
+
+// A view of the game's depth that is legal to sample: depth aspect only. The game's own view of a
+// combined depth/stencil image carries both aspects, and a sampled descriptor must name exactly one.
+// A fresh view per call, destroyed when its ring slot comes round sixteen calls later -- caching by
+// VkImage is unsafe because a destroyed image's handle can be handed out again.
+static VkImageView DepthReadView(VkDevice device, const NVSDK_NGX_Resource_VK* depth)
+{
+    const VkFormat format = depth->Resource.ImageViewInfo.Format;
+    const bool depthFormat = format == VK_FORMAT_D16_UNORM || format == VK_FORMAT_X8_D24_UNORM_PACK32 ||
+                             format == VK_FORMAT_D32_SFLOAT || format == VK_FORMAT_D16_UNORM_S8_UINT ||
+                             format == VK_FORMAT_D24_UNORM_S8_UINT || format == VK_FORMAT_D32_SFLOAT_S8_UINT;
+
+    if (!depthFormat || depth->Resource.ImageViewInfo.Image == VK_NULL_HANDLE)
+        return depth->Resource.ImageViewInfo.ImageView;
+
+    VkImageView& slot = g_vk.depthReadViews[g_vk.depthReadViewSlot];
+    g_vk.depthReadViewSlot = (g_vk.depthReadViewSlot + 1) % (uint32_t) g_vk.depthReadViews.size();
+
+    if (slot != VK_NULL_HANDLE)
+    {
+        vkDestroyImageView(device, slot, nullptr);
+        slot = VK_NULL_HANDLE;
+    }
+
+    const VkImageSubresourceRange& range = depth->Resource.ImageViewInfo.SubresourceRange;
+    VkImageViewCreateInfo info {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    info.image = depth->Resource.ImageViewInfo.Image;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = format;
+    info.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, range.baseMipLevel, 1, range.baseArrayLayer, 1 };
+
+    if (vkCreateImageView(device, &info, nullptr, &slot) != VK_SUCCESS)
+    {
+        slot = VK_NULL_HANDLE;
+        return depth->Resource.ImageViewInfo.ImageView;
+    }
+
+    return slot;
+}
 
 static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, VkInstance instance,
                        VkPhysicalDevice physicalDevice, VkDevice device, bool beforeUpscale,
@@ -1761,6 +1805,46 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
                 !ensureGuideImage(g_vk.motionUpscaled, VK_FORMAT_R32G32_SFLOAT))
                 return false;
 
+            const uint32_t guideDiag = cfg.DlssNrGuideUpscaleDiag.value_or_default();
+            static uint32_t loggedGuideDiag = 0;
+            if (guideDiag != 0 && loggedGuideDiag != guideDiag)
+            {
+                loggedGuideDiag = guideDiag;
+                LOG_WARN("DLSS-NR Vulkan: guide upscale diagnostic mode {} active ({})", guideDiag,
+                         guideDiag == 1 ? "upscale runs, model gets the game's guides"
+                                        : "game guides not read, model gets zeroed upscaled guides");
+            }
+
+            if (guideDiag == 2)
+            {
+                // Half of strategy B: the model consumes full-resolution guides, but nothing reads the
+                // game's images. Zeroed guides are wrong to look at and harmless to the GPU.
+                const VkClearColorValue zero {};
+                const VkImageSubresourceRange colourRange { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+
+                for (OwnedImage* image : { &g_vk.depthUpscaled, &g_vk.motionUpscaled })
+                {
+                    Transition(cmdBuffer, *image, VK_IMAGE_LAYOUT_GENERAL);
+                    vkCmdClearColorImage(cmdBuffer, image->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &colourRange);
+
+                    VkImageMemoryBarrier cleared {};
+                    cleared.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    cleared.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    cleared.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                    cleared.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    cleared.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    cleared.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    cleared.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    cleared.image = image->image;
+                    cleared.subresourceRange = colourRange;
+                    vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                         &cleared);
+
+                    Transition(cmdBuffer, *image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+            }
+
             DlssNrGuideUpscaleConstants depthConstants {};
             depthConstants.SourceWidth = depth->Resource.ImageViewInfo.Width;
             depthConstants.SourceHeight = depth->Resource.ImageViewInfo.Height;
@@ -1782,12 +1866,12 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
             Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_GENERAL);
             Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_GENERAL);
-            const bool depthOk = g_vk.guidePass->DispatchDepth(
-                cmdBuffer, depthConstants, depth->Resource.ImageViewInfo.ImageView, g_vk.depthUpscaled.view,
+            const bool depthOk = guideDiag == 2 || g_vk.guidePass->DispatchDepth(
+                cmdBuffer, depthConstants, DepthReadView(device, depth), g_vk.depthUpscaled.view,
                 GuideSourceLayout(depth->Resource.ImageViewInfo.Format));
-            const bool motionOk = depthOk && g_vk.guidePass->DispatchMotion(
+            const bool motionOk = depthOk && (guideDiag == 2 || g_vk.guidePass->DispatchMotion(
                 cmdBuffer, motionConstants, motion->Resource.ImageViewInfo.ImageView,
-                g_vk.motionUpscaled.view, GuideSourceLayout(motion->Resource.ImageViewInfo.Format));
+                g_vk.motionUpscaled.view, GuideSourceLayout(motion->Resource.ImageViewInfo.Format)));
             if (!depthOk || !motionOk)
             {
                 // A partial dispatch can leave one or both private outputs in GENERAL. Restore their
@@ -1803,6 +1887,12 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
             Transition(cmdBuffer, g_vk.depthUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             Transition(cmdBuffer, g_vk.motionUpscaled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+            // Diagnostic mode 1: the other half of B -- the game's guides are read and upscaled, but the
+            // model evaluates with the originals, exactly as strategy C would.
+            if (guideDiag == 1)
+                return true;
+
             depthForEvaluate = &g_vk.depthUpscaled.ngx;
             motionForEvaluate = &g_vk.motionUpscaled.ngx;
             guideWidth = outputWidth;
@@ -2462,6 +2552,7 @@ void ShutdownVkContext(bool deviceAlive)
         g_vk.superDown.release();
         g_vk.depthUpscaled = OwnedImage {};
         g_vk.motionUpscaled = OwnedImage {};
+        g_vk.depthReadViews.fill(VK_NULL_HANDLE);
         g_vk.guideStrategy = DlssNrPostSrGuideMode::Auto;
         g_vk.guideStrategyValid = false;
         g_vk.nrScaler = Scaler::Count;
@@ -2554,6 +2645,12 @@ void ShutdownVkContext(bool deviceAlive)
     DestroyImage(g_vk.preUpscale);
     DestroyImage(g_vk.depthUpscaled);
     DestroyImage(g_vk.motionUpscaled);
+    for (VkImageView& view : g_vk.depthReadViews)
+    {
+        if (view != VK_NULL_HANDLE)
+            vkDestroyImageView(g_vk.device, view, nullptr);
+        view = VK_NULL_HANDLE;
+    }
     g_vk.guideStrategy = DlssNrPostSrGuideMode::Auto;
     g_vk.guideStrategyValid = false;
     g_vk.preUpscaleReadPending = false;
