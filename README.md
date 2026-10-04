@@ -58,10 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-038`**. Future delivered integration
+The current integration package is **`heokami-039`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
+- `heokami-039` (local integration work, 2026-10-05): strategy B still lost the Vulkan device in Arknights: Endfield after heokami-038. The guide upscale now samples the game's depth through its own depth-aspect-only view, and `[DlssNr] GuideUpscaleDiag` (1 = upscale with the game's guides fed to the model, 2 = zeroed upscaled guides without reading the game's) splits B for testing. Original integration work; no upstream code adopted.
 - `heokami-038` (local integration work, 2026-10-05): post-SR guide upscale (strategy B) corrections. Vulkan samples the game's depth in SHADER_READ_ONLY_OPTIMAL, matching the NGX input layout OptiScaler's Vulkan-to-D3D12 bridge already uses, instead of DEPTH_STENCIL_READ_ONLY_OPTIMAL. On both Vulkan and D3D12 the motion-vector scale for upscaled guides now grows by output/source rather than shrinking by source/output. Vulkan Auto still prefers strategy C; B requires PostSrGuideMode=1 until verified. Original integration work; no upstream code adopted.
 - `heokami-037` (local integration work, 2026-10-05): Vulkan DLSS-NR Auto guide mode now uses low-resolution guides (strategy C) whenever the game declares MVLowRes. User testing in Arknights: Endfield isolated the repeatable Vulkan device loss to the post-SR guide upscale (strategy B), which samples the game's depth/motion in an assumed layout; B remains available on explicit request and for games without MVLowRes. The heokami-036 ring-depth change did not fix that loss and is kept only as a margin. Original integration work; no upstream code adopted.
 - `heokami-036` (local integration work, 2026-10-05): after a Vulkan device loss about one second into DLSS-NR in Arknights: Endfield, the Vulkan NR descriptor-set rings (main and guide passes) and the timestamp query ring were sized for eight frames in flight instead of three or four, since rewriting a descriptor set or resetting a query still used by a pending command buffer is undefined. Strategy-B guide logging now happens once per change. Original integration work; no upstream code adopted.
