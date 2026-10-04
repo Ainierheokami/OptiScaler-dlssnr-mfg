@@ -1719,9 +1719,25 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     // Strategy B is a Vulkan-only explicit guide resample. It is deliberately attempted only for a
     // mismatched post-SR guide; matching guides use strategy A without an unnecessary extra pass.
+    //
+    // Auto prefers C whenever the game declares low-resolution motion vectors. B samples the game's
+    // depth and motion images in a layout it can only assume, and in Arknights: Endfield it lost the
+    // Vulkan device about sixty frames after NR started, every time, while C ran cleanly on the same
+    // frames. B stays available when C cannot be used, and on explicit request (PostSrGuideMode=1).
+    const bool autoNeedsGuideUpscale = configuredGuideMode == DlssNrPostSrGuideMode::Auto && !mvLowRes;
+    if (!beforeUpscale && guideMismatch && configuredGuideMode == DlssNrPostSrGuideMode::Auto && mvLowRes)
+    {
+        static bool loggedAutoPrefersC = false;
+        if (!loggedAutoPrefersC)
+        {
+            loggedAutoPrefersC = true;
+            LOG_INFO("DLSS-NR Vulkan: Auto uses guide strategy C (low-resolution guides); "
+                     "set PostSrGuideMode=1 to force the guide upscale");
+        }
+    }
+
     if (!beforeUpscale && guideMismatch &&
-        (configuredGuideMode == DlssNrPostSrGuideMode::Upscale ||
-         configuredGuideMode == DlssNrPostSrGuideMode::Auto))
+        (configuredGuideMode == DlssNrPostSrGuideMode::Upscale || autoNeedsGuideUpscale))
     {
         const auto tryGuideUpscale = [&]() -> bool
         {

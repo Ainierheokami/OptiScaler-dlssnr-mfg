@@ -1251,8 +1251,10 @@ void RenderMenu(Config* config, float menuResScale)
         if (vulkan)
         {
             ImGui::TextDisabled("%s", MENU_TEXT(
-                "Vulkan Auto tries B (explicit upscale), then C (model mapping), then A (strict native guide).",
-                u8"Vulkan 自动模式按 B（显式放大）-> C（模型映射）-> A（严格原生）尝试。"));
+                "Vulkan Auto uses C (model mapping) when the game supplies low-resolution motion vectors, "
+                "otherwise B (explicit upscale), then A. Choose B to force the upscale.",
+                u8"Vulkan 自动模式：游戏提供低分辨率运动矢量时使用 C（模型映射），否则依次尝试 B（显式放大）、A。"
+                u8"如需强制放大，请选择 B。"));
         }
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
