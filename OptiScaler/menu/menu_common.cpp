@@ -59,6 +59,13 @@ enum class UiTargetMode
         singleChangeBackend.second = true;
 
 static float fontSize = 14.0f; // just changing this doesn't make other elements scale ideally
+// NR's GPU time from whichever backend is running it. The overlay and the dashboard read only the
+// D3D12 timer, so a Vulkan game never showed an NR time there (the NR panel already chose per API).
+static std::optional<double> ActiveNrGpuTime()
+{
+    return DlssNr::IsRunningVk() ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime();
+}
+
 static ImVec2 overlaySize(0.0f, 0.0f);
 static ImVec2 overlayPosition(-1000.0f, -1000.0f);
 static bool _hdrTonemapApplied = false;
@@ -7655,7 +7662,7 @@ void MenuCommon::RenderTelemetryDashboard(RenderMenuContext& ctx)
         upscaleTime = static_cast<float>(state.upscaleTimes.back());
 
     float nrTime = 0.0f;
-    auto nrGpuTime = DlssNr::LastGpuTime();
+    auto nrGpuTime = ActiveNrGpuTime();
     if (nrGpuTime.has_value() && std::isfinite(nrGpuTime.value()))
         nrTime = static_cast<float>(nrGpuTime.value());
 
@@ -8112,7 +8119,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
         {
             bool nrActive = config->DlssNrEnabled.value_or_default();
             std::string nrBadge = nrActive ? "● ACTIVE" : "○ STANDBY";
-            auto nrGpuTime = DlssNr::LastGpuTime();
+            auto nrGpuTime = ActiveNrGpuTime();
             if (nrActive && nrGpuTime.has_value() && nrGpuTime.value() > 0.0)
             {
                 char buf[32];
@@ -8307,7 +8314,7 @@ void MenuCommon::RenderMainMenuGraphs(RenderMenuContext& ctx)
                     }
 
                     std::optional<double> nrTime {};
-                    nrTime = DlssNr::LastGpuTime();
+                    nrTime = ActiveNrGpuTime();
                     if (hasExtra || nrTime.has_value())
                     {
                         ImGui::TableNextRow();
