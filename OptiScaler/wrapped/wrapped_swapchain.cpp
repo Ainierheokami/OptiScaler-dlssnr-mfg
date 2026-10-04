@@ -270,11 +270,31 @@ void ReportD3D12LiveObjects(ID3D12Device* device)
 #endif
 #endif
 
+static void LatchDeviceLostAfterPresent(HRESULT result, ID3D11Device* device11, ID3D12Device* device12,
+                                        const char* source)
+{
+    if (result != DXGI_ERROR_DEVICE_REMOVED && result != DXGI_ERROR_DEVICE_HUNG && result != DXGI_ERROR_DEVICE_RESET)
+        return;
+
+    auto& state = State::Instance();
+    if (device11 != nullptr)
+        Util::GetDeviceRemovedReason(device11);
+    else if (device12 != nullptr)
+        Util::GetDeviceRemovedReason(device12);
+
+    const bool alreadyLatched = state.deviceLost.exchange(true, std::memory_order_acq_rel);
+    if (!alreadyLatched)
+        LOG_ERROR("{} latched device-lost state after Present failure", source);
+}
+
 static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
                             const DXGI_PRESENT_PARAMETERS* pPresentParameters, IUnknown* pDevice, HWND hWnd, bool isUWP)
 {
-    if (State::Instance().isShuttingDown)
+    auto& state = State::Instance();
+    if (state.isShuttingDown || state.deviceLost.load(std::memory_order_acquire))
     {
+        // Once DXGI reports a removed/hung device, do not record another injected
+        // NR/FG/FX submission against the dead device. Let the game own recovery.
         if (pPresentParameters == nullptr)
             return pSwapChain->Present(SyncInterval, Flags);
         else
@@ -457,18 +477,12 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         {
             LOG_TRACE("3 {}", (UINT) presentResult);
         }
-        else if (presentResult == DXGI_ERROR_DEVICE_REMOVED)
+        else if (presentResult == DXGI_ERROR_DEVICE_REMOVED || presentResult == DXGI_ERROR_DEVICE_HUNG ||
+                 presentResult == DXGI_ERROR_DEVICE_RESET)
         {
-            if (isD3D11)
-            {
-                if (State::Instance().currentD3D11Device != nullptr)
-                    Util::GetDeviceRemovedReason(State::Instance().currentD3D11Device);
-            }
-            else
-            {
-                if (State::Instance().currentD3D12Device != nullptr)
-                    Util::GetDeviceRemovedReason(State::Instance().currentD3D12Device);
-            }
+            LatchDeviceLostAfterPresent(presentResult, isD3D11 ? State::Instance().currentD3D11Device : nullptr,
+                                        isD3D11 ? nullptr : State::Instance().currentD3D12Device,
+                                        "LocalPresent(DXVK)");
         }
         else
         {
@@ -546,8 +560,10 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     {
         LOG_ERROR("Original present result: {:X}", (UINT) presentResult);
 
-        if (presentResult == DXGI_ERROR_DEVICE_REMOVED && State::Instance().currentD3D12Device != nullptr)
-            Util::GetDeviceRemovedReason(State::Instance().currentD3D12Device);
+        LatchDeviceLostAfterPresent(presentResult,
+                                    isD3D11 ? State::Instance().currentD3D11Device : nullptr,
+                                    isD3D11 ? nullptr : State::Instance().currentD3D12Device,
+                                    "LocalPresent");
     }
 
     return presentResult;

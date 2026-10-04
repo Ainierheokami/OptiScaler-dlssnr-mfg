@@ -58,7 +58,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-028`**. Future delivered integration
+The current integration package is **`heokami-029`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -89,6 +89,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 
 ### Recent Heokami milestones
 
+- `heokami-029` (local integration work, 2026-10-04): extended the existing device-loss latch to the normal wrapped swapchain Present path, including DXVK and `DEVICE_HUNG`/`DEVICE_RESET`, and bypassed later injected NR/FG/FX work after a failed Present. This is a defensive recovery guard based on the supplied RTX 4090 `LiveKernelEvent 141` / `DXGI_ERROR_DEVICE_HUNG` log; it does not claim to prevent the underlying NVIDIA TDR.
 - `heokami-027` (local integration work, 2026-10-03): hardened dump collection by enabling per-user LocalDumps from the shipped batch collector, scanning additional standard dump locations, correlating generic WER dump names with report metadata, and recording scan failures and evidence timestamps.
 - `heokami-028` (local integration work, 2026-10-03): added guarded DLSS-NR tuning transitions that fade model composition out before a create-time parameter rebuild and fade it back in after the replacement feature is ready; DX12/Vulkan keep their existing GPU ordering and wait guards, and no third-party algorithm is claimed.
 - `heokami-026` (local integration work, 2026-10-03): restored the DLSS-NR model preset controls in the live NR layer editor, including per-pass inheritance and overrides for model preset indices 0..3.
