@@ -6,8 +6,11 @@
 #include <Util.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
 #include <mutex>
 #include <string>
 
@@ -15,6 +18,8 @@ namespace DlssNr
 {
 namespace ExposureScan
 {
+void EnsureAnchorsLoaded();
+
 namespace
 {
 
@@ -57,6 +62,7 @@ struct Tracked
     unsigned int reads = 0;
     unsigned int inRange = 0;   // reads that could plausibly be an exposure
     bool moves = false;
+    bool ownerChecked = false;  // debug name inspected for a middleware owner (see IsMiddlewareOwned)
 };
 
 struct ScanState
@@ -72,6 +78,51 @@ struct ScanState
 
 ScanState g_scan;
 std::mutex g_scanMutex;
+
+// Mirrors !g_anchors.empty() so Wanted() can be asked from any thread without the lock.
+std::atomic<bool> g_haveAnchors { false };
+
+void ReleaseTrackedLocked()
+{
+    for (Tracked& t : g_scan.tracked)
+    {
+        if (t.resource != nullptr)
+            t.resource->Release();
+    }
+
+    g_scan.tracked.clear();
+    g_scan.complained = false;
+}
+
+// Streamline, NGX and the other upscaler/frame-generation runtimes name their scratch resources.
+// Those buffers are small UAVs too, so they pass the shape filter -- in Wuthering Waves most of the
+// 64 slots were DLSS-G's own buffers, read with a guessed barrier state every frame while DLSS-G
+// used them on its own queue. Their state and lifetime belong to the runtime, never to the game,
+// and no exposure the game computed lives in them. Names are applied after creation, so this is
+// checked at the first Tick rather than at adoption -- still before any copy from it is recorded,
+// so the reference can be dropped on the spot.
+bool IsMiddlewareOwned(ID3D12Resource* resource)
+{
+    wchar_t name[128] = {};
+    UINT size = sizeof(name) - sizeof(wchar_t);
+
+    if (FAILED(resource->GetPrivateData(WKPDID_D3DDebugObjectNameW, &size, name)) || size == 0)
+        return false;
+
+    std::wstring lower(name);
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return (wchar_t) std::towlower(c); });
+
+    static const wchar_t* const kOwners[] = { L"nv.sl", L"sl.", L"ngx", L"dlss", L"streamline",
+                                              L"ffx", L"fsr", L"xess", L"optiscaler" };
+
+    for (const wchar_t* owner : kOwners)
+    {
+        if (lower.rfind(owner, 0) == 0 || (std::wcslen(owner) > 3 && lower.find(owner) != std::wstring::npos))
+            return true;
+    }
+
+    return false;
+}
 
 // Formats an exposure could plausibly be in: floating point, one or two channels.
 //
@@ -204,11 +255,31 @@ bool EnsureReadback(ID3D12Device* device)
 // to want: watching the scan in a game that supplies a REAL exposure, so the two can be
 // compared in the log. That is validation work, not a control, and it does not belong in a
 // panel.
+//
+// Automatic selection (4, the default) only wants the scan once the user has anchored it: without
+// an anchor the automatic path cannot use the scan's value at all, so running it there was pure
+// exposure to its one risk -- reading foreign buffers on a guessed state -- for nothing. That is how
+// it came to be on for everybody, contrary to the "off by default" this instrument was built under,
+// and the diagnostic with the device hang had 64 candidates being copied every frame.
 bool Wanted()
 {
-    return (Config::Instance()->DlssNrWhitePointSource.value_or_default() == 3 ||
-            Config::Instance()->DlssNrWhitePointSource.value_or_default() == 4) ||
-           Config::Instance()->DlssNrScanExposure.value_or_default();
+    const auto& cfg = *Config::Instance();
+
+    if (cfg.DlssNrScanExposure.value_or_default())
+        return true;
+
+    const uint32_t source = cfg.DlssNrWhitePointSource.value_or_default();
+
+    if (source == 3)
+        return true;
+
+    if (source == 4)
+    {
+        EnsureAnchorsLoaded();
+        return g_haveAnchors.load(std::memory_order_relaxed);
+    }
+
+    return false;
 }
 
 } // namespace
@@ -312,6 +383,12 @@ void NoteResource(const D3D12_RESOURCE_DESC* desc, ID3D12Resource* resource)
     if (desc == nullptr || resource == nullptr)
         return;
 
+    // Holding a reference to a foreign resource is itself the hazard (see ReleaseTrackedResources),
+    // so nothing is captured unless the scan is actually wanted. Selecting the scan at runtime finds
+    // resources created from then on; anything older needs a restart.
+    if (!Wanted())
+        return;
+
     std::string shape;
     unsigned int bytes = 4;
     bool isBuffer = false;
@@ -350,20 +427,18 @@ unsigned int Examined()
 
 void NoteUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc)
 {
-    // Deliberately NOT gated on the scan setting, and that was a real bug rather than a nicety.
+    // Gated on the scan being wanted, like NoteResource.
     //
-    // An engine creates its eye adaptation view once, when it builds its render targets, which is
-    // long before anybody opens a menu and ticks a box. Gating the recording meant every candidate
-    // was thrown away before the scan could want it, and the readout then said "nothing matched
-    // yet -- play for a few seconds", which is advice that could never come true no matter how long
-    // anyone played.
-    //
-    // Recording is a resource description and a pointer. What is genuinely risky -- reading a buffer
-    // the game owns, on an assumption about its state -- lives in Tick, and that is still gated.
+    // This used to record regardless, because an engine creates its eye adaptation view once, long
+    // before anybody opens a menu, and gating meant a scan switched on mid-session found nothing.
+    // But recording is not free: it is an AddRef on a resource someone else owns, and with the
+    // automatic white point (the default) treated as "wanted" it pinned and copied dozens of
+    // runtime buffers for every user. A scan selected mid-session now needs a restart to see
+    // resources created before it -- a cost paid only by the people who asked for the scan.
     if (!Config::Instance()->DlssNrEnabled.value_or_default())
         return;
 
-    if (resource == nullptr)
+    if (resource == nullptr || !Wanted())
         return;
 
     const D3D12_RESOURCE_DESC rd = resource->GetDesc();
@@ -384,8 +459,16 @@ void NoteUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* d
 
 void Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList)
 {
+    // Wanted() may load the anchor table, which takes g_scanMutex -- ask before locking.
     if (!Wanted())
+    {
+        // Switched off at runtime: let go of what was captured instead of pinning it all session.
+        std::lock_guard<std::mutex> lock(g_scanMutex);
+        if (!g_scan.tracked.empty())
+            ReleaseTrackedLocked();
+
         return;
+    }
 
     if (device == nullptr || cmdList == nullptr)
         return;
@@ -421,6 +504,9 @@ void Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList)
             {
                 Tracked& t = g_scan.tracked[i];
                 const unsigned char* at = base + i * kStride;
+
+                if (t.resource == nullptr)
+                    continue;
 
                 float value = 0.0f;
 
@@ -533,6 +619,22 @@ void Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList)
 
         if (t.resource == nullptr)
             continue;
+
+        if (!t.ownerChecked)
+        {
+            t.ownerChecked = true;
+
+            if (IsMiddlewareOwned(t.resource))
+            {
+                LOG_INFO("DLSS-NR exposure scan: dropping candidate {} ({}), it belongs to an upscaler or "
+                         "frame generation runtime",
+                         (unsigned int) (i + 1), t.shape);
+                t.resource->Release();
+                t.resource = nullptr;
+                t.shape += " (runtime-owned, ignored)";
+                continue;
+            }
+        }
 
         Barrier(cmdList, t.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -815,6 +917,7 @@ bool AnchorAdd(float scan, float white)
         return false;
 
     g_anchors.push_back({ scan, white });
+    g_haveAnchors.store(!g_anchors.empty(), std::memory_order_relaxed);
     SortAnchorsLocked();
     return true;
 }
@@ -833,12 +936,15 @@ void AnchorRemove(int index)
 
     if (index >= 0 && index < (int) g_anchors.size())
         g_anchors.erase(g_anchors.begin() + index);
+
+    g_haveAnchors.store(!g_anchors.empty(), std::memory_order_relaxed);
 }
 
 void AnchorClear()
 {
     std::lock_guard<std::mutex> lock(g_scanMutex);
     g_anchors.clear();
+    g_haveAnchors.store(!g_anchors.empty(), std::memory_order_relaxed);
 }
 
 float AnchoredWhitePoint(float scanNow, bool inverted, float trim)
@@ -922,6 +1028,7 @@ void LoadAnchors(const std::string& serialized)
 
     std::lock_guard<std::mutex> lock(g_scanMutex);
     g_anchors = std::move(parsed);
+    g_haveAnchors.store(!g_anchors.empty(), std::memory_order_relaxed);
     SortAnchorsLocked();
 }
 
@@ -950,21 +1057,13 @@ std::string SerializeAnchors()
 // nvwgf2umx). Calling this at feature release drops our references first, so nothing we hold outlives
 // the heap. Only the candidates (foreign resources) are released here -- NOT the readback ring, which
 // is ours and may have GPU copies in flight; freeing that here would be a new hazard. Capture is gated
-// on NR being ENABLED (not on the scan source), so this releases whatever was captured whenever NR is
-// on -- scan selected or not; it is a no-op only when NR is off (nothing captured), so FSR/XeSS users
-// with NR off pay nothing. The scan re-adopts candidates next frame.
+// on NR being enabled AND the scan being wanted, so this is a no-op for everybody who has not chosen
+// the scan (or anchored it under the automatic white point). Candidates are adopted again as the
+// game creates new resources.
 void ReleaseTrackedResources()
 {
     std::lock_guard<std::mutex> lock(g_scanMutex);
-
-    for (Tracked& t : g_scan.tracked)
-    {
-        if (t.resource != nullptr)
-            t.resource->Release();
-    }
-
-    g_scan.tracked.clear();
-    g_scan.complained = false;
+    ReleaseTrackedLocked();
 }
 
 void Shutdown()
