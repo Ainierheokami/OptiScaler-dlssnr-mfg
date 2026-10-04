@@ -1,5 +1,7 @@
 #include <pch.h>
 
+#include <string_view>
+
 #include "Streamline_Hooks.h"
 
 #include <Util.h>
@@ -56,21 +58,25 @@ static void PatchSL1PluginJson(nlohmann::json& configJson)
         configJson["external"]["hws"]["required"] = false;
 }
 
-char* StreamlineHooks::trimStreamlineLog(const char* msg)
+// Streamline's message without its trailing newline, and without a copy.
+static std::string_view TrimmedSlMessage(const char* msg)
 {
-    char* result = (char*) malloc(strlen(msg) + 1);
-    if (!result)
-        return nullptr;
+    std::string_view view(msg);
 
-    strcpy(result, msg);
+    while (!view.empty() && (view.back() == '\n' || view.back() == '\r'))
+        view.remove_suffix(1);
 
-    size_t length = strlen(result);
-    if (length > 0 && result[length - 1] == '\n')
-    {
-        result[length - 1] = '\0';
-    }
+    return view;
+}
 
-    return result;
+// Streamline reports every buffer it allocates or frees at info level -- hundreds of lines per
+// second around a DLSS-G toggle, each written and flushed on the calling (often render) thread.
+// Keep them for debug logging; state changes, warnings and errors stay at their own level.
+static bool IsSlResourceChatter(std::string_view msg)
+{
+    return msg.find("[manageVRAM]") != std::string_view::npos ||
+           msg.find("[collectGarbage]") != std::string_view::npos ||
+           msg.find("Total VRAM used") != std::string_view::npos;
 }
 
 void StreamlineHooks::streamlineLogCallback(sl::LogType type, const char* msg)
@@ -78,26 +84,25 @@ void StreamlineHooks::streamlineLogCallback(sl::LogType type, const char* msg)
     if (msg == nullptr)
         return;
 
-    char* trimmed_msg = trimStreamlineLog(msg);
-    if (trimmed_msg != nullptr)
-    {
-        switch (type)
-        {
-        case sl::LogType::eWarn:
-            LOG_WARN("{}", trimmed_msg);
-            break;
-        case sl::LogType::eInfo:
-            LOG_INFO("{}", trimmed_msg);
-            break;
-        case sl::LogType::eError:
-            LOG_ERROR("{}", trimmed_msg);
-            break;
-        case sl::LogType::eCount:
-            LOG_ERROR("{}", trimmed_msg);
-            break;
-        }
+    const std::string_view trimmed_msg = TrimmedSlMessage(msg);
 
-        free(trimmed_msg);
+    switch (type)
+    {
+    case sl::LogType::eWarn:
+        LOG_WARN("{}", trimmed_msg);
+        break;
+    case sl::LogType::eInfo:
+        if (IsSlResourceChatter(trimmed_msg))
+            LOG_DEBUG("{}", trimmed_msg);
+        else
+            LOG_INFO("{}", trimmed_msg);
+        break;
+    case sl::LogType::eError:
+        LOG_ERROR("{}", trimmed_msg);
+        break;
+    case sl::LogType::eCount:
+        LOG_ERROR("{}", trimmed_msg);
+        break;
     }
 
     if (o_logCallback != nullptr)
@@ -456,27 +461,25 @@ void StreamlineHooks::streamlineLogCallback_sl1(sl1::LogType type, const char* m
     if (msg == nullptr)
         return;
 
-    char* trimmed_msg = trimStreamlineLog(msg);
+    const std::string_view trimmed_msg = TrimmedSlMessage(msg);
 
-    if (trimmed_msg != nullptr)
+    switch (type)
     {
-        switch (type)
-        {
-        case sl1::LogType::eLogTypeWarn:
-            LOG_WARN("{}", trimmed_msg);
-            break;
-        case sl1::LogType::eLogTypeInfo:
+    case sl1::LogType::eLogTypeWarn:
+        LOG_WARN("{}", trimmed_msg);
+        break;
+    case sl1::LogType::eLogTypeInfo:
+        if (IsSlResourceChatter(trimmed_msg))
+            LOG_DEBUG("{}", trimmed_msg);
+        else
             LOG_INFO("{}", trimmed_msg);
-            break;
-        case sl1::LogType::eLogTypeError:
-            LOG_ERROR("{}", trimmed_msg);
-            break;
-        case sl1::LogType::eLogTypeCount:
-            LOG_ERROR("{}", trimmed_msg);
-            break;
-        }
-
-        free(trimmed_msg);
+        break;
+    case sl1::LogType::eLogTypeError:
+        LOG_ERROR("{}", trimmed_msg);
+        break;
+    case sl1::LogType::eLogTypeCount:
+        LOG_ERROR("{}", trimmed_msg);
+        break;
     }
 
     if (o_logCallback_sl1)
