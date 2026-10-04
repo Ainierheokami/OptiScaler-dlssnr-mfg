@@ -11,6 +11,7 @@
 #include <misc/IdentifyGpu.h>
 
 #include <with_dx12/with_dx12.h>
+#include <misc/FenceWait.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -169,7 +170,8 @@ bool IFeature_Dx11wDx12::ProcessDx11Textures(const NVSDK_NGX_Parameter* InParame
             return false;
         }
 
-        const auto waitResult = WaitForSingleObject(Dx12FenceEvent, INFINITE);
+        const auto waitResult =
+            WaitForFenceEventReported(Dx12Fence, allocatorFenceValue, Dx12FenceEvent, "Dx11 w/Dx12 allocator wait");
         if (waitResult != WAIT_OBJECT_0)
         {
             LOG_ERROR("WaitForSingleObject failed for allocator {} fence {}: {:X}", frame, allocatorFenceValue,

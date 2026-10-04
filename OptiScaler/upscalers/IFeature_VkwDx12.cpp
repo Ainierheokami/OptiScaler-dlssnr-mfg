@@ -18,6 +18,7 @@
 #include <magic_enum.hpp>
 #include <detours/detours.h>
 #include <imgui/ImGuiNotify.hpp>
+#include <misc/FenceWait.h>
 
 // Used Nukem's VKToDX as a base
 // https://github.com/Nukem9/dlssg-to-fsr3/blob/eca4a79b4d23339a1dcf02e30b9f3bafe7901513/source/maindll/FFFrameInterpolatorVKToDX.cpp
@@ -1012,7 +1013,7 @@ bool IFeature_VkwDx12::ProcessVulkanTextures(VkCommandBuffer InCmdList, const NV
     {
         // Only wait for N-1 frame, not current frame
         Dx12Fence->SetEventOnCompletion(lastFrameToWaitFor, Dx12FenceEvent);
-        WaitForSingleObject(Dx12FenceEvent, INFINITE);
+        WaitForFenceEventReported(Dx12Fence, lastFrameToWaitFor, Dx12FenceEvent, "Vulkan w/Dx12 frame wait");
     }
 
     Dx12CommandAllocator[frame]->Reset();
