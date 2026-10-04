@@ -3419,7 +3419,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         unsigned int frameH;
     };
 
-    static GuideReport loggedGuides {};
+    // One record per stage. A split pipeline runs NR before and after SR in the same frame with
+    // different guide sizes, so a single shared record saw a "change" on every call and logged two
+    // lines per frame for the whole session.
+    static GuideReport loggedGuidesByStage[2] {};
+    GuideReport& loggedGuides = loggedGuidesByStage[frame.BeforeUpscale ? 0 : 1];
 
     const GuideReport guidesNow { true,       activeGuideMode, g_nr.guideDepthInverted,
                                   g_nr.guideMvScaleX, g_nr.guideMvScaleY, guideWidth, guideHeight,
@@ -4093,15 +4097,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // representing the same frame colour space.
     const bool isHdrBuffer = frame.ColourIsLinearHdr;
 
-    static bool reportedHdr = false;
-    static bool reportedHdrValue = false;
-    static bool reportedBefore = false;
+    // Per stage, for the same reason as the guide report: NR1 and NR2 alternate every frame.
+    static bool reportedHdrByStage[2] = {};
+    static bool reportedHdrValueByStage[2] = {};
+    const int hdrStage = frame.BeforeUpscale ? 0 : 1;
 
-    if (!reportedHdr || reportedHdrValue != isHdrBuffer || reportedBefore != frame.BeforeUpscale)
+    if (!reportedHdrByStage[hdrStage] || reportedHdrValueByStage[hdrStage] != isHdrBuffer)
     {
-        reportedHdr = true;
-        reportedHdrValue = isHdrBuffer;
-        reportedBefore = frame.BeforeUpscale;
+        reportedHdrByStage[hdrStage] = true;
+        reportedHdrValueByStage[hdrStage] = isHdrBuffer;
         LOG_INFO("DLSS-NR {} SR: the game's DLSS colour space is {} so the colour transform is {}",
                  frame.BeforeUpscale ? "before" : "after",
                  isHdrBuffer ? "linear HDR" : "already tone-mapped",
@@ -5154,11 +5158,19 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.guideMvScaleY = frame.MvScaleY *
             (motionHeight != 0 ? static_cast<float>(sourceMotionHeight) / static_cast<float>(motionHeight) : 1.0f);
 
-        LOG_INFO("DLSS-NR post-SR guide upscale: depth {}x{} -> {}x{}, motion {}x{} -> {}x{}, "
-                 "MV scale {:.6f} x {:.6f}",
-                 sourceGuideWidth, sourceGuideHeight, guideWidth, guideHeight, sourceMotionWidth,
-                 sourceMotionHeight, motionWidth, motionHeight, g_nr.guideMvScaleX,
-                 g_nr.guideMvScaleY);
+        // Once per geometry change, not once per frame.
+        static unsigned int loggedUpscale[8] = {};
+        const unsigned int upscaleNow[8] = { sourceGuideWidth, sourceGuideHeight, guideWidth, guideHeight,
+                                             sourceMotionWidth, sourceMotionHeight, motionWidth, motionHeight };
+        if (std::memcmp(loggedUpscale, upscaleNow, sizeof(upscaleNow)) != 0)
+        {
+            std::memcpy(loggedUpscale, upscaleNow, sizeof(upscaleNow));
+            LOG_INFO("DLSS-NR post-SR guide upscale: depth {}x{} -> {}x{}, motion {}x{} -> {}x{}, "
+                     "MV scale {:.6f} x {:.6f}",
+                     sourceGuideWidth, sourceGuideHeight, guideWidth, guideHeight, sourceMotionWidth,
+                     sourceMotionHeight, motionWidth, motionHeight, g_nr.guideMvScaleX,
+                     g_nr.guideMvScaleY);
+        }
         }
         }
     }
@@ -5501,7 +5513,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             unsigned int passes;
         };
 
-        static ComposeReport loggedCompose {};
+        // Per stage: NR1 and NR2 run at different model sizes in the same frame.
+        static ComposeReport loggedComposeByStage[2] {};
+        ComposeReport& loggedCompose = loggedComposeByStage[frame.BeforeUpscale ? 0 : 1];
 
         // Quantised to the precision it is printed at. Comparing raw floats logged 2376 lines in one
         // Enshrouded session, because a measured white point drifts continuously and every drift was a
