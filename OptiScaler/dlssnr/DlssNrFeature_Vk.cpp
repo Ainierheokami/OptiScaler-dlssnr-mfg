@@ -1242,13 +1242,29 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     if (startupMode == DlssNrStartupGuardMode::Auto)
     {
+        // Epoch: presented frames when the Vulkan present hook is counting them. If it is not (a
+        // present path we do not hook), fall back to evaluate calls so the guard can still arm --
+        // weaker, since two seams in one frame count twice, but never stuck. The offset keeps the
+        // epoch monotonic when the present counter starts moving later.
+        const uint64_t presented = State::Instance().frameCount;
+        const uint64_t epoch = presented != 0 ? (1ull << 40) + presented : g_vk.evaluateCalls;
+
+        // The game's reset for THIS frame, not g_vk.reset: that one is our own history flag, starts
+        // true and is cleared only after a successful evaluate -- which the guard sits in front of,
+        // so passing it kept the guard resetting itself forever.
+        unsigned int gameResetNow = 0;
+        params->Get(NVSDK_NGX_Parameter_Reset, &gameResetNow);
+
         DlssNrStartupContract contract {};
-        contract.submissionEpoch = State::Instance().frameCount;
+        contract.submissionEpoch = epoch;
         contract.historyKey = reinterpret_cast<uintptr_t>(params);
-        contract.renderWidth = renderWidth != 0 ? renderWidth : width;
-        contract.renderHeight = renderHeight != 0 ? renderHeight : height;
-        contract.outputWidth = outputWidth;
-        contract.outputHeight = outputHeight;
+        // Stage-invariant sizes: before SR `width` is the render size and after SR the display size,
+        // so a shared state seeing both seams would never observe the same contract twice. The depth
+        // guide is render-sized in both, and the declared output is the display size in both.
+        contract.renderWidth = renderWidth != 0 ? renderWidth : guides.depth.width;
+        contract.renderHeight = renderHeight != 0 ? renderHeight : guides.depth.height;
+        contract.outputWidth = declaredWidth != 0 ? declaredWidth : outputWidth;
+        contract.outputHeight = declaredHeight != 0 ? declaredHeight : outputHeight;
         contract.depthBaseX = depthX;
         contract.depthBaseY = depthY;
         contract.motionBaseX = motionX;
@@ -1258,9 +1274,17 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         contract.motionVectorsLowResolution = (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0;
         const bool valid = contract.renderWidth != 0 && contract.renderHeight != 0 &&
                            contract.outputWidth != 0 && contract.outputHeight != 0;
-        if (!g_vk.startupGuard.Observe(contract, valid, g_vk.reset))
+        if (!g_vk.startupGuard.Observe(contract, valid, gameResetNow != 0))
         {
             g_vk.waitingReason = "waiting for a stable Vulkan resource contract";
+
+            static bool loggedEpochFallback = false;
+            if (presented == 0 && !loggedEpochFallback)
+            {
+                loggedEpochFallback = true;
+                LOG_INFO("DLSS-NR Vulkan: no presented-frame count yet; startup guard is using evaluate calls");
+            }
+
             return;
         }
     }

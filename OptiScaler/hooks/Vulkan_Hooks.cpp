@@ -341,6 +341,12 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
     auto result = o_QueuePresentKHR(queue, &localPresentInfo);
 
+    // State::frameCount was only advanced by the wrapped DXGI swap chain, so in a native Vulkan game
+    // it stayed 0 forever and anything keyed on it -- the DLSS-NR startup guard first of all -- never
+    // saw a frame go by. DXVK and vkd3d-proton games present through DXGI and are counted there.
+    if (State::Instance().swapchainApi == Vulkan)
+        State::Instance().frameCount++;
+
     // Unsure about Vulkan Reflex fps limit and if that could be causing an issue here
     if (!State::Instance().reflexLimitsFps)
         FrameLimit::sleep(false);
