@@ -58,10 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-043`**. Future delivered integration
+The current integration package is **`heokami-044`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
+- `heokami-044` (local integration work, 2026-10-05): root cause of the Vulkan strategy-B device loss: the guide-upscale SPIR-V had every resource at binding 0 (no `[[vk::binding]]`), so its texture read and image write used the uniform buffer's descriptor. The HLSL now declares bindings 0/1/2, the shipped SPIR-V decorations were patched to match, and a smoke test checks the guide and main pass bindings. Original integration work; no upstream code adopted.
 - `heokami-043` (local integration work, 2026-10-05): Endfield testing localised the strategy-B device loss to reading the game's guide images (diagnostic 1 fails, 2 runs). Diagnostic modes 3 and 4 read only depth or only motion, and B now logs each guide source's NGX description. Original integration work; no upstream code adopted.
 - `heokami-042` (local integration work, 2026-10-05): the Vulkan strategy-B diagnostic (`GuideUpscaleDiag`) is also available in the DLSS-NR menu under the post-SR guide strategy, so it can be switched without a restart. Original integration work; no upstream code adopted.
 - `heokami-041` (local integration work, 2026-10-05): Vulkan DLSS-NR preset, style and strength changes take effect again. The tuning cross-fade added in `f4aa6eae` was advanced per frame only on D3D12, so on Vulkan it stayed in its fade-out phase and never rebuilt the feature. Original integration work; no upstream code adopted.
