@@ -448,3 +448,14 @@ CyberFSR/imgui.ini
 /OptiScaler/misc/Telemetry.cpp
 /OptiScaler/misc/Telemetry.h
 release
+
+# Local test, diagnostic, and packaging outputs
+_test-unexpected-restart/
+test-backups/
+*.zip
+*.7z
+*.rar
+*.tar.gz
+dx*.txt
+inspect_vk.txt
+_diagnostic-log*.txt
