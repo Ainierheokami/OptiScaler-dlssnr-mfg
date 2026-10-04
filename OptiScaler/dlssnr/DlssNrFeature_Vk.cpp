@@ -323,9 +323,9 @@ constexpr VkDeviceSize kMeterBytes = kMeterSide * kMeterSide * sizeof(float);
 // on the GPU. Same depth as the D3D12 meter's ring, for the same reason.
 constexpr unsigned long long kMeterSlots = 4;
 
-// Four frames of pairs. Three would do, four keeps the modulo cheap and the slot being written well
-// clear of the slot being read.
-constexpr uint32_t kTimingSlots = 4;
+// Eight frames of timestamp pairs. Resetting a query slot that a pending command buffer still writes
+// is undefined, and four frames in flight is not a ceiling with Streamline and Reflex in the chain.
+constexpr uint32_t kTimingSlots = 8;
 
 VkState g_vkDefault;
 std::array<VkState, 3> g_vkIsolated;
@@ -1811,8 +1811,10 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
             motionBaseX = 0;
             motionBaseY = 0;
             guideWasUpscaled = true;
-            LOG_INFO("DLSS-NR Vulkan: post-SR guide strategy B selected ({}x{} -> {}x{})",
-                     sourceGuideWidth, sourceGuideHeight, outputWidth, outputHeight);
+            // Once per change of state, not once per frame.
+            if (!g_vk.guideStrategyValid || g_vk.guideStrategy != DlssNrPostSrGuideMode::Upscale)
+                LOG_INFO("DLSS-NR Vulkan: post-SR guide strategy B selected ({}x{} -> {}x{})",
+                         sourceGuideWidth, sourceGuideHeight, outputWidth, outputHeight);
             return true;
         };
 
