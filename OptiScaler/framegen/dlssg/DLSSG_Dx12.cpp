@@ -392,6 +392,9 @@ void DLSSG_Dx12::Deactivate()
     {
         sl::DLSSGOptions options;
         options.mode = sl::DLSSGMode::eOff;
+        // Do not tear down provider resources in the same frame as a disable.
+        // Streamline may still own tagged work until Present completes.
+        options.flags |= sl::DLSSGFlags::eRetainResourcesWhenOff;
         options.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
         if (StreamlineProxy::DLSSGSetOptions() != nullptr)
         {

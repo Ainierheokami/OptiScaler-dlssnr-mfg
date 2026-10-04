@@ -58,9 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-029`**. Future delivered integration
+The current integration package is **`heokami-030`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
+
+- `heokami-030` (local integration work, 2026-10-04): retained Streamline DLSS-G provider resources across OptiScaler-controlled disable transitions, including forced native-DLSSG-off and DX12 deactivation paths. This targets the supplied log's hanging Streamline tags followed by same-frame `sl.dlss_g` resource release before `DXGI_ERROR_DEVICE_HUNG`; it does not claim to prevent an underlying driver TDR.
 
 `OPTI_VERSION` in `OptiScaler/resource.h` remains the numeric **NGX compatibility
 identifier** used when initializing the upstream API and by the upstream release

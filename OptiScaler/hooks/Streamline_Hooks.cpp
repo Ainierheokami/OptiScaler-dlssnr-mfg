@@ -1093,6 +1093,12 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
         LOG_DEBUG("Forcing game's DLSSG off, OptiScaler owns FG output: {}",
                   magic_enum::enum_name(state.activeFgOutput));
         newOptions.mode = sl::DLSSGMode::eOff;
+        // During an OptiScaler-owned FG transition, Streamline can still have
+        // tagged resources in flight. Retaining the provider resources avoids
+        // the unsafe same-frame teardown observed in the diagnostic log
+        // (hanging tags followed by immediate sl.dlss_g resource release).
+        newOptions.flags |= sl::DLSSGFlags::eRetainResourcesWhenOff;
+        LOG_DEBUG("DLSSG: retaining provider resources while forcing native DLSSG off");
         return o_slDLSSGSetOptions(viewport, newOptions);
     }
 
@@ -1115,6 +1121,16 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
     if (newOptions.mode == sl::DLSSGMode::eDynamic && Config::Instance()->FGDLSSGFramerateTargetDMFG.has_value())
     {
         newOptions.dynamicTargetFrameRate = Config::Instance()->FGDLSSGFramerateTargetDMFG.value();
+    }
+
+    // Keep resources alive across OptiScaler-controlled disable transitions.
+    // The next enable or provider shutdown owns final reclamation; this is a
+    // deliberate lifetime guard, not a CPU-side sleep/flush.
+    if (newOptions.mode == sl::DLSSGMode::eOff &&
+        (isOptiScalerSettingDLSSGOptions || autonomousFgOutput))
+    {
+        newOptions.flags |= sl::DLSSGFlags::eRetainResourcesWhenOff;
+        LOG_DEBUG("DLSSG: retaining provider resources during controlled disable");
     }
 
     if (state.swapchainApi == API::Vulkan)
