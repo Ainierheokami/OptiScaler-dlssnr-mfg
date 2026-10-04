@@ -9,6 +9,9 @@
 #include <imgui/imgui_impl_vulkan.h>
 #include <imgui/imgui_impl_win32.h>
 
+#include <cstring>
+#include <vector>
+
 // Vulkan overlay code adopted from here:
 // https://gist.github.com/mem99/0ec31ca302927457f86b1d6756aaa8c4
 // Need to check resize & recreate fixes
@@ -94,8 +97,10 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
         return;
     }
 
-    VkImage images[8];
-    result = vkGetSwapchainImagesKHR(device, *pSwapchain, &_scImageCount, images);
+    // Sized from the driver's count. A fixed [8] overflowed the stack for a swap chain with more
+    // images than that, which some present modes and frame generation setups request.
+    std::vector<VkImage> images(_scImageCount);
+    result = vkGetSwapchainImagesKHR(device, *pSwapchain, &_scImageCount, images.data());
     if (result != VK_SUCCESS)
     {
         LOG_ERROR("vkGetSwapchainImagesKHR error: {0:X}", (UINT) result);
@@ -104,10 +109,20 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
 
     // Alloc ImGui frame structure/semaphores for every image.
     // For convenience, I am using ImGui_ImplVulkanH_Frame in imgui_impl_vulkan.h
+    // Reallocated for every swap chain, since the image count can change, and zeroed so a creation
+    // step that fails part-way leaves null handles for DestroyVulkanObjects rather than garbage.
     if (!_vulkanObjectsCreated)
     {
+        if (_ImVulkan_Frames != nullptr)
+            IM_FREE(_ImVulkan_Frames);
+
+        if (_ImVulkan_Semaphores != nullptr)
+            IM_FREE(_ImVulkan_Semaphores);
+
         _ImVulkan_Frames = (ImGui_ImplVulkanH_Frame*) IM_ALLOC(sizeof(ImGui_ImplVulkanH_Frame) * _scImageCount);
         _ImVulkan_Semaphores = (VkSemaphore*) IM_ALLOC(sizeof(VkSemaphore) * _scImageCount);
+        std::memset(_ImVulkan_Frames, 0, sizeof(ImGui_ImplVulkanH_Frame) * _scImageCount);
+        std::memset(_ImVulkan_Semaphores, 0, sizeof(VkSemaphore) * _scImageCount);
     }
 
     // Select queue family.
@@ -120,8 +135,8 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
         // get queues
         if (count > 0)
         {
-            VkQueueFamilyProperties queues[8];
-            vkGetPhysicalDeviceQueueFamilyProperties(pd, &count, queues);
+            std::vector<VkQueueFamilyProperties> queues(count);
+            vkGetPhysicalDeviceQueueFamilyProperties(pd, &count, queues.data());
 
             // find graphic queue
             for (uint32_t i = 0; i < count; i++)
@@ -480,7 +495,9 @@ void MenuOverlayVk::DestroyVulkanObjects(bool shutdown)
             fd->BackbufferView = VK_NULL_HANDLE;
         }
 
-        if (fd->BackbufferView != VK_NULL_HANDLE)
+        // Was tested on BackbufferView, already nulled just above, so every swap chain recreation
+        // leaked its framebuffers.
+        if (fd->Framebuffer != VK_NULL_HANDLE)
         {
             vkDestroyFramebuffer(_ImVulkan_Info.Device, fd->Framebuffer, VK_NULL_HANDLE);
             fd->Framebuffer = VK_NULL_HANDLE;
@@ -533,10 +550,31 @@ bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
             if (State::Instance().delayMenuRenderBy == 0)
             {
                 uint32_t idx = pPresentInfo->pImageIndices[0];
+                if (idx >= _scImageCount || _ImVulkan_Frames == nullptr || _ImVulkan_Frames[idx].Fence == VK_NULL_HANDLE)
+                {
+                    // Presented from a swap chain the menu objects were not built for (or mid-rebuild).
+                    ImGui::Render();
+                    return true;
+                }
+
                 ImGui_ImplVulkanH_Frame* fd = &_ImVulkan_Frames[idx];
 
-                vkWaitForFences(_ImVulkan_Info.Device, 1, &fd->Fence, VK_TRUE, UINT64_MAX);
-                vkResetFences(_ImVulkan_Info.Device, 1, &fd->Fence);
+                // Bounded: an unbounded wait here froze the game's present thread for good if the
+                // fence was ever left unsignalled. On timeout the menu skips this frame and the game
+                // presents normally.
+                constexpr uint64_t kMenuFenceTimeoutNs = 2'000'000'000ull;
+                const auto waitResult =
+                    vkWaitForFences(_ImVulkan_Info.Device, 1, &fd->Fence, VK_TRUE, kMenuFenceTimeoutNs);
+                if (waitResult != VK_SUCCESS)
+                {
+                    static unsigned int reported = 0;
+                    if (reported++ < 5)
+                        LOG_ERROR("Menu fence wait for image {} returned {:X}; skipping the menu this frame", idx,
+                                  (UINT) waitResult);
+
+                    ImGui::Render();
+                    return true;
+                }
 
                 {
                     vkResetCommandPool(_ImVulkan_Info.Device, fd->CommandPool, 0);
@@ -561,32 +599,52 @@ bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
 
                 // Submit command buffer
                 vkCmdEndRenderPass(fd->CommandBuffer);
+                // Failures below present the game's frame without the menu rather than dropping the
+                // present: returning false made the hook skip the real present and report
+                // OUT_OF_DATE, which leaves the game's wait semaphores unconsumed.
                 auto ecbResult = vkEndCommandBuffer(fd->CommandBuffer);
                 if (ecbResult != VK_SUCCESS)
                 {
-                    LOG_ERROR("vkQueueSubmit error: {0:X}", (UINT) ecbResult);
-                    return false;
+                    LOG_ERROR("vkEndCommandBuffer error: {0:X}", (UINT) ecbResult);
+                    return true;
                 }
 
                 // Submit queue and semaphores
                 LOG_DEBUG("waitSemaphoreCount: {0}", pPresentInfo->waitSemaphoreCount);
-                VkPipelineStageFlags waitStages[8] = { VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT };
+
+                // One stage per wait semaphore. The old fixed array set only the first entry, so a
+                // second semaphore waited with an invalid zero mask and a ninth read past the array.
+                std::vector<VkPipelineStageFlags> waitStages(
+                    pPresentInfo->waitSemaphoreCount,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 
                 VkSubmitInfo submit_info = {};
                 submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
                 submit_info.commandBufferCount = 1;
                 submit_info.pCommandBuffers = &fd->CommandBuffer;
-                submit_info.pWaitDstStageMask = waitStages;
+                submit_info.pWaitDstStageMask = waitStages.empty() ? nullptr : waitStages.data();
                 submit_info.waitSemaphoreCount = pPresentInfo->waitSemaphoreCount;
                 submit_info.pWaitSemaphores = pPresentInfo->pWaitSemaphores;
                 submit_info.signalSemaphoreCount = 1;
                 submit_info.pSignalSemaphores = &_ImVulkan_Semaphores[semaphoreIndex];
 
+                // Reset only now, immediately before the submit that will signal it.
+                vkResetFences(_ImVulkan_Info.Device, 1, &fd->Fence);
+
                 auto qResult = vkQueueSubmit(_ImVulkan_Info.Queue, 1, &submit_info, fd->Fence);
                 if (qResult != VK_SUCCESS)
                 {
                     LOG_ERROR("vkQueueSubmit error: {0:X}", (UINT) qResult);
-                    return false;
+
+                    // The fence is reset and nothing will signal it; replace it with a signalled
+                    // one so this image's next wait cannot block.
+                    vkDestroyFence(_ImVulkan_Info.Device, fd->Fence, VK_NULL_HANDLE);
+                    fd->Fence = VK_NULL_HANDLE;
+                    VkFenceCreateInfo fenceInfo = {};
+                    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+                    vkCreateFence(_ImVulkan_Info.Device, &fenceInfo, VK_NULL_HANDLE, &fd->Fence);
+                    return true;
                 }
 
                 pPresentInfo->waitSemaphoreCount = 1;
