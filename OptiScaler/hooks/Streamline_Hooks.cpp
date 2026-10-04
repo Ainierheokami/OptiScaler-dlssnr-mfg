@@ -1090,6 +1090,22 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
 
     if (!isOptiScalerSettingDLSSGOptions && state.activeFgInput != FGInput::DLSSG && autonomousFgOutput)
     {
+        // Standalone DLSSG is driven by OptiScaler's Dispatch() path. A game-side
+        // eOff request can arrive between two Dispatch calls, which makes
+        // Streamline tear down DLSSG resources while tags from the previous
+        // frame are still in flight. The diagnostic showed this exact off/on
+        // churn immediately before the device hang. Keep the shared DLSSG
+        // provider enabled for the standalone DLSSG output; other FG providers
+        // still require native DLSSG to stay off.
+        if (state.activeFgOutput == FGOutput::DLSSG && newOptions.mode == sl::DLSSGMode::eOff &&
+            Config::Instance()->FGEnabled.value_or_default() && !MenuOverlayBase::IsVisible())
+        {
+            newOptions.mode = sl::DLSSGMode::eOn;
+            newOptions.numFramesToGenerate = std::max(1u, newOptions.numFramesToGenerate);
+            LOG_DEBUG("DLSSG: suppressing transient game-side disable while standalone DLSSG is active");
+            return o_slDLSSGSetOptions(viewport, newOptions);
+        }
+
         LOG_DEBUG("Forcing game's DLSSG off, OptiScaler owns FG output: {}",
                   magic_enum::enum_name(state.activeFgOutput));
         newOptions.mode = sl::DLSSGMode::eOff;
