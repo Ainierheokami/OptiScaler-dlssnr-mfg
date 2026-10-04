@@ -2089,22 +2089,44 @@ void StreamlineHooks::hookDlss(HMODULE slDlss)
 
 // SL DLSSG
 
+// The address DetourAttach patched for sl.dlssg's slGetPluginFunction (see unhookDlssg).
+static void* s_dlssgHookTarget = nullptr;
+
 void StreamlineHooks::unhookDlssg()
 {
     LOG_FUNC();
 
+    if (o_dlssg_slGetPluginFunction == nullptr)
+        return;
+
+    // Checked on the patched target, not on o_dlssg_slGetPluginFunction: after DetourAttach that
+    // points at the Detours trampoline, which lives outside any module.
+    //
+    // Streamline unloads a plugin it rejects as a duplicate, so the module this hook was placed in
+    // may already be gone. Detaching would then patch freed memory (it failed with
+    // ERROR_INVALID_ADDRESS); the hook went away with the module, so just forget it.
+    HMODULE owner = nullptr;
+    if (s_dlssgHookTarget == nullptr ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(s_dlssgHookTarget), &owner))
+    {
+        LOG_DEBUG("sl.dlssg was unloaded before its hook was removed; dropping the stale hook");
+        o_dlssg_slGetPluginFunction = nullptr;
+        s_dlssgHookTarget = nullptr;
+        return;
+    }
+
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
 
-    if (o_dlssg_slGetPluginFunction)
-        DetourDetach(&(PVOID&) o_dlssg_slGetPluginFunction, hkdlssg_slGetPluginFunction);
+    DetourDetach(&(PVOID&) o_dlssg_slGetPluginFunction, hkdlssg_slGetPluginFunction);
 
     auto detourResult = DetourTransactionCommit();
     if (detourResult != NO_ERROR)
-    {
         LOG_ERROR("Failed to unhook DLSSG: {:X}", detourResult);
-        o_dlssg_slGetPluginFunction = nullptr;
-    }
+
+    o_dlssg_slGetPluginFunction = nullptr;
+    s_dlssgHookTarget = nullptr;
 }
 
 void StreamlineHooks::hookDlssg(HMODULE slDlssg)
@@ -2128,6 +2150,7 @@ void StreamlineHooks::hookDlssg(HMODULE slDlssg)
     if (o_dlssg_slGetPluginFunction != nullptr)
     {
         LOG_TRACE("Hooking slGetPluginFunction in sl.dlssg");
+        void* const target = reinterpret_cast<void*>(o_dlssg_slGetPluginFunction);
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
 
@@ -2138,6 +2161,10 @@ void StreamlineHooks::hookDlssg(HMODULE slDlssg)
         {
             LOG_ERROR("Failed to hook DLSSG: {:X}", detourResult);
             o_dlssg_slGetPluginFunction = nullptr;
+        }
+        else
+        {
+            s_dlssgHookTarget = target;
         }
     }
 }
