@@ -58,10 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-040`**. Future delivered integration
+The current integration package is **`heokami-041`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
+- `heokami-041` (local integration work, 2026-10-05): Vulkan DLSS-NR preset, style and strength changes take effect again. The tuning cross-fade added in `f4aa6eae` was advanced per frame only on D3D12, so on Vulkan it stayed in its fade-out phase and never rebuilt the feature. Original integration work; no upstream code adopted.
 - `heokami-040` (local integration work, 2026-10-05): the performance overlay, dashboard and timing table now show the Vulkan DLSS-NR GPU time when Vulkan NR is running; they previously read only the D3D12 timer. Original integration work; no upstream code adopted.
 - `heokami-039` (local integration work, 2026-10-05): strategy B still lost the Vulkan device in Arknights: Endfield after heokami-038. The guide upscale now samples the game's depth through its own depth-aspect-only view, and `[DlssNr] GuideUpscaleDiag` (1 = upscale with the game's guides fed to the model, 2 = zeroed upscaled guides without reading the game's) splits B for testing. Original integration work; no upstream code adopted.
 - `heokami-038` (local integration work, 2026-10-05): post-SR guide upscale (strategy B) corrections. Vulkan samples the game's depth in SHADER_READ_ONLY_OPTIMAL, matching the NGX input layout OptiScaler's Vulkan-to-D3D12 bridge already uses, instead of DEPTH_STENCIL_READ_ONLY_OPTIMAL. On both Vulkan and D3D12 the motion-vector scale for upscaled guides now grows by output/source rather than shrinking by source/output. Vulkan Auto still prefers strategy C; B requires PostSrGuideMode=1 until verified. Original integration work; no upstream code adopted.
