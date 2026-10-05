@@ -3,6 +3,7 @@
 #include "DlssNr_Vk.h"
 
 #include "precompile/DlssNr_Shader_Vk.h"
+#include "precompile/dlssnr_residual_Shader_Vk.h"
 
 #include <algorithm>
 #include <cstring>
@@ -95,6 +96,14 @@ DlssNr_Vk::DlssNr_Vk(std::string InName, VkDevice InDevice, VkPhysicalDevice InP
         return;
     }
 
+    // Optional: only ResidualAcrossRR uses it, so a failure here leaves the main pass usable.
+    std::vector<char> residualCode(dlssnr_residual_spv, dlssnr_residual_spv + sizeof(dlssnr_residual_spv));
+    if (!CreateComputePipeline(_device, _pipelineLayout, &_residualPipeline, residualCode))
+    {
+        _residualPipeline = VK_NULL_HANDLE;
+        LOG_WARN("DLSS-NR Vulkan pass: could not create the residual pipeline; ResidualAcrossRR is unavailable");
+    }
+
     _init = true;
     LOG_INFO("DLSS-NR Vulkan pass up: {} constant slots, stride {}", kSlots, (uint64_t) _slotStride);
 }
@@ -103,6 +112,9 @@ DlssNr_Vk::~DlssNr_Vk()
 {
     if (_device == VK_NULL_HANDLE)
         return;
+
+    if (_residualPipeline != VK_NULL_HANDLE)
+        vkDestroyPipeline(_device, _residualPipeline, nullptr);
 
     if (_dummyView != VK_NULL_HANDLE)
         vkDestroyImageView(_device, _dummyView, nullptr);
@@ -238,7 +250,28 @@ bool DlssNr_Vk::Dispatch(VkCommandBuffer InCmdList, const DlssNrConstants& InCon
                          VkImageView InMotion, VkImageView InTarget, VkImageView InKeep,
                          VkImageLayout InSourceLayout, VkImageLayout InMotionLayout)
 {
-    if (!CanRender() || InCmdList == VK_NULL_HANDLE)
+    return DispatchWith(_pipeline, InCmdList, InConstants, InThreadsX, InThreadsY, InSource, InModel, InOriginal,
+                        InMotion, InTarget, InKeep, InSourceLayout, InMotionLayout);
+}
+
+bool DlssNr_Vk::DispatchResidual(VkCommandBuffer InCmdList, const DlssNrConstants& InConstants, uint32_t InThreadsX,
+                                 uint32_t InThreadsY, VkImageView InSource, VkImageView InModel,
+                                 VkImageView InOriginal, VkImageView InMotion, VkImageView InTarget,
+                                 VkImageLayout InSourceLayout, VkImageLayout InMotionLayout)
+{
+    if (_residualPipeline == VK_NULL_HANDLE)
+        return false;
+
+    return DispatchWith(_residualPipeline, InCmdList, InConstants, InThreadsX, InThreadsY, InSource, InModel,
+                        InOriginal, InMotion, InTarget, VK_NULL_HANDLE, InSourceLayout, InMotionLayout);
+}
+
+bool DlssNr_Vk::DispatchWith(VkPipeline pipeline, VkCommandBuffer InCmdList, const DlssNrConstants& InConstants,
+                             uint32_t InThreadsX, uint32_t InThreadsY, VkImageView InSource, VkImageView InModel,
+                             VkImageView InOriginal, VkImageView InMotion, VkImageView InTarget, VkImageView InKeep,
+                             VkImageLayout InSourceLayout, VkImageLayout InMotionLayout)
+{
+    if (!CanRender() || InCmdList == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE)
         return false;
 
     if (InTarget == VK_NULL_HANDLE)
@@ -259,7 +292,7 @@ bool DlssNr_Vk::Dispatch(VkCommandBuffer InCmdList, const DlssNrConstants& InCon
     WriteDescriptors(_descriptorSets[slot], offset, InSource, InModel, InOriginal, InMotion, InTarget, InKeep,
                      InSourceLayout, InMotionLayout);
 
-    vkCmdBindPipeline(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, _pipeline);
+    vkCmdBindPipeline(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vkCmdBindDescriptorSets(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, _pipelineLayout, 0, 1, &_descriptorSets[slot], 0,
                             nullptr);
 

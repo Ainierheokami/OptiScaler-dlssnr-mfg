@@ -718,6 +718,245 @@ void TransitionForeign(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRan
 }
 
 // ---------------------------------------------------------------------------------------------
+// ResidualAcrossRR (Vulkan). Port of the D3D12 bridge in DlssNr_Dx12.cpp.
+//
+// With Ray Reconstruction, DLSSD keeps the game's original Color, so a pre-SR NR edit cannot be fed to
+// it. Instead the pre-SR seam runs NR as usual into its private image, and dlssnr_residual's
+// Accumulate blends (edited - original) into an MV-reprojected history layer; the post-RR seam's
+// Apply adds that layer, scaled by the NR strength, onto RR's output. The per-frame ray-tracing noise
+// in the delta averages out; the enhancement follows the geometry and persists.
+//
+// The bridge crosses the RR seam, so it lives outside the per-stage contexts (the pre-SR seam records
+// it, the post-RR seam consumes it) and is paired to one evaluate by its command buffer and
+// parameter block, so a residual can never be applied to a different call than the one that made it.
+// ---------------------------------------------------------------------------------------------
+
+struct VkResidualState
+{
+    VkDevice device = VK_NULL_HANDLE;
+    std::unique_ptr<DlssNr_Vk> pass;  // shares DlssNr_Vk's layout; uses its residual pipeline
+    OwnedImage history[2];            // accumulated enhancement layer at render size, ping-pong
+    unsigned int index = 0;           // which history holds the latest layer
+    bool primed = false;              // false -> take the current delta whole (cold start, cut, rebuild)
+    bool storeValid = false;          // a layer was produced for the pending pair
+    VkCommandBuffer pairCmd = VK_NULL_HANDLE;
+    NVSDK_NGX_Parameter* pairParams = nullptr;
+};
+
+VkResidualState g_vkResidual;
+
+void DestroyResidualImage(OwnedImage& img)
+{
+    if (g_vkResidual.device != VK_NULL_HANDLE)
+    {
+        if (img.view != VK_NULL_HANDLE)
+            vkDestroyImageView(g_vkResidual.device, img.view, nullptr);
+        if (img.image != VK_NULL_HANDLE)
+            vkDestroyImage(g_vkResidual.device, img.image, nullptr);
+        if (img.memory != VK_NULL_HANDLE)
+            vkFreeMemory(g_vkResidual.device, img.memory, nullptr);
+    }
+
+    img = OwnedImage {};
+}
+
+void ResetResidualBridge()
+{
+    g_vkResidual.primed = false;
+    g_vkResidual.storeValid = false;
+    g_vkResidual.pairCmd = VK_NULL_HANDLE;
+    g_vkResidual.pairParams = nullptr;
+}
+
+void ShutdownResidualBridge(bool deviceAlive)
+{
+    ResetResidualBridge();
+    g_vkResidual.index = 0;
+
+    if (!deviceAlive)
+    {
+        // Same rule as ShutdownVkContext: never touch handles of a device that is gone.
+        g_vkResidual.pass.release();
+        g_vkResidual.history[0] = OwnedImage {};
+        g_vkResidual.history[1] = OwnedImage {};
+        g_vkResidual.device = VK_NULL_HANDLE;
+        return;
+    }
+
+    if (g_vkResidual.device != VK_NULL_HANDLE)
+        vkDeviceWaitIdle(g_vkResidual.device);
+
+    g_vkResidual.pass.reset();
+    DestroyResidualImage(g_vkResidual.history[0]);
+    DestroyResidualImage(g_vkResidual.history[1]);
+    g_vkResidual.device = VK_NULL_HANDLE;
+}
+
+bool EnsureResidualBridge(VkDevice device, VkPhysicalDevice physicalDevice, uint32_t width, uint32_t height)
+{
+    if (g_vkResidual.device != VK_NULL_HANDLE && g_vkResidual.device != device)
+        ShutdownResidualBridge(false); // a different device: its handles are not ours to destroy
+
+    g_vkResidual.device = device;
+
+    if (g_vkResidual.pass == nullptr)
+    {
+        g_vkResidual.pass = std::make_unique<DlssNr_Vk>("DLSS-NR Vulkan residual", device, physicalDevice);
+        if (!g_vkResidual.pass->IsInit() || !g_vkResidual.pass->HasResidual())
+        {
+            g_vkResidual.pass.reset();
+            return false;
+        }
+    }
+
+    bool resized = false;
+    for (OwnedImage& history : g_vkResidual.history)
+        resized = resized || !history.Valid() || history.width != width || history.height != height;
+
+    if (resized)
+    {
+        // Earlier frames' command buffers can still read the old layers.
+        if (g_vkResidual.history[0].Valid() || g_vkResidual.history[1].Valid())
+            vkDeviceWaitIdle(device);
+
+        DestroyResidualImage(g_vkResidual.history[0]);
+        DestroyResidualImage(g_vkResidual.history[1]);
+
+        // CreateImage allocates on the active context's device, which is this same device.
+        if (!CreateImage(g_vkResidual.history[0], width, height, VK_FORMAT_R16G16B16A16_SFLOAT, true) ||
+            !CreateImage(g_vkResidual.history[1], width, height, VK_FORMAT_R16G16B16A16_SFLOAT, true))
+        {
+            DestroyResidualImage(g_vkResidual.history[0]);
+            DestroyResidualImage(g_vkResidual.history[1]);
+            return false;
+        }
+
+        g_vkResidual.index = 0;
+        g_vkResidual.primed = false;
+    }
+
+    return true;
+}
+
+// Pre-SR seam: blend (edited - original) into the reprojected history layer. `edited` is NR's private
+// resolve output; the game's Color was never written.
+bool AccumulateVkResidual(VkCommandBuffer cmd, NVSDK_NGX_Parameter* params, VkDevice device,
+                          VkPhysicalDevice physicalDevice, const NVSDK_NGX_Resource_VK* colour, OwnedImage& edited,
+                          const NVSDK_NGX_Resource_VK* motion, uint32_t width, uint32_t height,
+                          const DlssNr::GuideRegion& motionRegion, bool reset)
+{
+    g_vkResidual.storeValid = false;
+    g_vkResidual.pairCmd = VK_NULL_HANDLE;
+    g_vkResidual.pairParams = nullptr;
+
+    if (!EnsureResidualBridge(device, physicalDevice, width, height))
+        return false;
+
+    if (reset)
+        g_vkResidual.primed = false;
+
+    float mvScaleX = 1.0f;
+    float mvScaleY = 1.0f;
+    params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &mvScaleX);
+    params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &mvScaleY);
+    if (!std::isfinite(mvScaleX) || mvScaleX == 0.0f)
+        mvScaleX = 1.0f;
+    if (!std::isfinite(mvScaleY) || mvScaleY == 0.0f)
+        mvScaleY = 1.0f;
+
+    const unsigned int prev = g_vkResidual.index & 1u;
+    const unsigned int cur = prev ^ 1u;
+
+    Transition(cmd, edited, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    Transition(cmd, g_vkResidual.history[prev], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    Transition(cmd, g_vkResidual.history[cur], VK_IMAGE_LAYOUT_GENERAL);
+
+    DlssNrConstants accum {};
+    accum.Mode = DlssNrResidualMode_Accumulate;
+    accum.Width = width;
+    accum.Height = height;
+    accum.ResidualBlend = std::clamp(Config::Instance()->DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f);
+    accum.ResidualHistoryValid = g_vkResidual.primed ? 1u : 0u;
+    accum.GuideWidth = motionRegion.width;
+    accum.GuideHeight = motionRegion.height;
+    accum.ResidualMotionBaseX = motionRegion.x;
+    accum.ResidualMotionBaseY = motionRegion.y;
+    accum.MvScaleX = mvScaleX / (float) width;
+    accum.MvScaleY = mvScaleY / (float) height;
+
+    // The game's Color is read in GENERAL, as the encode reads it; its motion vectors in
+    // SHADER_READ_ONLY_OPTIMAL, the NGX input layout the guide upscale reads them in.
+    const bool ok = g_vkResidual.pass->DispatchResidual(
+        cmd, accum, width, height, colour->Resource.ImageViewInfo.ImageView, edited.view,
+        g_vkResidual.history[prev].view, motion->Resource.ImageViewInfo.ImageView, g_vkResidual.history[cur].view,
+        VK_IMAGE_LAYOUT_GENERAL, GuideSourceLayout(motion->Resource.ImageViewInfo.Format));
+
+    Transition(cmd, g_vkResidual.history[cur], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    if (!ok)
+    {
+        g_vkResidual.primed = false;
+        return false;
+    }
+
+    g_vkResidual.index = cur;
+    g_vkResidual.primed = true;
+    g_vkResidual.storeValid = true;
+    g_vkResidual.pairCmd = cmd;
+    g_vkResidual.pairParams = params;
+    return true;
+}
+
+// Post-RR seam: RR output += layer * strength, in place. Each invocation reads and writes only its own
+// pixel of the output, which is legal with both descriptors in GENERAL. Consumes only the layer made by
+// this same evaluate; anything else leaves RR's output untouched.
+bool ApplyVkResidual(VkCommandBuffer cmd, NVSDK_NGX_Parameter* params, const NVSDK_NGX_Resource_VK* output)
+{
+    const bool paired = g_vkResidual.pairCmd == cmd && g_vkResidual.pairParams == params;
+    const bool ready = g_vkResidual.storeValid;
+    g_vkResidual.storeValid = false;
+    g_vkResidual.pairCmd = VK_NULL_HANDLE;
+    g_vkResidual.pairParams = nullptr;
+
+    const auto& cfg = *Config::Instance();
+    const float strength = cfg.DlssNrTransferStrength.value_or_default();
+    OwnedImage& layer = g_vkResidual.history[g_vkResidual.index & 1u];
+
+    if (!paired || !ready || g_vkResidual.pass == nullptr || !layer.Valid() || output == nullptr ||
+        !cfg.DlssNrApplyModel.value_or_default() || !std::isfinite(strength) || strength <= 0.0f)
+    {
+        g_vkResidual.primed = false;
+        return false;
+    }
+
+    // RR has just written its output; make that visible to this read-modify-write.
+    VkMemoryBarrier before {};
+    before.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    before.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                         &before, 0, nullptr, 0, nullptr);
+
+    Transition(cmd, layer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    const VkImageView outputView = output->Resource.ImageViewInfo.ImageView;
+    DlssNrConstants apply {};
+    apply.Mode = DlssNrResidualMode_Apply;
+    apply.Width = output->Resource.ImageViewInfo.Width;
+    apply.Height = output->Resource.ImageViewInfo.Height;
+    apply.TransferStrength = std::clamp(strength, 0.0f, 1.0f);
+
+    if (!g_vkResidual.pass->DispatchResidual(cmd, apply, apply.Width, apply.Height, outputView, layer.view,
+                                             VK_NULL_HANDLE, VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL))
+    {
+        g_vkResidual.primed = false;
+        return false;
+    }
+
+    return true;
+}
+// ---------------------------------------------------------------------------------------------
 // Bring-up
 // ---------------------------------------------------------------------------------------------
 
@@ -886,6 +1125,7 @@ const char* FailureReasonVk()
 void RetryAfterFailureVk()
 {
     std::lock_guard<std::mutex> lock(g_vkMutex);
+    ResetResidualBridge();
     for (VkState* state : { &g_vkDefault, &g_vkIsolated[0], &g_vkIsolated[1], &g_vkIsolated[2] })
     {
         state->failed = false;
@@ -1048,7 +1288,14 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     std::lock_guard<std::mutex> lock(g_vkMutex);
     const auto pipeline = RuntimePipeline(cfg);
     // Ray Reconstruction keeps the game's Color, so pre-SR layers run after RR (see the pipeline header).
-    const bool preSrAfterRR = PreSrLayersRunAfterRR(cfg, rayReconstruction, false);
+    const bool preSrAfterRR = PreSrLayersRunAfterRR(cfg, rayReconstruction);
+    // ResidualAcrossRR: the pre-SR seam records an edit RR cannot take as input, the post-RR seam adds
+    // it back onto RR's output (see the bridge above EvaluateVk).
+    const bool residualBridge =
+        rayReconstruction && !preSrAfterRR && cfg.DlssNrApplyAfterRR.value_or_default() && pipeline.beforeSr > 0 &&
+        ShouldCarryResidualAcrossRR(pipeline, cfg.DlssNrResidualAcrossRr.has_value()
+                                                  ? std::optional<bool>(cfg.DlssNrResidualAcrossRr.value())
+                                                  : std::nullopt);
     const VkContextScope contextScope(PipelineContextFor(pipeline, beforeUpscale, false, preSrAfterRR));
 
     ++g_vk.evaluateCalls;
@@ -1212,6 +1459,39 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
         g_vk.waitingReason = "the upscaler provided an invalid output, depth, or motion image view";
 
+        return;
+    }
+
+    if (residualBridge && !beforeUpscale)
+    {
+        // Post-RR seam: add the pre-SR edit recorded by this same evaluate onto RR's output first.
+        const bool applied = ApplyVkResidual(cmdBuffer, params, colour);
+
+        static bool announcedResidual = false;
+        if (applied && !announcedResidual)
+        {
+            announcedResidual = true;
+            LOG_INFO("DLSS-NR Vulkan: residual-across-RR active -- MV-reprojected accumulator, blend {:.2f}",
+                     std::clamp(cfg.DlssNrResidualAcrossRrBlend.value_or_default(), 0.01f, 1.0f));
+        }
+
+        // A residual-only topology (NR -> RR) is complete here. With an NR layer after SR as well
+        // (NR -> RR -> NR -> FG) the residual is only the bridge, and that layer runs on as usual.
+        if (pipeline.betweenSrFg == 0)
+        {
+            if (applied)
+                g_vk.waitingReason = "";
+            return;
+        }
+    }
+
+    if (residualBridge && beforeUpscale &&
+        (cfg.DlssNrHoldFrame.value_or_default() || cfg.DlssNrDebugView.value_or_default() != 0 ||
+         cfg.DlssNrCompare.value_or_default() != 0 || cfg.DlssNrShowSkinMask.value_or_default()))
+    {
+        // Same restriction as D3D12: those views write the frame directly, which the residual cannot carry.
+        ResetResidualBridge();
+        g_vk.waitingReason = "disable Hold frame, Compare and Debug view for residual-across-RR";
         return;
     }
 
@@ -1500,7 +1780,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         {
             announcedPreSrAfterRR = true;
             LOG_INFO("DLSS-NR Vulkan: Ray Reconstruction keeps the game's Color, so the pre-SR NR layer(s) "
-                     "run after RR instead (ResidualAcrossRR is D3D12-only)");
+                     "run after RR instead (enable ResidualAcrossRR to keep a pre-RR edit)");
         }
     }
     const unsigned int requestedPasses = passRange.count;
@@ -1635,6 +1915,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         g_vk.height = height;
         g_vk.workWidth = workWidth;
         g_vk.workHeight = workHeight;
+        // A rebuilt feature restarts the edit; do not reproject a layer made by the old one.
+        if (residualBridge)
+            g_vkResidual.primed = false;
         g_vk.builtBeforeUpscale = beforeUpscale;
         g_vk.reset = true;
     }
@@ -2454,6 +2737,9 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     DlssNrConstants resolve = encode;
     resolve.Mode = DlssNrMode_Resolve;
+    // ResidualAcrossRR records the whole edit here; the NR strength is applied once, after RR.
+    if (residualBridge && beforeUpscale)
+        resolve.TransferStrength = 1.0f;
 
     // Supersampling down-leg (Vulkan). Average the Nx model answer back to native with the chosen
     // filter so the resolve composites a native answer against the native proxy 1:1 -- not the single
@@ -2519,6 +2805,22 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
 
     if (beforeUpscale)
         g_vk.preUpscaleReadPending = true;
+
+    if (residualBridge && beforeUpscale)
+    {
+        // The private result is not handed to RR; it becomes the residual instead.
+        g_vk.preUpscaleReadPending = false;
+        if (!AccumulateVkResidual(cmdBuffer, params, device, physicalDevice, colour, g_vk.preUpscale, motion, width,
+                                  height, guides.motion, resetAll))
+        {
+            static bool warnedResidual = false;
+            if (!warnedResidual)
+            {
+                warnedResidual = true;
+                LOG_WARN("DLSS-NR Vulkan: residual-across-RR could not record this frame; RR output stays unedited");
+            }
+        }
+    }
     ++g_vk.frames;
 
     // Close it, and read the pair from three frames ago -- retired by now, so the read does not wait.
@@ -2764,6 +3066,7 @@ void ShutdownVk(bool deviceAlive)
 {
     std::lock_guard<std::mutex> lock(g_vkMutex);
     ShutdownAllVkContexts(deviceAlive);
+    ShutdownResidualBridge(deviceAlive);
 
     g_vkDeviceOwner = VK_NULL_HANDLE;
     g_vkNgxInitialised = false;

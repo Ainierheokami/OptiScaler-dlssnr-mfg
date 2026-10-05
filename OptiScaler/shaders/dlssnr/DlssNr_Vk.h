@@ -48,7 +48,16 @@ class DlssNr_Vk : public Shader_Vk
     VkImageView _dummyView = VK_NULL_HANDLE;
     bool _dummyReady = false;
 
+    // dlssnr_residual's pipeline (ResidualAcrossRR). Same bindings as the main shader, so it shares
+    // this pass's layout, descriptor ring and constant buffer.
+    VkPipeline _residualPipeline = VK_NULL_HANDLE;
+
     bool CreateDummy(VkCommandBuffer cmdList);
+
+    bool DispatchWith(VkPipeline pipeline, VkCommandBuffer InCmdList, const DlssNrConstants& InConstants,
+                      uint32_t InThreadsX, uint32_t InThreadsY, VkImageView InSource, VkImageView InModel,
+                      VkImageView InOriginal, VkImageView InMotion, VkImageView InTarget, VkImageView InKeep,
+                      VkImageLayout InSourceLayout, VkImageLayout InMotionLayout);
 
     void WriteDescriptors(VkDescriptorSet set, VkDeviceSize constantOffset, VkImageView source, VkImageView model,
                           VkImageView original, VkImageView motion, VkImageView target, VkImageView keep,
@@ -76,4 +85,13 @@ class DlssNr_Vk : public Shader_Vk
                   VkImageView InMotion, VkImageView InTarget, VkImageView InKeep,
                   VkImageLayout InSourceLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                   VkImageLayout InMotionLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    // One dispatch of dlssnr_residual (DlssNrResidualMode_Accumulate / _Apply). Same slots as Dispatch.
+    bool DispatchResidual(VkCommandBuffer InCmdList, const DlssNrConstants& InConstants, uint32_t InThreadsX,
+                          uint32_t InThreadsY, VkImageView InSource, VkImageView InModel, VkImageView InOriginal,
+                          VkImageView InMotion, VkImageView InTarget,
+                          VkImageLayout InSourceLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VkImageLayout InMotionLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    bool HasResidual() const { return _residualPipeline != VK_NULL_HANDLE; }
 };

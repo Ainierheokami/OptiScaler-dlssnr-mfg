@@ -500,16 +500,15 @@ inline bool HasPostSrNr(const PipelineLayout& layout)
 // layer cannot feed it: its result was computed and thrown away, and with it every setting of that
 // layer. Unless its edit is carried across as a residual, the pre-SR layers move after RR instead and
 // run there ahead of any post-SR layers -- the "RR is forced post" intent, applied to the passes.
-// Requires ApplyAfterRR, which is what allows any NR to touch RR's output. Only the D3D12 path
-// implements the residual bridge; the Vulkan host passes residualBridgeAvailable = false so that
-// enabling ResidualAcrossRR there cannot send the layers back to being computed and discarded.
-inline bool PreSrLayersRunAfterRR(const Config& config, bool rayReconstruction, bool residualBridgeAvailable = true)
+// Requires ApplyAfterRR, which is what allows any NR to touch RR's output. Both the D3D12 and the
+// Vulkan host implement the residual bridge.
+inline bool PreSrLayersRunAfterRR(const Config& config, bool rayReconstruction)
 {
     if (!rayReconstruction || !config.DlssNrApplyAfterRR.value_or_default())
         return false;
 
     const auto layout = RuntimePipeline(config);
-    const bool residual = residualBridgeAvailable && ShouldCarryResidualAcrossRR(
+    const bool residual = ShouldCarryResidualAcrossRR(
         layout, config.DlssNrResidualAcrossRr.has_value() ? std::optional<bool>(config.DlssNrResidualAcrossRr.value())
                                                           : std::nullopt);
     return layout.beforeSr > 0 && !residual;
