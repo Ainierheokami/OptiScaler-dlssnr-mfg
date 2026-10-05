@@ -8,6 +8,7 @@
 #include "proxies/NVNGX_Proxy.h"
 #include "dlssnr/DlssNr.h"
 #include "dlssnr/DlssNr_ExposureScan.h"
+#include "dlssnr/DlssNrPipeline.h"
 #include <upscalers/dlss/DLSSFeature_Dx12.h>
 #include <shaders/output_scaling/OS_Dx12.h>
 
@@ -1134,6 +1135,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             const Config& cfg = *Config::Instance();
             if (!DlssNr::ShouldRunBeforeSR() ||
                 !cfg.DlssNrEnabled.value_or_default() || cmdList == nullptr || p == nullptr)
+                return;
+
+            // RR keeps the game's Color, so a pre-RR result would be computed and discarded; those
+            // layers run after RR instead.
+            if (rayReconstruction && DlssNr::PreSrLayersRunAfterRR(cfg, true))
                 return;
 
             params = p;

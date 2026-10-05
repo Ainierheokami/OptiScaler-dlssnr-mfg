@@ -10,6 +10,7 @@
 #include "proxies/NVNGX_Proxy.h"
 
 #include "dlssnr/DlssNrFeature_Dx12.h"
+#include "dlssnr/DlssNrPipeline.h"
 #include "upscalers/FeatureProvider_Vk.h"
 
 #include <upscaler_time/UpscalerTime_Vk.h>
@@ -57,6 +58,11 @@ struct PreUpscaleNrVk
     {
         if (!DlssNr::ShouldRunBeforeSR() || !Config::Instance()->DlssNrEnabled.value_or_default() ||
             cmdBuffer == VK_NULL_HANDLE || parameters == nullptr)
+            return;
+
+        // RR keeps the game's Color, so a pre-RR result would be computed and discarded; those layers
+        // run after RR instead.
+        if (rayReconstruction && DlssNr::PreSrLayersRunAfterRR(*Config::Instance(), true))
             return;
 
         if (parameters->Get(NVSDK_NGX_Parameter_Color, (void**) &original) != NVSDK_NGX_Result_Success ||

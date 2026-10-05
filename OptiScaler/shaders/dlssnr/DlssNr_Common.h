@@ -109,6 +109,10 @@ struct DlssNrFrameInfo
     // only when RunBeforeSR + RayReconstruction are both active.
     bool ResidualAcrossRr = false;
 
+    // Ray Reconstruction is active without a residual bridge, so the pre-SR layers run on the post-RR
+    // seam instead (see PreSrLayersRunAfterRR). Selects the pass range on the post-RR evaluate.
+    bool PreSrRunsAfterRR = false;
+
     // Submission epoch supplied by the caller. Native DX12 uses the wrapped swapchain Present count;
     // the DX11/Vulkan bridges use their successfully submitted frame counter. A feature created in an
     // epoch is never evaluated until this value changes.

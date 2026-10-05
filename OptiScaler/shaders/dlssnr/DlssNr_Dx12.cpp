@@ -3509,7 +3509,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const auto workWidth = DlssNr::WorkingExtent(width, workScale);
     const auto workHeight = DlssNr::WorkingExtent(height, workScale);
     const bool reduced = workWidth != width || workHeight != height;
-    const auto passRange = DlssNr::PipelinePassesForStage(cfg, frame.BeforeUpscale, frame.FinishedPicture);
+    const auto passRange = DlssNr::PipelinePassesForStage(cfg, frame.BeforeUpscale, frame.FinishedPicture,
+                                                          frame.PreSrRunsAfterRR);
     const unsigned int configuredPasses = passRange.count;
     const unsigned int passOffset = passRange.offset;
     const unsigned int configuredTotalPasses =
@@ -6214,7 +6215,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             cfg.DlssNrResidualAcrossRr.has_value()
                 ? std::optional<bool>(cfg.DlssNrResidualAcrossRr.value())
                 : std::nullopt);
-    const NrContextScope contextScope(PipelineContextFor(activePipeline, beforeUpscale));
+    const NrContextScope contextScope(
+        PipelineContextFor(activePipeline, beforeUpscale, false, DlssNr::PreSrLayersRunAfterRR(cfg, rayReconstruction)));
     // Finished-picture mode is handled before the ordinary same-command-list path so the
     // game's final image is not modified until the late queue has a complete frame.
     static unsigned lastPrecision = 0;
@@ -6498,7 +6500,19 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     // invocation should dispatch.  In particular, an NR1 -> SR/RR -> NR2 -> FG pipeline reaches
     // this function again after SR/RR with beforeUpscale=false; comparing that flag with
     // configuredBefore incorrectly returned before NR2 could run.
-    const bool stageConfigured = beforeUpscale ? (runBeforeSr && preSrCompatible) : runAfterSrBeforeFg;
+    const bool preSrAfterRR = DlssNr::PreSrLayersRunAfterRR(cfg, rayReconstruction);
+    if (preSrAfterRR)
+    {
+        static bool announcedPreSrAfterRR = false;
+        if (!announcedPreSrAfterRR)
+        {
+            announcedPreSrAfterRR = true;
+            LOG_INFO("DLSS-NR: Ray Reconstruction keeps the game's Color, so the pre-SR NR layer(s) run "
+                     "after RR instead (enable ResidualAcrossRR to keep a pre-RR edit)");
+        }
+    }
+    const bool stageConfigured = beforeUpscale ? (runBeforeSr && preSrCompatible && !preSrAfterRR)
+                                               : (runAfterSrBeforeFg || preSrAfterRR);
     const bool residualAcrossRr = carryResidualAcrossRr && runBeforeSr && rayReconstruction;
     // This needs both seams of one evaluate: the before-upscale seam captures the signed residual and
     // leaves Color untouched; the after-upscale seam applies it to the RR+SR result.
@@ -6625,6 +6639,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
     frame.BeforeUpscale = beforeUpscale;
     frame.AfterRayReconstruction = afterRayReconstruction;
     frame.ResidualAcrossRr = residualAcrossRr;
+    frame.PreSrRunsAfterRR = preSrAfterRR && !beforeUpscale;
     if (residualAcrossRr)
     {
         if (!output)

@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -448,10 +449,15 @@ inline ResidualAcrossRrAction DecideResidualAcrossRrAction(bool residualAcrossRr
 }
 
 inline PipelineRuntimeContext PipelineContextFor(const PipelineLayout& layout, bool beforeUpscale,
-                                                 bool finishedPicture = false)
+                                                 bool finishedPicture = false, bool preSrRunsAfterRR = false)
 {
     if (!layout.requiresStageIsolation)
         return PipelineRuntimeContext::Shared;
+
+    // Pre-SR layers relocated after RR (PreSrLayersRunAfterRR) own the post-RR seam. Keep them out of
+    // the after-FG context, which the finished-picture seam uses; the pre-SR seam no longer runs.
+    if (!beforeUpscale && !finishedPicture && preSrRunsAfterRR)
+        return layout.betweenSrFg > 0 ? PipelineRuntimeContext::BetweenSrFg : PipelineRuntimeContext::BeforeSr;
 
     if (beforeUpscale && layout.beforeSr > 0)
         return PipelineRuntimeContext::BeforeSr;
@@ -490,15 +496,36 @@ inline bool HasPostSrNr(const PipelineLayout& layout)
     return layout.valid && layout.betweenSrFg > 0;
 }
 
+// Ray Reconstruction consumes the game's original Color (DLSSD's input contract), so a pre-SR NR
+// layer cannot feed it: its result was computed and thrown away, and with it every setting of that
+// layer. Unless its edit is carried across as a residual, the pre-SR layers move after RR instead and
+// run there ahead of any post-SR layers -- the "RR is forced post" intent, applied to the passes.
+// Requires ApplyAfterRR, which is what allows any NR to touch RR's output.
+inline bool PreSrLayersRunAfterRR(const Config& config, bool rayReconstruction)
+{
+    if (!rayReconstruction || !config.DlssNrApplyAfterRR.value_or_default())
+        return false;
+
+    const auto layout = RuntimePipeline(config);
+    const bool residual = ShouldCarryResidualAcrossRR(
+        layout, config.DlssNrResidualAcrossRr.has_value() ? std::optional<bool>(config.DlssNrResidualAcrossRr.value())
+                                                          : std::nullopt);
+    return layout.beforeSr > 0 && !residual;
+}
+
 inline PipelinePassRange PipelinePassesForStage(const Config& config, bool beforeUpscale,
-                                                bool finishedPicture = false)
+                                                bool finishedPicture = false, bool preSrRunsAfterRR = false)
 {
     const auto layout = RuntimePipeline(config);
     if (beforeUpscale)
-        return { 0u, layout.beforeSr };
+        return { 0u, preSrRunsAfterRR ? 0u : layout.beforeSr };
 
     if (finishedPicture && layout.afterFg > 0)
         return { layout.beforeSr + layout.betweenSrFg, layout.afterFg };
+
+    // Relocated pre-SR layers run first on the post-RR seam, followed by the post-SR layers.
+    if (preSrRunsAfterRR)
+        return { 0u, layout.beforeSr + layout.betweenSrFg };
 
     if (layout.betweenSrFg > 0)
         return { layout.beforeSr, layout.betweenSrFg };
