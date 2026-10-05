@@ -5,12 +5,25 @@
 
 name: Build (No Signing)
 
+# Branch pushes and PRs are a compile check: they upload only the files that change between builds
+# (OptiScaler.dll and OptiScaler.ini), kept for 3 days, and create no release. The full package
+# (~120 MB with the bundled DLSS/XeSS/FidelityFX/Streamline DLLs) and the draft release are built
+# only for a `heokami-*` tag push or a manual run. This is a private repository: Actions minutes
+# and artifact storage count against the account's quota.
 on:
   workflow_dispatch:
   push:
     branches: [ "master", "main", "feat/mfg-turing-ampere", "feat/optifg-mfg-unification" ]
+    tags: [ "heokami-*" ]
+    paths-ignore: [ "**.md", "docs/**", "Licenses/**", "images/**" ]
   pull_request:
     branches: [ "master", "main", "feat/mfg-turing-ampere", "feat/optifg-mfg-unification" ]
+    paths-ignore: [ "**.md", "docs/**", "Licenses/**", "images/**" ]
+
+# A newer push to the same branch supersedes a build still running for an older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
     
 env:
   # Path to the solution file relative to the root of the project.
@@ -27,6 +40,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Full package + draft release only for a heokami-* tag or a manual run.
+      FULL_PACKAGE: ${{ startsWith(github.ref, 'refs/tags/heokami-') || github.event_name == 'workflow_dispatch' }}
 
     steps:
     - uses: actions/checkout@v6
@@ -83,7 +99,19 @@ jobs:
       # See https://docs.microsoft.com/visualstudio/msbuild/msbuild-command-line-reference
       run: msbuild /m /p:Configuration=${{env.BUILD_CONFIGURATION}} ${{env.SOLUTION_FILE_PATH}} /verbosity:minimal
       
+    - name: Upload the changed binaries
+      if: env.FULL_PACKAGE != 'true'
+      uses: actions/upload-artifact@v7.0.0
+      with:
+        name: '${{ steps.get_version.outputs.filename }}_dll'
+        path: |
+          ${{ github.workspace }}\x64\Release\a\*.dll
+          ${{ github.workspace }}\x64\Release\a\OptiScaler.ini
+        retention-days: 3
+        if-no-files-found: error
+
     - name: Compress the artifact 
+      if: env.FULL_PACKAGE == 'true'
       run: |
         $zipName = "${{ steps.get_version.outputs.filename }}.7z"
         7z a -r ${{ github.workspace }}\$zipName ${{ github.workspace }}\x64\Release\a\*.*
@@ -91,14 +119,17 @@ jobs:
       continue-on-error: false
         
     - uses: actions/upload-artifact@v7.0.0
+      if: env.FULL_PACKAGE == 'true'
       with:
         name: '${{ steps.get_version.outputs.filename }}'
         path: '${{ github.workspace }}\${{ steps.get_version.outputs.filename }}.7z'
         archive: false
         compression-level: 0
+        retention-days: 7
         if-no-files-found: error
 
     - name: Create or Update GitHub Release
+      if: env.FULL_PACKAGE == 'true'
       uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ steps.get_version.outputs.version }}
