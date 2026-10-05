@@ -1319,7 +1319,9 @@ void RenderMenu(Config* config, float menuResScale)
         if (!finishedPicture)
         {
             bool residualAcrossRr = config->DlssNrResidualAcrossRr.value_or_default();
-            ImGui::BeginDisabled(deferredActive || !beforeSr);
+            // The residual bridge exists only on the D3D12 path.
+            const bool residualUnavailable = vulkan || vulkanObserved;
+            ImGui::BeginDisabled(deferredActive || !beforeSr || residualUnavailable);
             if (ImGui::Checkbox(MENU_TEXT("Carry the pre-SR edit across RR (experimental)",
                                            u8"\u5C06 SR \u524D\u7F16\u8F91\u8DE8\u8D8A RR\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualAcrossRr))
@@ -1335,7 +1337,12 @@ void RenderMenu(Config* config, float menuResScale)
                               &config->DlssNrResidualAcrossRr, false);
             ImGui::EndDisabled();
 
-            ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
+            if (residualUnavailable)
+                ImGui::TextDisabled("%s", MENU_TEXT(
+                    "Not available on Vulkan: with Ray Reconstruction, the pre-SR layers run after RR instead.",
+                    u8"Vulkan 下不可用：开启光线重构时，SR 前的 NR 层会改为在 RR 之后运行。"));
+
+            ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr || residualUnavailable);
             float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
             if (ImGui::SliderFloat(MENU_TEXT("Detail accumulation rate", u8"\u7EC6\u8282\u7D2F\u79EF\u901F\u7387"),
                                    &residualBlend, 0.01f, 1.0f, "%.2f"))

@@ -1048,7 +1048,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     std::lock_guard<std::mutex> lock(g_vkMutex);
     const auto pipeline = RuntimePipeline(cfg);
     // Ray Reconstruction keeps the game's Color, so pre-SR layers run after RR (see the pipeline header).
-    const bool preSrAfterRR = PreSrLayersRunAfterRR(cfg, rayReconstruction);
+    const bool preSrAfterRR = PreSrLayersRunAfterRR(cfg, rayReconstruction, false);
     const VkContextScope contextScope(PipelineContextFor(pipeline, beforeUpscale, false, preSrAfterRR));
 
     ++g_vk.evaluateCalls;
@@ -1500,7 +1500,7 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         {
             announcedPreSrAfterRR = true;
             LOG_INFO("DLSS-NR Vulkan: Ray Reconstruction keeps the game's Color, so the pre-SR NR layer(s) "
-                     "run after RR instead (enable ResidualAcrossRR to keep a pre-RR edit)");
+                     "run after RR instead (ResidualAcrossRR is D3D12-only)");
         }
     }
     const unsigned int requestedPasses = passRange.count;
