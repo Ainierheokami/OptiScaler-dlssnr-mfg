@@ -58,10 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-046`**. Future delivered integration
+The current integration package is **`heokami-047`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
+- `heokami-047` (local integration work, 2026-10-06): ResidualAcrossRR is D3D12-only; Vulkan's RR relocation no longer depends on it, and the menu disables it on Vulkan. Original integration work; no upstream code adopted.
 - `heokami-046` (local integration work, 2026-10-05): with Ray Reconstruction active, pre-SR NR layers were evaluated and discarded because DLSSD keeps the game's original Color, so their settings had no visible effect. Unless ResidualAcrossRR is enabled, those layers now run after RR (ahead of any post-SR layers) on D3D12 and Vulkan, and the pre-RR evaluate is skipped. Original integration work; no upstream code adopted.
 - `heokami-045` (local integration work, 2026-10-05): with strategy B confirmed working on Vulkan after the heokami-044 binding fix, Vulkan Auto is B -> C -> A again; the heokami-037 prefer-C workaround is reverted. Original integration work; no upstream code adopted.
 - `heokami-044` (local integration work, 2026-10-05): root cause of the Vulkan strategy-B device loss: the guide-upscale SPIR-V had every resource at binding 0 (no `[[vk::binding]]`), so its texture read and image write used the uniform buffer's descriptor. The HLSL now declares bindings 0/1/2, the shipped SPIR-V decorations were patched to match, and a smoke test checks the guide and main pass bindings. Original integration work; no upstream code adopted.
