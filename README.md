@@ -58,10 +58,11 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-048`**. Future delivered integration
+The current integration package is **`heokami-049`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
+- `heokami-049` (`f8b7af04`, 2026-10-29T11:02:28+08:00): ported the DX11-to-DX12 interop performance design from [thx114/OptiScaler-MFG-Ada commit 63ec828f](https://github.com/thx114/OptiScaler-MFG-Ada/commit/63ec828fc422545e8640a3631884d3079f10be57) and [commit d48b7f1f](https://github.com/thx114/OptiScaler-MFG-Ada/commit/d48b7f1f9cbfb0847882d7d9fe494cece2f27a96). The bridge now uses a doubled, minimum-four-slot resource ring and a dedicated D3D12 COMPUTE queue for interop copies, with the existing fence handoff preserved. Adapted integration code under GPLv3; no endorsement is implied.
 - `heokami-048` (local integration work, 2026-10-06): ResidualAcrossRR on Vulkan, ported from this project's D3D12 bridge (`1d5b2b16`). The pre-SR seam accumulates NR's edit as an MV-reprojected residual with the existing `dlssnr_residual` shader, and the post-RR seam adds it onto Ray Reconstruction's output. Original integration work; no upstream code adopted.
 - `heokami-047` (local integration work, 2026-10-06): ResidualAcrossRR is D3D12-only; Vulkan's RR relocation no longer depends on it, and the menu disables it on Vulkan. Original integration work; no upstream code adopted.
 - `heokami-046` (local integration work, 2026-10-05): with Ray Reconstruction active, pre-SR NR layers were evaluated and discarded because DLSSD keeps the game's original Color, so their settings had no visible effect. Unless ResidualAcrossRR is enabled, those layers now run after RR (ahead of any post-SR layers) on D3D12 and Vulkan, and the pre-RR evaluate is skipped. Original integration work; no upstream code adopted.
