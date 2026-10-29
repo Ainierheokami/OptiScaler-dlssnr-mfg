@@ -107,6 +107,12 @@ class DECLSPEC_UUID("23b064bb-482d-416c-93b1-829acedfb3d0") Dx11wDx12SC final : 
 
     ID3D12Device* _dx12Device = nullptr;
     ID3D12CommandQueue* _dx12CommandQueue = nullptr;
+    // Dedicated COMPUTE queue for the DX11->DX12 interop copy. The copy previously ran on the
+    // DIRECT queue alongside the game's rendering and DLSS-G dispatches, which serialized the
+    // bridge workload with the main render queue. Cross-queue synchronization stays fence-based:
+    // _WaitDx11ThenDx12 waits on the D3D11 fence here, and Present waits on _copyFence on the
+    // FG/present queue before presenting the copied backbuffer.
+    ID3D12CommandQueue* _copyQueue = nullptr;
     std::vector<ID3D12CommandAllocator*> _copyAllocators;
     std::vector<ID3D12GraphicsCommandList*> _copyCommandLists;
 

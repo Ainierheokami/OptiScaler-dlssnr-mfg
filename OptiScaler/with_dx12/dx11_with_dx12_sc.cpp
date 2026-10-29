@@ -68,6 +68,11 @@ UINT ResolveBufferCount(IDXGISwapChain* swapchain, IDXGISwapChain1* swapchain1)
     return 2;
 }
 
+UINT ResolveInteropRingCount(UINT bufferCount)
+{
+    return std::max<UINT>(bufferCount != 0 ? bufferCount * 2 : 4, 4);
+}
+
 DXGI_FORMAT ResolveBufferFormat(IDXGISwapChain* swapchain, IDXGISwapChain1* swapchain1)
 {
     DXGI_SWAP_CHAIN_DESC desc = {};
@@ -583,7 +588,7 @@ UINT STDMETHODCALLTYPE Dx11wDx12SC::GetCurrentBackBufferIndex(void)
     if (_real3 != nullptr)
         return _real3->GetCurrentBackBufferIndex();
 
-    return _currentFakeIndex;
+    return _bufferCount > 0 ? _currentFakeIndex % _bufferCount : 0;
 }
 
 HRESULT STDMETHODCALLTYPE Dx11wDx12SC::CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE ColorSpace,
@@ -668,17 +673,21 @@ bool Dx11wDx12SC::_InitInteropObjects()
             return false;
         }
 
-        if (_sharedDx11BackBufferCopies.size() != _bufferCount)
-            _sharedDx11BackBufferCopies.resize(_bufferCount, nullptr);
+        const UINT interopRingCount = ResolveInteropRingCount(_bufferCount);
+        if (_currentFakeIndex >= interopRingCount)
+            _currentFakeIndex = 0;
 
-        if (_openedDx11BackBuffers.size() != _bufferCount)
-            _openedDx11BackBuffers.resize(_bufferCount, nullptr);
+        if (_sharedDx11BackBufferCopies.size() != interopRingCount)
+            _sharedDx11BackBufferCopies.resize(interopRingCount, nullptr);
 
-        if (_sharedBackBufferHandles.size() != _bufferCount)
-            _sharedBackBufferHandles.resize(_bufferCount, nullptr);
+        if (_openedDx11BackBuffers.size() != interopRingCount)
+            _openedDx11BackBuffers.resize(interopRingCount, nullptr);
 
-        if (_openedDx11BackBufferStates.size() != _bufferCount)
-            _openedDx11BackBufferStates.resize(_bufferCount, D3D12_RESOURCE_STATE_COMMON);
+        if (_sharedBackBufferHandles.size() != interopRingCount)
+            _sharedBackBufferHandles.resize(interopRingCount, nullptr);
+
+        if (_openedDx11BackBufferStates.size() != interopRingCount)
+            _openedDx11BackBufferStates.resize(interopRingCount, D3D12_RESOURCE_STATE_COMMON);
 
         return true;
     }
@@ -691,9 +700,27 @@ bool Dx11wDx12SC::_InitInteropObjects()
         return false;
     }
 
+    // ResizeBuffers can change the source swapchain's buffer count while the interop wrapper is
+    // inactive. Refresh before sizing the allocator/resource rings so a new count cannot leave the
+    // command lists one resize behind the backbuffer arrays.
+    _RefreshCachedSwapchainDesc();
+
     HRESULT result = S_OK;
 
-    const UINT copyAllocatorCount = std::max<UINT>(_bufferCount != 0 ? _bufferCount : 3, 3);
+    const UINT copyAllocatorCount = ResolveInteropRingCount(_bufferCount);
+
+    if (_copyQueue == nullptr)
+    {
+        D3D12_COMMAND_QUEUE_DESC copyQueueDesc = {};
+        copyQueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+        copyQueueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+        result = _dx12Device->CreateCommandQueue(&copyQueueDesc, IID_PPV_ARGS(&_copyQueue));
+        if (FAILED(result) || _copyQueue == nullptr)
+        {
+            LOG_ERROR("Create interop copy (COMPUTE) queue failed: {:X}", (UINT) result);
+            return false;
+        }
+    }
 
     if (_copyAllocators.size() != copyAllocatorCount)
     {
@@ -719,7 +746,8 @@ bool Dx11wDx12SC::_InitInteropObjects()
         if (_copyAllocators[i] != nullptr)
             continue;
 
-        result = _dx12Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&_copyAllocators[i]));
+        result = _dx12Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
+                                                      IID_PPV_ARGS(&_copyAllocators[i]));
         if (FAILED(result))
         {
             LOG_ERROR("CreateCommandAllocator[{}] failed: {:X}", i, (UINT) result);
@@ -732,7 +760,7 @@ bool Dx11wDx12SC::_InitInteropObjects()
         if (_copyCommandLists[i] != nullptr)
             continue;
 
-        result = _dx12Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, _copyAllocators[i], nullptr,
+        result = _dx12Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COMPUTE, _copyAllocators[i], nullptr,
                                                 IID_PPV_ARGS(&_copyCommandLists[i]));
         if (FAILED(result))
         {
@@ -801,10 +829,12 @@ bool Dx11wDx12SC::_InitInteropObjects()
         return false;
     }
 
-    _sharedDx11BackBufferCopies.assign(_bufferCount, nullptr);
-    _openedDx11BackBuffers.assign(_bufferCount, nullptr);
-    _sharedBackBufferHandles.assign(_bufferCount, nullptr);
-    _openedDx11BackBufferStates.assign(_bufferCount, D3D12_RESOURCE_STATE_COMMON);
+    const UINT interopRingCount = ResolveInteropRingCount(_bufferCount);
+    _currentFakeIndex %= interopRingCount;
+    _sharedDx11BackBufferCopies.assign(interopRingCount, nullptr);
+    _openedDx11BackBuffers.assign(interopRingCount, nullptr);
+    _sharedBackBufferHandles.assign(interopRingCount, nullptr);
+    _openedDx11BackBufferStates.assign(interopRingCount, D3D12_RESOURCE_STATE_COMMON);
 
     _interopInitialized = true;
     return true;
@@ -824,19 +854,23 @@ bool Dx11wDx12SC::_RequestSharedBackBuffer(UINT index)
         return false;
     }
 
-    if (_sharedDx11BackBufferCopies.size() <= index)
-        _sharedDx11BackBufferCopies.resize(_bufferCount, nullptr);
+    const UINT interopRingCount = ResolveInteropRingCount(_bufferCount);
+    if (_currentFakeIndex >= interopRingCount)
+        _currentFakeIndex = 0;
 
-    if (_openedDx11BackBuffers.size() <= index)
-        _openedDx11BackBuffers.resize(_bufferCount, nullptr);
+    if (_sharedDx11BackBufferCopies.size() < interopRingCount)
+        _sharedDx11BackBufferCopies.resize(interopRingCount, nullptr);
 
-    if (_sharedBackBufferHandles.size() <= index)
-        _sharedBackBufferHandles.resize(_bufferCount, nullptr);
+    if (_openedDx11BackBuffers.size() < interopRingCount)
+        _openedDx11BackBuffers.resize(interopRingCount, nullptr);
 
-    if (_openedDx11BackBufferStates.size() <= index)
-        _openedDx11BackBufferStates.resize(_bufferCount, D3D12_RESOURCE_STATE_COMMON);
+    if (_sharedBackBufferHandles.size() < interopRingCount)
+        _sharedBackBufferHandles.resize(interopRingCount, nullptr);
 
-    if (_openedDx11BackBuffers[_currentFakeIndex] != nullptr)
+    if (_openedDx11BackBufferStates.size() < interopRingCount)
+        _openedDx11BackBufferStates.resize(interopRingCount, D3D12_RESOURCE_STATE_COMMON);
+
+    if (_currentFakeIndex < _openedDx11BackBuffers.size() && _openedDx11BackBuffers[_currentFakeIndex] != nullptr)
         return true;
 
     // Read Dx11 sc backbuffer
@@ -930,7 +964,7 @@ bool Dx11wDx12SC::_CopyDx11BackBufferToShared(UINT index)
 
 bool Dx11wDx12SC::_WaitDx11ThenDx12()
 {
-    if (_dx11Context4 == nullptr || _dx11Fence == nullptr || _dx12CommandQueue == nullptr ||
+    if (_dx11Context4 == nullptr || _dx11Fence == nullptr || _copyQueue == nullptr ||
         _dx12SharedFence == nullptr)
         return false;
 
@@ -948,7 +982,7 @@ bool Dx11wDx12SC::_WaitDx11ThenDx12()
     // Important:
     // Do not block the FG/present queue on the D3D11 shared fence.
     // Isolate the cross-API wait on the interop copy queue.
-    result = _dx12CommandQueue->Wait(_dx12SharedFence, waitValue);
+    result = _copyQueue->Wait(_dx12SharedFence, waitValue);
     if (FAILED(result))
     {
         LOG_ERROR("interop copy queue Wait on D3D11 fence failed: {:X}", (UINT) result);
@@ -999,7 +1033,7 @@ bool Dx11wDx12SC::_WaitForCopyAllocator(UINT slot)
 
 bool Dx11wDx12SC::_CopyDx11SharedToDx12FGBackBuffer(UINT dx11Index)
 {
-    if (_copyAllocators.empty() || _copyCommandLists.empty() || _dx12CommandQueue == nullptr || _copyFence == nullptr ||
+    if (_copyAllocators.empty() || _copyCommandLists.empty() || _copyQueue == nullptr || _copyFence == nullptr ||
         _fgSwapChain == nullptr || _currentFakeIndex >= _openedDx11BackBuffers.size() ||
         _openedDx11BackBuffers[_currentFakeIndex] == nullptr)
     {
@@ -1067,11 +1101,11 @@ bool Dx11wDx12SC::_CopyDx11SharedToDx12FGBackBuffer(UINT dx11Index)
     }
 
     ID3D12CommandList* lists[] = { _copyCommandLists[copySlot] };
-    _dx12CommandQueue->ExecuteCommandLists(1, lists);
+    _copyQueue->ExecuteCommandLists(1, lists);
 
     const auto signalValue = ++_copyFenceValue;
 
-    result = _dx12CommandQueue->Signal(_copyFence, signalValue);
+    result = _copyQueue->Signal(_copyFence, signalValue);
     if (FAILED(result))
     {
         LOG_ERROR("interop copy fence signal failed: {:X}", (UINT) result);
@@ -1189,6 +1223,8 @@ void Dx11wDx12SC::_ReleaseInteropObjects()
     SafeCloseHandle(_copyFenceEvent);
     _copyFenceValue = 1;
 
+    SafeRelease(_copyQueue);
+
     _interopInitialized = false;
 }
 
@@ -1204,7 +1240,13 @@ UINT Dx11wDx12SC::_GetDx11BackBufferIndexForPresent() const
     if (_real3 != nullptr)
         return _real3->GetCurrentBackBufferIndex();
 
-    return _bufferCount > 0 ? _currentFakeIndex : 0;
+    return _bufferCount > 0 ? _currentFakeIndex % _bufferCount : 0;
 }
 
-void Dx11wDx12SC::_AdvanceFakeBackBufferIndex() { _currentFakeIndex = (_currentFakeIndex + 1) % _bufferCount; }
+void Dx11wDx12SC::_AdvanceFakeBackBufferIndex()
+{
+    const UINT ringCount = _sharedDx11BackBufferCopies.empty()
+                               ? ResolveInteropRingCount(_bufferCount)
+                               : static_cast<UINT>(_sharedDx11BackBufferCopies.size());
+    _currentFakeIndex = (_currentFakeIndex + 1) % ringCount;
+}
