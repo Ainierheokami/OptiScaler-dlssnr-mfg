@@ -988,49 +988,58 @@ static void CheckWorkingMode()
         slInterposerModule = slModule;
     }
 
-    HMODULE slDlss = nullptr;
-    slDlss = GetDllNameWModule(&slDlssNamesW);
+    // A Streamline module being present at startup is not by itself an error. The
+    // module may have been loaded before OptiScaler, but its exported entry point
+    // can still be detoured successfully. Report only an actual hook failure;
+    // this is especially important for Vulkan, where OptiScaler is commonly
+    // loaded through winmm.dll rather than d3d12.dll.
+    auto markLateStreamlineHookIfFailed = [](bool hooked, const char* moduleName)
+    {
+        if (!hooked)
+        {
+            State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
+            LOG_WARN("{} was already in memory and could not be hooked", moduleName);
+        }
+    };
+
+    HMODULE slDlss = GetDllNameWModule(&slDlssNamesW);
     if (slDlss != nullptr)
     {
-        State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
-        LOG_WARN("sl.dlss.dll already in memory");
+        LOG_DEBUG("sl.dlss.dll already in memory");
         StreamlineHooks::hookDlss(slDlss);
+        markLateStreamlineHookIfFailed(StreamlineHooks::isDlssHooked(), "sl.dlss.dll");
     }
 
-    HMODULE slDlssg = nullptr;
-    slDlssg = GetDllNameWModule(&slDlssgNamesW);
+    HMODULE slDlssg = GetDllNameWModule(&slDlssgNamesW);
     if (slDlssg != nullptr)
     {
-        State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
-        LOG_WARN("sl.dlss_g.dll already in memory");
+        LOG_DEBUG("sl.dlss_g.dll already in memory");
         StreamlineHooks::hookDlssg(slDlssg);
+        markLateStreamlineHookIfFailed(StreamlineHooks::isDlssgHooked(), "sl.dlss_g.dll");
     }
 
-    HMODULE slReflex = nullptr;
-    slReflex = GetDllNameWModule(&slReflexNamesW);
+    HMODULE slReflex = GetDllNameWModule(&slReflexNamesW);
     if (slReflex != nullptr)
     {
-        State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
-        LOG_WARN("sl.reflex.dll already in memory");
+        LOG_DEBUG("sl.reflex.dll already in memory");
         StreamlineHooks::hookReflex(slReflex);
+        markLateStreamlineHookIfFailed(StreamlineHooks::isReflexHooked(), "sl.reflex.dll");
     }
 
-    HMODULE slPcl = nullptr;
-    slPcl = GetDllNameWModule(&slPclNamesW);
+    HMODULE slPcl = GetDllNameWModule(&slPclNamesW);
     if (slPcl != nullptr)
     {
-        State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
-        LOG_WARN("sl.pcl.dll already in memory");
+        LOG_DEBUG("sl.pcl.dll already in memory");
         StreamlineHooks::hookPcl(slPcl);
+        markLateStreamlineHookIfFailed(StreamlineHooks::isPclHooked(), "sl.pcl.dll");
     }
 
-    HMODULE slCommon = nullptr;
-    slCommon = GetDllNameWModule(&slCommonNamesW);
+    HMODULE slCommon = GetDllNameWModule(&slCommonNamesW);
     if (slCommon != nullptr)
     {
-        State::Instance().postCodes |= PostCode::SlPluginsAlreadyInMemory;
-        LOG_WARN("sl.common.dll already in memory");
+        LOG_DEBUG("sl.common.dll already in memory");
         StreamlineHooks::hookCommon(slCommon);
+        markLateStreamlineHookIfFailed(StreamlineHooks::isCommonHooked(), "sl.common.dll");
     }
 
     // XeSS

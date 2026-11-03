@@ -1628,9 +1628,10 @@ void MenuCommon::UpdateVersionAndStartupNotifications(RenderMenuContext& ctx)
             to_lower_in_place(filename);
 
             ImGuiToast notification { ImGuiToastType::Warning, 10000 };
-            notification.setTitle("Late Streamline hook detected");
+            notification.setTitle("Streamline hook failed");
             notification.setContent(
-                "Consider renaming OptiScaler from %s to other supported name.\nYou may experience issues otherwise.",
+                "A Streamline plugin was loaded before OptiScaler and could not be hooked.\n"
+                "Try loading OptiScaler earlier or use the supported DLL name: %s.",
                 filename.c_str());
             ImGui::InsertNotification(notification);
         }
