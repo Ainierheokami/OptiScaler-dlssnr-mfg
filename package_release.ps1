@@ -12,7 +12,8 @@
 param(
     [string]$Version = "",
     [switch]$SkipBuild,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$IncludeConfig
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,7 +120,6 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 # Files, then folders. Anything not named here does not ship.
 $files = @(
     "OptiScaler.dll",
-    "OptiScaler.ini",
     "setup_windows.bat",
     "Remove_OptiScaler.bat",
     "Collect-OptiScalerDiagnostics.bat",
@@ -130,6 +130,12 @@ $files = @(
     "!! EXTRACT ALL FILES TO GAME FOLDER !!",
     "READ ME - DLSS Neural Rendering.txt"
 )
+
+# Update packages preserve the game's existing OptiScaler.ini by default.
+# Use -IncludeConfig only when a clean default configuration is wanted.
+if ($IncludeConfig) {
+    $files = @("OptiScaler.ini") + $files
+}
 
 foreach ($f in $files) {
     $fileSource = if ($f -in @("setup_windows.bat", "Remove_OptiScaler.bat", "Collect-OptiScalerDiagnostics.bat", "Collect-OptiScalerDiagnostics.ps1", "Diagnose_Installer.bat", "set_menu_language.ps1")) { "$root\$f" } else { "$src\$f" }
@@ -164,47 +170,47 @@ foreach ($license in $runtimeLicenses) {
     Copy-Item -LiteralPath $licenseSource -Destination "$stage\OptiScaler\streamline\$license" -Force
 }
 
-# Logging on, in the release only.
-#
-# The source configuration now resolves LogToFile=auto to true so development and test sessions
-# leave a diagnostic log as well. Pin the release archive to explicit values so its diagnostic
-# contract does not depend on how a caller interprets the auto setting.
-#
-# Info rather than Trace: every line explaining why the pass did not start is Info or worse, so it
-# answers the common report at almost no cost. Crash reports need Trace and synchronous writes, and
-# the notes say so rather than everyone paying for it.
-$iniPath = "$stage\OptiScaler.ini"
-$ini = Get-Content $iniPath -Raw
-$ini = $ini -replace '(?m)^LogToFile=auto', 'LogToFile=true'
-$ini = $ini -replace '(?m)^LogLevel=auto', 'LogLevel=2'
-Set-Content $iniPath $ini -Encoding utf8 -NoNewline
+# Logging on, in the release only. This applies only when a configuration file
+# was explicitly requested; normal update packages preserve the game's existing
+# OptiScaler.ini by omitting it entirely.
+if ($IncludeConfig) {
+    $iniPath = "$stage\OptiScaler.ini"
+    $ini = Get-Content $iniPath -Raw
+    $ini = $ini -replace '(?m)^LogToFile=auto', 'LogToFile=true'
+    $ini = $ini -replace '(?m)^LogLevel=auto', 'LogLevel=2'
+    Set-Content $iniPath $ini -Encoding utf8 -NoNewline
 
-$check = Select-String -Path $iniPath -Pattern '^LogToFile=|^LogLevel=' | ForEach-Object { $_.Line }
-Write-Host "log settings: $($check -join ', ')"
+    $check = Select-String -Path $iniPath -Pattern '^LogToFile=|^LogLevel=' | ForEach-Object { $_.Line }
+    Write-Host "log settings: $($check -join ', ')"
+}
+else {
+    Write-Host "config: OptiScaler.ini omitted (use -IncludeConfig to add it)"
+}
 
 # Belt and braces: nothing that is a build artifact, and nothing from the abandoned warp work, may
 # survive into the zip regardless of how it got into the staging folder.
 Get-ChildItem $stage -Recurse -Include *.exp, *.lib, *.pdb, *.ilk, *latewarp* | Remove-Item -Force
 
-# No feature may ship switched on by accident.
-#
-# A global regex on "^Enabled=auto" once turned on five sections at once -- output scaling,
-# sharpening, the magnifier and two more -- while trying to enable one, because the ini has six keys
-# called Enabled in six different sections. That was in a test install rather than a release, and
-# only because nothing was checking. This checks.
-$on = Select-String -Path "$stage\OptiScaler.ini" -Pattern '^Enabled=true'
+# No feature may ship switched on by accident when a default configuration is
+# explicitly included. Update packages omit the file and preserve existing settings.
+if ($IncludeConfig) {
+    # A global regex on "^Enabled=auto" once turned on five sections at once -- output scaling,
+    # sharpening, the magnifier and two more -- while trying to enable one, because the ini has six keys
+    # called Enabled in six sections. This checks the complete file.
+    $on = Select-String -Path "$stage\OptiScaler.ini" -Pattern '^Enabled=true'
 
-if ($on) {
-    Write-Host "REFUSING: the packaged ini has features switched on:"
-    $on | ForEach-Object { "  line $($_.LineNumber): $($_.Line)" }
-    exit 1
-}
+    if ($on) {
+        Write-Host "REFUSING: the packaged ini has features switched on:"
+        $on | ForEach-Object { "  line $($_.LineNumber): $($_.Line)" }
+        exit 1
+    }
 
-Write-Host "ini verified: nothing switched on by default"
+    Write-Host "ini verified: nothing switched on by default"
 
-foreach ($key in @('FinishedPicture', 'DeferredDLSS', 'ResidualFG', 'ResidualFGApproxCamera')) {
-    if ($ini -match "(?mi)^$key=true\s*$") {
-        throw "REFUSING: experimental option $key is enabled in the portable package"
+    foreach ($key in @('FinishedPicture', 'DeferredDLSS', 'ResidualFG', 'ResidualFGApproxCamera')) {
+        if ($ini -match "(?mi)^$key=true\s*$") {
+            throw "REFUSING: experimental option $key is enabled in the portable package"
+        }
     }
 }
 
