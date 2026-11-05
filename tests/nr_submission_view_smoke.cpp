@@ -40,6 +40,8 @@ int main()
     // PBZ kept one RR handle, 2560x1440 output, 1708x961 guides and the same placement.
     // Its log reported same-size alternate-view skips without a temporal-view reset.
     // The only remaining identity difference is the frame's rotating resource set.
+    Check(!view.ResourcesMatch(Resource(20), Resource(21), Resource(22), Resource(23), Resource(24)),
+          "the regression really rotates the physical resources");
     Check(Matches(view, 20), "rotating a same-size resource ring must not drop NR");
     Check(view.Matches(4753, 1000000, Resource(10), Resource(21), Resource(12), Resource(13), Resource(14),
                        2560, 1440, false, true, false, false),

@@ -23,21 +23,30 @@ struct DlssNrSubmissionView
     bool finishedPicture = false;
     bool residualAcrossRr = false;
 
+    // Texture rings are storage, not temporal-view identity. A stable NGX history and
+    // shape can rotate any of these resources while the Present epoch has not advanced.
     bool Matches(unsigned long long candidateEpoch, unsigned long long candidateHistoryKey,
-                 ID3D12Resource* candidateColour, ID3D12Resource* candidateDepth,
-                 ID3D12Resource* candidateMotion, ID3D12Resource* candidateTarget,
-                 ID3D12Resource* candidateOutput, unsigned int candidateWidth,
+                 [[maybe_unused]] ID3D12Resource* candidateColour, [[maybe_unused]] ID3D12Resource* candidateDepth,
+                 [[maybe_unused]] ID3D12Resource* candidateMotion, [[maybe_unused]] ID3D12Resource* candidateTarget,
+                 [[maybe_unused]] ID3D12Resource* candidateOutput, unsigned int candidateWidth,
                  unsigned int candidateHeight, bool candidateBeforeUpscale,
                  bool candidateAfterRayReconstruction, bool candidateFinishedPicture,
                  bool candidateResidualAcrossRr) const
     {
         return valid && epoch == candidateEpoch && historyKey == candidateHistoryKey &&
-               colour == candidateColour && depth == candidateDepth && motion == candidateMotion &&
-               target == candidateTarget && output == candidateOutput && width == candidateWidth &&
+               width == candidateWidth &&
                height == candidateHeight && beforeUpscale == candidateBeforeUpscale &&
                afterRayReconstruction == candidateAfterRayReconstruction &&
                finishedPicture == candidateFinishedPicture &&
                residualAcrossRr == candidateResidualAcrossRr;
+    }
+
+    bool ResourcesMatch(ID3D12Resource* candidateColour, ID3D12Resource* candidateDepth,
+                        ID3D12Resource* candidateMotion, ID3D12Resource* candidateTarget,
+                        ID3D12Resource* candidateOutput) const
+    {
+        return colour == candidateColour && depth == candidateDepth && motion == candidateMotion &&
+               target == candidateTarget && output == candidateOutput;
     }
 
     void Remember(unsigned long long newEpoch, unsigned long long newHistoryKey,

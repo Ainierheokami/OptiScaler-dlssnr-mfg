@@ -3112,6 +3112,43 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
+    ID3D12Resource* target = output;
+    const D3D12_RESOURCE_DESC desc = target->GetDesc();
+    const auto active = frame.BeforeUpscale
+        ? DlssNr::PreSrColorExtent(desc, frame.RenderSubrectWidth, frame.RenderSubrectHeight)
+        : std::optional<DlssNr::ColorExtent> { DlssNr::ColorExtent { (unsigned int) desc.Width, desc.Height } };
+    if (!active)
+    {
+        ReportSkipOnce("the pre-SR active colour size is invalid");
+        return;
+    }
+    const auto width = active->width;
+    const auto height = active->height;
+
+    // A single NR feature cannot safely service two different views in one submitted frame. In
+    // particular, rebuilding here would park the current feature and all of its surfaces before the
+    // first view has finished on the GPU. Keep the first view for this submission and leave the
+    // alternate one untouched; the next submission can switch normally if the new view is stable.
+    const bool sameSubmission = frame.SubmissionEpoch != 0 && g_nr.lastSubmissionView.valid &&
+                                g_nr.lastSubmissionView.epoch == frame.SubmissionEpoch;
+    const bool alternateView = sameSubmission &&
+        !g_nr.lastSubmissionView.Matches(
+            frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
+            frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
+            frame.ResidualAcrossRr);
+    if (alternateView)
+    {
+        ++g_nr.alternateViewSkips;
+        if (g_nr.alternateViewSkips <= 3 || g_nr.alternateViewSkips % 300 == 0)
+        {
+            LOG_WARN("DLSS-NR: skipping alternate view in submission epoch {} ({}x{} -> {}x{}); "
+                     "one temporal feature cannot be rebuilt twice in the same frame",
+                     frame.SubmissionEpoch, g_nr.lastSubmissionView.width,
+                     g_nr.lastSubmissionView.height, width, height);
+        }
+        return;
+    }
+
     const auto startupMode = cfg.DlssNrStartupGuard.value_or_default();
     if (startupMode == DlssNrStartupGuardMode::Frames)
     {
@@ -3159,8 +3196,6 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
     PrepareNrRetirement(cmdList);
 
-    ID3D12Resource* target = output;
-
     // Feature creation records GPU work too, and may return before the first evaluate.
     // Guard the entire dispatch, not just the colour passes at the bottom. Otherwise
     // creation/resize during an RE Engine loading screen captures NR's bindings as
@@ -3207,18 +3242,6 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
-    const D3D12_RESOURCE_DESC desc = target->GetDesc();
-    const auto active = frame.BeforeUpscale
-        ? DlssNr::PreSrColorExtent(desc, frame.RenderSubrectWidth, frame.RenderSubrectHeight)
-        : std::optional<DlssNr::ColorExtent> { DlssNr::ColorExtent { (unsigned int) desc.Width, desc.Height } };
-    if (!active)
-    {
-        ReportSkipOnce("the pre-SR active colour size is invalid");
-        device->Release();
-        return;
-    }
-    const auto width = active->width;
-    const auto height = active->height;
     const bool cropColor = frame.BeforeUpscale && (width != desc.Width || height != desc.Height);
     const bool targetSupportsUav =
         cropColor || (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
@@ -3407,29 +3430,13 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         return;
     }
 
-    // A single NR feature cannot safely service two different views in one submitted frame. In
-    // particular, rebuilding here would park the current feature and all of its surfaces before the
-    // first view has finished on the GPU. Keep the first view for this submission and leave the
-    // alternate one untouched; the next submission can switch normally if the new view is stable.
-    const bool sameSubmission = frame.SubmissionEpoch != 0 && g_nr.lastSubmissionView.valid &&
-                                g_nr.lastSubmissionView.epoch == frame.SubmissionEpoch;
-    const bool alternateView = sameSubmission &&
-        !g_nr.lastSubmissionView.Matches(
-            frame.SubmissionEpoch, frame.HistoryKey, colour, depth, motion, target, output, width, height,
-            frame.BeforeUpscale, frame.AfterRayReconstruction, frame.FinishedPicture,
-            frame.ResidualAcrossRr);
-    if (alternateView)
+    if (sameSubmission && !g_nr.lastSubmissionView.ResourcesMatch(colour, depth, motion, target, output))
     {
-        ++g_nr.alternateViewSkips;
-        if (g_nr.alternateViewSkips <= 3 || g_nr.alternateViewSkips % 300 == 0)
-        {
-            LOG_WARN("DLSS-NR: skipping alternate view in submission epoch {} ({}x{} -> {}x{}); "
-                     "one temporal feature cannot be rebuilt twice in the same frame",
-                     frame.SubmissionEpoch, g_nr.lastSubmissionView.width,
-                     g_nr.lastSubmissionView.height, width, height);
-        }
-        device->Release();
-        return;
+        static unsigned long long resourceRotations = 0;
+        ++resourceRotations;
+        if (resourceRotations <= 3 || resourceRotations % 300 == 0)
+            LOG_INFO("DLSS-NR: continuing the same temporal view across rotated resources in epoch {} "
+                     "({} rotations so far)", frame.SubmissionEpoch, resourceRotations);
     }
 
     g_nr.lastSubmissionView.Remember(
