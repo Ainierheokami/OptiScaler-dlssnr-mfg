@@ -5,19 +5,53 @@ namespace DLSS5Manager;
 
 public sealed class MainForm : Form
 {
+    private static readonly Color Canvas = Color.FromArgb(15, 23, 42);
+    private static readonly Color Surface = Color.FromArgb(22, 32, 53);
+    private static readonly Color SurfaceRaised = Color.FromArgb(30, 42, 66);
+    private static readonly Color SurfaceSoft = Color.FromArgb(36, 50, 77);
+    private static readonly Color Border = Color.FromArgb(58, 76, 108);
+    private static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
+    private static readonly Color TextSecondary = Color.FromArgb(169, 184, 205);
+    private static readonly Color Accent = Color.FromArgb(76, 145, 232);
+    private static readonly Color AccentHover = Color.FromArgb(92, 164, 246);
+    private static readonly Color AccentSoft = Color.FromArgb(35, 71, 117);
+
     private readonly AppStore _store = new();
     private readonly ManagerSettings _settings;
-    private readonly DataGridView _gamesGrid = new();
+    private readonly ListBox _gamesList = new();
     private readonly Label _packageLabel = new();
+    private readonly Label _packageSource = new();
+    private readonly Label _selectedTitle = new();
+    private readonly Label _selectedPath = new();
+    private readonly Label _selectedVersion = new();
+    private readonly Label _selectedProxy = new();
+    private readonly Label _selectedStatus = new();
+    private readonly Label _hintLabel = new();
     private readonly Label _statusLabel = new();
     private readonly RichTextBox _logBox = new();
-    private readonly List<Button> _actionButtons = [];
+    private CardPanel _stepPackage = null!;
+    private CardPanel _stepGame = null!;
+    private CardPanel _stepAction = null!;
+    private readonly Button _installButton;
+    private readonly Button _installAllButton;
+    private readonly Button _restoreButton;
+    private readonly Button _proxyButton;
+    private readonly Button _openButton;
+    private readonly Button _removeButton;
+    private readonly List<Button> _busyButtons = [];
     private PackageInfo? _package;
     private bool _busy;
 
     public MainForm()
     {
         _settings = _store.Load();
+        _installButton = CreateButton("安装 / 更新当前游戏", InstallSelected_Click, 206, 44, primary: true);
+        _installAllButton = CreateButton("批量更新所有游戏", InstallAll_Click, 176, 38, primary: true);
+        _restoreButton = CreateButton("恢复最近一次备份", Restore_Click, 176, 38);
+        _proxyButton = CreateButton("修改代理 DLL", SetProxy_Click, 126, 32);
+        _openButton = CreateButton("打开游戏目录", OpenFolder_Click, 126, 32);
+        _removeButton = CreateButton("移除记录", RemoveGame_Click, 104, 32);
+
         BuildUi();
         FormClosed += (_, _) => SaveSettings();
         Shown += async (_, _) => await LoadRememberedPackageAsync();
@@ -27,193 +61,476 @@ public sealed class MainForm : Form
     {
         Text = "DLSS 5 Manager · OptiScaler 多游戏管理器";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(980, 620);
-        ClientSize = new Size(1180, 740);
-        BackColor = Color.FromArgb(24, 27, 33);
-        ForeColor = Color.FromArgb(235, 238, 242);
+        MinimumSize = new Size(1080, 700);
+        ClientSize = new Size(1240, 820);
+        BackColor = Canvas;
+        ForeColor = TextPrimary;
         Font = new Font("Segoe UI", 9.5F);
 
+        var header = BuildHeader();
+        var body = BuildBody();
+        var footer = BuildFooter();
+        Controls.Add(body);
+        Controls.Add(footer);
+        Controls.Add(header);
+
+        RefreshGameList();
+        UpdatePackageLabel();
+        UpdateGuidance();
+    }
+
+    private Panel BuildHeader()
+    {
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 116,
-            BackColor = Color.FromArgb(31, 36, 44),
-            Padding = new Padding(22, 16, 22, 12)
+            Height = 152,
+            BackColor = Surface,
+            Padding = new Padding(26, 19, 26, 15)
         };
-        Controls.Add(header);
 
         var title = new Label
         {
             AutoSize = true,
             Text = "DLSS 5 Manager",
-            Font = new Font("Segoe UI Semibold", 20F),
-            ForeColor = Color.White,
-            Location = new Point(22, 13)
+            Font = new Font("Segoe UI Semibold", 23F),
+            ForeColor = TextPrimary,
+            Location = new Point(26, 15)
         };
         header.Controls.Add(title);
 
         var subtitle = new Label
         {
             AutoSize = true,
-            Text = "集中管理多个游戏的 OptiScaler 安装、备份与更新",
-            ForeColor = Color.FromArgb(170, 180, 193),
-            Location = new Point(25, 52)
+            Text = "用一个界面管理多个游戏的 OptiScaler 安装、更新与回滚",
+            ForeColor = TextSecondary,
+            Location = new Point(29, 54)
         };
         header.Controls.Add(subtitle);
 
-        var buttonPanel = new FlowLayoutPanel
+        var badge = new Label
+        {
+            AutoSize = false,
+            Text = "heokami-050  ·  Windows x64",
+            TextAlign = ContentAlignment.MiddleCenter,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Size = new Size(205, 30),
+            Location = new Point(header.ClientSize.Width - 231, 24),
+            BackColor = AccentSoft,
+            ForeColor = Color.FromArgb(190, 220, 255),
+            Font = new Font("Segoe UI Semibold", 9F)
+        };
+        header.Controls.Add(badge);
+        header.Resize += (_, _) => badge.Left = header.ClientSize.Width - badge.Width - 26;
+
+        var steps = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 55,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+        steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+        steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34F));
+        _stepPackage = CreateStepCard("1", "选择更新包", "选择本地 ZIP，或下载最新版本");
+        _stepGame = CreateStepCard("2", "添加游戏", "选择游戏实际加载的 EXE");
+        _stepAction = CreateStepCard("3", "安装或更新", "先备份，再复制文件到游戏目录");
+        steps.Controls.Add(_stepPackage, 0, 0);
+        steps.Controls.Add(_stepGame, 1, 0);
+        steps.Controls.Add(_stepAction, 2, 0);
+        header.Controls.Add(steps);
+        return header;
+    }
+
+    private Panel BuildBody()
+    {
+        var body = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Canvas,
+            Padding = new Padding(22, 20, 22, 15)
+        };
+
+        var split = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            SplitterDistance = 304,
+            FixedPanel = FixedPanel.Panel1,
+            IsSplitterFixed = false,
+            BorderStyle = BorderStyle.None,
+            BackColor = Canvas
+        };
+        body.Controls.Add(split);
+
+        split.Panel1.Padding = new Padding(0, 0, 14, 0);
+        split.Panel2.Padding = new Padding(0, 0, 0, 0);
+        split.Panel1.Controls.Add(BuildGamesCard());
+        split.Panel2.Controls.Add(BuildDetailsArea());
+        return body;
+    }
+
+    private Control BuildGamesCard()
+    {
+        var card = CreateCard();
+        card.Dock = DockStyle.Fill;
+
+        var title = CreateSectionTitle("我的游戏", "添加后可批量更新多个游戏");
+        card.Controls.Add(title);
+
+        _gamesList.Dock = DockStyle.Fill;
+        _gamesList.Margin = new Padding(0, 14, 0, 10);
+        _gamesList.BorderStyle = BorderStyle.FixedSingle;
+        _gamesList.BackColor = Color.FromArgb(18, 28, 48);
+        _gamesList.ForeColor = TextPrimary;
+        _gamesList.Font = new Font("Segoe UI", 10.5F);
+        _gamesList.IntegralHeight = false;
+        _gamesList.HorizontalScrollbar = true;
+        _gamesList.DisplayMember = nameof(GameProfile.Name);
+        _gamesList.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateSelectedGameDetails();
+            UpdateGuidance();
+        };
+        card.Controls.Add(_gamesList);
+
+        var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
             Height = 39,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            BackColor = Color.Transparent
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        header.Controls.Add(buttonPanel);
+        var add = CreateButton("+ 添加游戏", AddGame_Click, 116, 32, primary: true);
+        buttons.Controls.Add(add);
+        buttons.Controls.Add(_removeButton);
+        card.Controls.Add(buttons);
 
-        AddButton(buttonPanel, "添加游戏", AddGame_Click, 92);
-        AddButton(buttonPanel, "移除记录", RemoveGame_Click, 92);
-        AddButton(buttonPanel, "设置代理", SetProxy_Click, 92);
-        AddButton(buttonPanel, "选择更新包", SelectPackage_Click, 108);
-        AddButton(buttonPanel, "下载最新", DownloadLatest_Click, 92);
-        AddButton(buttonPanel, "安装 / 更新", InstallSelected_Click, 104, primary: true);
-        AddButton(buttonPanel, "更新全部", InstallAll_Click, 92, primary: true);
-        AddButton(buttonPanel, "恢复 / 卸载", Restore_Click, 104);
-        AddButton(buttonPanel, "打开目录", OpenFolder_Click, 92);
-
-        var packagePanel = new Panel
+        var hint = new Label
         {
-            Dock = DockStyle.Top,
-            Height = 54,
-            BackColor = Color.FromArgb(39, 45, 55),
-            Padding = new Padding(22, 9, 22, 8)
+            Dock = DockStyle.Bottom,
+            Height = 28,
+            Text = "双击游戏可打开目录",
+            ForeColor = TextSecondary,
+            TextAlign = ContentAlignment.MiddleLeft
         };
-        Controls.Add(packagePanel);
+        _gamesList.DoubleClick += (_, _) => OpenFolder_Click(this, EventArgs.Empty);
+        card.Controls.Add(hint);
+        return card;
+    }
 
-        _packageLabel.AutoSize = false;
-        _packageLabel.Dock = DockStyle.Fill;
-        _packageLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _packageLabel.ForeColor = Color.FromArgb(203, 213, 224);
-        _packageLabel.Text = "更新包：未选择（可选择本地 ZIP/目录，或下载 GitHub 最新 Release）";
-        packagePanel.Controls.Add(_packageLabel);
-
-        var center = new SplitContainer
+    private Control BuildDetailsArea()
+    {
+        var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Orientation = Orientation.Horizontal,
-            SplitterDistance = 405,
-            BackColor = Color.FromArgb(24, 27, 33),
-            Panel1MinSize = 220,
-            Panel2MinSize = 120
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Color.Transparent,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
         };
-        Controls.Add(center);
-        center.BringToFront();
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(BuildPackageCard(), 0, 0);
+        layout.Controls.Add(BuildSelectedGameCard(), 0, 1);
+        layout.Controls.Add(BuildActionsCard(), 0, 2);
+        layout.Controls.Add(BuildLogCard(), 0, 3);
+        return layout;
+    }
 
-        ConfigureGrid();
-        center.Panel1.Padding = new Padding(18, 16, 18, 10);
-        center.Panel1.Controls.Add(_gamesGrid);
+    private Control BuildPackageCard()
+    {
+        var card = CreateCard();
+        card.Dock = DockStyle.Fill;
 
-        var logHeader = new Label
+        var title = CreateSectionTitle("更新包", "所有更新都会使用这里选中的版本");
+        card.Controls.Add(title);
+
+        _packageLabel.AutoSize = false;
+        _packageLabel.Location = new Point(18, 54);
+        _packageLabel.Size = new Size(530, 24);
+        _packageLabel.ForeColor = TextPrimary;
+        _packageLabel.Font = new Font("Segoe UI Semibold", 10.5F);
+        card.Controls.Add(_packageLabel);
+
+        _packageSource.AutoSize = false;
+        _packageSource.Location = new Point(18, 78);
+        _packageSource.Size = new Size(560, 23);
+        _packageSource.ForeColor = TextSecondary;
+        _packageSource.AutoEllipsis = true;
+        card.Controls.Add(_packageSource);
+
+        var buttons = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top,
-            Height = 27,
-            Text = "操作日志",
-            ForeColor = Color.FromArgb(170, 180, 193),
-            Padding = new Padding(0, 3, 0, 0)
+            Dock = DockStyle.Right,
+            Width = 245,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Padding = new Padding(0, 16, 4, 0)
         };
-        center.Panel2.Padding = new Padding(18, 4, 18, 14);
-        center.Panel2.Controls.Add(_logBox);
-        center.Panel2.Controls.Add(logHeader);
+        buttons.Controls.Add(CreateButton("选择本地包", SelectPackage_Click, 220, 34, primary: true));
+        buttons.Controls.Add(CreateButton("下载最新 Release", DownloadLatest_Click, 220, 32));
+        card.Controls.Add(buttons);
+        return card;
+    }
 
-        _logBox.Dock = DockStyle.Fill;
+    private Control BuildSelectedGameCard()
+    {
+        var card = CreateCard();
+        card.Dock = DockStyle.Fill;
+
+        var title = CreateSectionTitle("当前游戏", "先在左侧选择一个游戏");
+        card.Controls.Add(title);
+
+        _selectedTitle.AutoSize = false;
+        _selectedTitle.Location = new Point(18, 51);
+        _selectedTitle.Size = new Size(470, 28);
+        _selectedTitle.Font = new Font("Segoe UI Semibold", 14F);
+        _selectedTitle.ForeColor = TextPrimary;
+        _selectedTitle.AutoEllipsis = true;
+        card.Controls.Add(_selectedTitle);
+
+        _selectedPath.AutoSize = false;
+        _selectedPath.Location = new Point(18, 81);
+        _selectedPath.Size = new Size(620, 23);
+        _selectedPath.ForeColor = TextSecondary;
+        _selectedPath.AutoEllipsis = true;
+        card.Controls.Add(_selectedPath);
+
+        var detailRow = new FlowLayoutPanel
+        {
+            Location = new Point(18, 112),
+            Size = new Size(650, 37),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
+        };
+        detailRow.Controls.Add(CreateDetailPill("已安装版本", _selectedVersion));
+        detailRow.Controls.Add(CreateDetailPill("代理 DLL", _selectedProxy));
+        detailRow.Controls.Add(CreateStatusPill(_selectedStatus));
+        card.Controls.Add(detailRow);
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = 270,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Padding = new Padding(0, 15, 4, 0)
+        };
+        buttons.Controls.Add(_proxyButton);
+        buttons.Controls.Add(_openButton);
+        card.Controls.Add(buttons);
+        return card;
+    }
+
+    private Control BuildActionsCard()
+    {
+        var card = CreateCard();
+        card.Dock = DockStyle.Fill;
+
+        var title = CreateSectionTitle("开始操作", "管理器会自动备份被替换的文件");
+        card.Controls.Add(title);
+
+        _installButton.Location = new Point(18, 54);
+        _installButton.Margin = Padding.Empty;
+        card.Controls.Add(_installButton);
+
+        var primaryHint = new Label
+        {
+            AutoSize = false,
+            Location = new Point(238, 59),
+            Size = new Size(360, 38),
+            Text = "安装或更新当前游戏\n已有 OptiScaler.ini 会保留",
+            ForeColor = TextSecondary
+        };
+        card.Controls.Add(primaryHint);
+
+        var secondary = new FlowLayoutPanel
+        {
+            Location = new Point(18, 108),
+            Size = new Size(650, 40),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
+        };
+        secondary.Controls.Add(_installAllButton);
+        secondary.Controls.Add(_restoreButton);
+        card.Controls.Add(secondary);
+
+        _hintLabel.AutoSize = false;
+        _hintLabel.Location = new Point(18, 151);
+        _hintLabel.Size = new Size(680, 22);
+        _hintLabel.ForeColor = Color.FromArgb(181, 204, 233);
+        card.Controls.Add(_hintLabel);
+        return card;
+    }
+
+    private Control BuildLogCard()
+    {
+        var card = CreateCard();
+        card.Dock = DockStyle.Fill;
+
+        var title = CreateSectionTitle("最近操作", "出现问题时可以把这里的内容复制给我");
+        card.Controls.Add(title);
+        var clear = CreateButton("清空", (_, _) => _logBox.Clear(), 68, 28);
+        clear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        clear.Location = new Point(0, 17);
+        card.Controls.Add(clear);
+        card.Resize += (_, _) => clear.Left = card.ClientSize.Width - clear.Width - 16;
+
         _logBox.ReadOnly = true;
-        _logBox.BackColor = Color.FromArgb(17, 20, 25);
-        _logBox.ForeColor = Color.FromArgb(194, 204, 216);
+        _logBox.Dock = DockStyle.Fill;
+        _logBox.Margin = new Padding(0, 12, 0, 0);
+        _logBox.BackColor = Color.FromArgb(12, 20, 36);
+        _logBox.ForeColor = Color.FromArgb(194, 211, 235);
         _logBox.BorderStyle = BorderStyle.FixedSingle;
         _logBox.Font = new Font("Consolas", 9F);
         _logBox.DetectUrls = false;
+        card.Controls.Add(_logBox);
+        return card;
+    }
 
+    private Panel BuildFooter()
+    {
         var footer = new Panel
         {
             Dock = DockStyle.Bottom,
             Height = 31,
-            BackColor = Color.FromArgb(31, 36, 44),
-            Padding = new Padding(18, 5, 18, 5)
+            BackColor = Surface,
+            Padding = new Padding(22, 5, 22, 5)
         };
-        Controls.Add(footer);
         _statusLabel.Dock = DockStyle.Fill;
         _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _statusLabel.ForeColor = Color.FromArgb(154, 166, 180);
+        _statusLabel.ForeColor = TextSecondary;
         _statusLabel.Text = "就绪";
         footer.Controls.Add(_statusLabel);
+        return footer;
     }
 
-    private void ConfigureGrid()
+    private CardPanel CreateStepCard(string number, string title, string description)
     {
-        _gamesGrid.Dock = DockStyle.Fill;
-        _gamesGrid.BackgroundColor = Color.FromArgb(30, 34, 41);
-        _gamesGrid.BorderStyle = BorderStyle.FixedSingle;
-        _gamesGrid.GridColor = Color.FromArgb(53, 60, 71);
-        _gamesGrid.ForeColor = Color.FromArgb(28, 31, 36);
-        _gamesGrid.EnableHeadersVisualStyles = false;
-        _gamesGrid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+        var card = new CardPanel
         {
-            BackColor = Color.FromArgb(52, 60, 72),
-            ForeColor = Color.White,
-            SelectionBackColor = Color.FromArgb(52, 60, 72),
-            Font = new Font("Segoe UI Semibold", 9F),
-            Padding = new Padding(4, 5, 4, 5)
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 8, 0),
+            Padding = new Padding(13, 7, 10, 5),
+            BackColor = SurfaceRaised,
+            BorderColor = Border
         };
-        _gamesGrid.DefaultCellStyle = new DataGridViewCellStyle
+        var text = new Label
         {
-            BackColor = Color.FromArgb(242, 244, 247),
-            ForeColor = Color.FromArgb(35, 39, 45),
-            SelectionBackColor = Color.FromArgb(204, 224, 249),
-            SelectionForeColor = Color.FromArgb(20, 28, 38),
-            Padding = new Padding(4, 3, 4, 3)
+            Dock = DockStyle.Fill,
+            Text = $"{number}  {title}\n    {description}",
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 9F),
+            AutoEllipsis = true
         };
-        _gamesGrid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
-        {
-            BackColor = Color.FromArgb(229, 233, 239),
-            ForeColor = Color.FromArgb(35, 39, 45),
-            SelectionBackColor = Color.FromArgb(204, 224, 249),
-            SelectionForeColor = Color.FromArgb(20, 28, 38)
-        };
-        _gamesGrid.RowHeadersVisible = false;
-        _gamesGrid.AllowUserToAddRows = false;
-        _gamesGrid.AllowUserToDeleteRows = false;
-        _gamesGrid.AllowUserToResizeRows = false;
-        _gamesGrid.ReadOnly = true;
-        _gamesGrid.MultiSelect = false;
-        _gamesGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _gamesGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
-        _gamesGrid.RowTemplate.Height = 34;
-        _gamesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Game", HeaderText = "游戏", Width = 190 });
-        _gamesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Exe", HeaderText = "可执行文件", Width = 225 });
-        _gamesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Version", HeaderText = "已安装版本", Width = 125 });
-        _gamesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Proxy", HeaderText = "代理 DLL", Width = 110 });
-        _gamesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = "状态", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _gamesGrid.CellDoubleClick += (_, _) => OpenFolder_Click(this, EventArgs.Empty);
+        card.Controls.Add(text);
+        return card;
     }
 
-    private void AddButton(Control parent, string text, EventHandler handler, int width, bool primary = false)
+    private CardPanel CreateCard()
+    {
+        return new CardPanel
+        {
+            BackColor = Surface,
+            BorderColor = Border,
+            Padding = new Padding(18, 14, 18, 14),
+            Margin = Padding.Empty
+        };
+    }
+
+    private Label CreateSectionTitle(string title, string description)
+    {
+        var label = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 34,
+            Text = $"{title}  ·  {description}",
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI Semibold", 11F),
+            Padding = new Padding(0, 1, 0, 0)
+        };
+        return label;
+    }
+
+    private Panel CreateDetailPill(string name, Label value)
+    {
+        var panel = new Panel
+        {
+            Width = 148,
+            Height = 32,
+            Margin = new Padding(0, 0, 8, 0),
+            BackColor = SurfaceSoft
+        };
+        var caption = new Label
+        {
+            AutoSize = false,
+            Location = new Point(8, 2),
+            Size = new Size(132, 13),
+            Text = name,
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 7.5F)
+        };
+        value.AutoSize = false;
+        value.Location = new Point(8, 14);
+        value.Size = new Size(132, 16);
+        value.ForeColor = TextPrimary;
+        value.Font = new Font("Segoe UI Semibold", 8.5F);
+        value.AutoEllipsis = true;
+        panel.Controls.Add(value);
+        panel.Controls.Add(caption);
+        return panel;
+    }
+
+    private Panel CreateStatusPill(Label value)
+    {
+        var panel = new Panel
+        {
+            Width = 128,
+            Height = 32,
+            Margin = new Padding(0),
+            BackColor = AccentSoft
+        };
+        value.Dock = DockStyle.Fill;
+        value.TextAlign = ContentAlignment.MiddleCenter;
+        value.ForeColor = Color.FromArgb(201, 226, 255);
+        value.Font = new Font("Segoe UI Semibold", 8.5F);
+        panel.Controls.Add(value);
+        return panel;
+    }
+
+    private Button CreateButton(string text, EventHandler handler, int width, int height, bool primary = false)
     {
         var button = new Button
         {
             Text = text,
             Width = width,
-            Height = 32,
+            Height = height,
             FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Color.FromArgb(34, 114, 196) : Color.FromArgb(58, 67, 80),
+            BackColor = primary ? Accent : SurfaceSoft,
             ForeColor = Color.White,
-            Margin = new Padding(0, 3, 8, 2),
-            Cursor = Cursors.Hand
+            Margin = new Padding(0, 0, 8, 6),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false
         };
-        button.FlatAppearance.BorderColor = primary ? Color.FromArgb(62, 141, 221) : Color.FromArgb(82, 94, 111);
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(43, 133, 222) : Color.FromArgb(72, 83, 99);
+        button.FlatAppearance.BorderColor = primary ? AccentHover : Border;
+        button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Color.FromArgb(48, 66, 99);
         button.Click += handler;
-        parent.Controls.Add(button);
-        _actionButtons.Add(button);
+        _busyButtons.Add(button);
+        return button;
     }
 
     private async Task LoadRememberedPackageAsync()
@@ -231,18 +548,18 @@ public sealed class MainForm : Form
                 _package = await PackageService.LoadFromPathAsync(candidate);
                 _settings.LastPackagePath = _package.RootDirectory;
                 UpdatePackageLabel();
-                RefreshGrid();
+                RefreshGameList();
                 AppendLog($"已载入更新包：{_package.DisplayName}");
                 return;
             }
             catch
             {
-                // Try the next candidate. A stale path should not prevent the UI from opening.
+                // A stale remembered path should not prevent the UI from opening.
             }
         }
 
-        RefreshGrid();
-        AppendLog("尚未载入更新包。请选择本地 ZIP/目录，或点击“下载最新”。");
+        RefreshGameList();
+        AppendLog("尚未载入更新包。请完成第 1 步：选择本地包或下载最新 Release。");
     }
 
     private async void SelectPackage_Click(object? sender, EventArgs e)
@@ -284,7 +601,7 @@ public sealed class MainForm : Form
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
             UpdatePackageLabel();
-            RefreshGrid();
+            RefreshGameList();
             AppendLog($"已准备更新包：{_package.DisplayName}");
         }
         catch (Exception ex)
@@ -306,7 +623,7 @@ public sealed class MainForm : Form
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
             UpdatePackageLabel();
-            RefreshGrid();
+            RefreshGameList();
             AppendLog($"已载入：{_package.DisplayName}");
         }
         catch (Exception ex)
@@ -335,6 +652,7 @@ public sealed class MainForm : Form
         var exePath = Path.GetFullPath(dialog.FileName);
         var directory = Path.GetDirectoryName(exePath)!;
         var existing = _settings.Games.FirstOrDefault(x =>
+            !string.IsNullOrWhiteSpace(x.GameExePath) &&
             string.Equals(Path.GetFullPath(x.GameExePath), exePath, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {
@@ -357,8 +675,7 @@ public sealed class MainForm : Form
         };
         _settings.Games.Add(profile);
         SaveSettings();
-        RefreshGrid();
-        SelectProfile(profile);
+        RefreshGameList(profile);
         AppendLog($"已添加游戏：{profile.Name}");
     }
 
@@ -372,7 +689,7 @@ public sealed class MainForm : Form
 
         _settings.Games.Remove(profile);
         SaveSettings();
-        RefreshGrid();
+        RefreshGameList();
         AppendLog($"已移除记录：{profile.Name}");
     }
 
@@ -386,26 +703,27 @@ public sealed class MainForm : Form
         {
             Text = "设置代理 DLL",
             StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(360, 145),
+            ClientSize = new Size(390, 158),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            BackColor = Color.FromArgb(31, 36, 44),
-            ForeColor = Color.White
+            BackColor = Surface,
+            ForeColor = TextPrimary
         };
-        var label = new Label { Text = "选择游戏加载 OptiScaler 时使用的代理文件名：", AutoSize = true, Location = new Point(18, 18) };
-        var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(18, 49), Width = 200 };
+        var label = new Label { Text = "选择游戏加载 OptiScaler 时使用的代理文件名：", AutoSize = true, Location = new Point(18, 18), ForeColor = TextPrimary };
+        var hint = new Label { Text = "通常使用 dxgi.dll；Vulkan / 商店版可能需要其他名称。", AutoSize = true, Location = new Point(18, 42), ForeColor = TextSecondary };
+        var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(18, 76), Width = 220, BackColor = SurfaceSoft, ForeColor = TextPrimary };
         combo.Items.AddRange(["dxgi.dll", "winmm.dll", "version.dll", "d3d12.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll", "nvapi64.dll", "nvngx.dll"]);
         combo.SelectedItem = profile.ProxyName;
-        var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, Location = new Point(235, 48), Width = 90, Height = 30, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(34, 114, 196), ForeColor = Color.White };
-        dialog.Controls.AddRange([label, combo, ok]);
+        var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, Location = new Point(265, 75), Width = 90, Height = 31, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White };
+        dialog.Controls.AddRange([label, hint, combo, ok]);
         dialog.AcceptButton = ok;
         if (dialog.ShowDialog(this) != DialogResult.OK || combo.SelectedItem is not string proxy)
             return;
 
         profile.ProxyName = proxy;
         SaveSettings();
-        RefreshGrid();
+        RefreshGameList(profile);
         AppendLog($"{profile.Name} 的代理文件已设置为 {proxy}");
     }
 
@@ -414,7 +732,7 @@ public sealed class MainForm : Form
         var profile = SelectedProfile();
         if (profile is null)
         {
-            MessageBox.Show(this, "请先选择一个游戏。", "没有选择游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "请先完成第 2 步：从左侧添加并选择一个游戏。", "没有选择游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         await InstallProfileAsync(profile);
@@ -424,13 +742,13 @@ public sealed class MainForm : Form
     {
         if (_package is null)
         {
-            MessageBox.Show(this, "请先选择或下载一个 OptiScaler 更新包。", "没有更新包", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "请先完成第 1 步：选择或下载一个 OptiScaler 更新包。", "没有更新包", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var profiles = _settings.Games.Where(x => Directory.Exists(x.InstallDirectory)).ToList();
         if (profiles.Count == 0)
         {
-            MessageBox.Show(this, "列表中没有有效的游戏目录。", "没有可更新的游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "列表中没有有效的游戏目录。请先添加游戏。", "没有可更新的游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (MessageBox.Show(this, $"将使用 {_package.DisplayName} 更新 {profiles.Count} 个游戏。\n每个游戏会先创建可恢复备份。继续？", "确认批量更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
@@ -455,7 +773,7 @@ public sealed class MainForm : Form
                 }
             }
             SaveSettings();
-            RefreshGrid();
+            RefreshGameList();
             MessageBox.Show(this, $"批量更新完成。\n成功：{success}\n失败：{failed}", "更新完成", MessageBoxButtons.OK, failed == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         finally
@@ -468,7 +786,7 @@ public sealed class MainForm : Form
     {
         if (_package is null)
         {
-            MessageBox.Show(this, "请先选择或下载一个 OptiScaler 更新包。", "没有更新包", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "请先完成第 1 步：选择或下载一个 OptiScaler 更新包。", "没有更新包", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         SetBusy(true);
@@ -476,7 +794,7 @@ public sealed class MainForm : Form
         {
             await InstallProfileCoreAsync(profile);
             SaveSettings();
-            RefreshGrid();
+            RefreshGameList(profile);
             MessageBox.Show(this, $"已完成 {profile.Name} 的安装/更新。\n版本：{profile.InstalledVersion}\n备份：{profile.LastBackupPath}", "操作完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -522,7 +840,7 @@ public sealed class MainForm : Form
             profile.InstalledVersion = null;
             profile.LastBackupPath = null;
             SaveSettings();
-            RefreshGrid();
+            RefreshGameList(profile);
         }
         catch (Exception ex)
         {
@@ -548,65 +866,140 @@ public sealed class MainForm : Form
 
     private GameProfile? SelectedProfile()
     {
-        return _gamesGrid.CurrentRow?.Tag as GameProfile;
+        return _gamesList.SelectedItem as GameProfile;
     }
 
     private void SelectProfile(GameProfile profile)
     {
-        foreach (DataGridViewRow row in _gamesGrid.Rows)
+        for (var index = 0; index < _gamesList.Items.Count; index++)
         {
-            if (ReferenceEquals(row.Tag, profile))
+            if (_gamesList.Items[index] is GameProfile item && item.Id == profile.Id)
             {
-                row.Selected = true;
-                _gamesGrid.CurrentCell = row.Cells[0];
-                break;
+                _gamesList.SelectedIndex = index;
+                return;
             }
         }
     }
 
-    private void RefreshGrid()
+    private void RefreshGameList(GameProfile? keepSelected = null)
     {
-        _gamesGrid.Rows.Clear();
-        foreach (var profile in _settings.Games)
+        var selectedId = keepSelected?.Id ?? SelectedProfile()?.Id;
+        _gamesList.BeginUpdate();
+        try
         {
-            profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
-            var status = GetStatus(profile);
-            var rowIndex = _gamesGrid.Rows.Add(
-                profile.Name,
-                Path.GetFileName(profile.GameExePath),
-                profile.InstalledVersion ?? "未安装",
-                profile.ProxyName,
-                status);
-            _gamesGrid.Rows[rowIndex].Tag = profile;
+            _gamesList.Items.Clear();
+            foreach (var profile in _settings.Games)
+            {
+                profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
+                _gamesList.Items.Add(profile);
+            }
         }
-        UpdatePackageLabel();
+        finally
+        {
+            _gamesList.EndUpdate();
+        }
+
+        if (selectedId is not null)
+        {
+            var selected = _settings.Games.FirstOrDefault(x => x.Id == selectedId);
+            if (selected is not null)
+                SelectProfile(selected);
+        }
+        if (_gamesList.SelectedIndex < 0 && _gamesList.Items.Count > 0)
+            _gamesList.SelectedIndex = 0;
+        UpdateSelectedGameDetails();
+        UpdateGuidance();
     }
 
-    private string GetStatus(GameProfile profile)
+    private void UpdateSelectedGameDetails()
     {
+        var profile = SelectedProfile();
+        if (profile is null)
+        {
+            _selectedTitle.Text = "尚未选择游戏";
+            _selectedPath.Text = "从左侧添加游戏后，在这里查看安装状态";
+            _selectedVersion.Text = "—";
+            _selectedProxy.Text = "—";
+            SetStatus("等待选择", TextSecondary, SurfaceSoft);
+            return;
+        }
+
+        profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
+        _selectedTitle.Text = profile.Name;
+        _selectedPath.Text = profile.DisplayPath;
+        _selectedVersion.Text = profile.InstalledVersion ?? "未安装";
+        _selectedProxy.Text = profile.ProxyName;
+
         if (!Directory.Exists(profile.InstallDirectory))
-            return "路径不存在";
-        if (string.IsNullOrWhiteSpace(profile.InstalledVersion))
-            return _package is null ? "未安装" : "可安装";
-        if (_package is null)
-            return "已安装";
-        return profile.InstalledVersion.Equals(_package.Version, StringComparison.OrdinalIgnoreCase) ? "已是最新" : "可更新";
+            SetStatus("路径不存在", Color.FromArgb(255, 217, 135), Color.FromArgb(91, 70, 26));
+        else if (string.IsNullOrWhiteSpace(profile.InstalledVersion))
+            SetStatus(_package is null ? "未安装" : "可安装", Color.FromArgb(190, 220, 255), AccentSoft);
+        else if (_package is null)
+            SetStatus("已安装", Color.FromArgb(190, 220, 255), AccentSoft);
+        else if (profile.InstalledVersion.Equals(_package.Version, StringComparison.OrdinalIgnoreCase))
+            SetStatus("已是最新", Color.FromArgb(172, 239, 193), Color.FromArgb(28, 81, 57));
+        else
+            SetStatus("有可用更新", Color.FromArgb(255, 225, 153), Color.FromArgb(93, 72, 22));
+    }
+
+    private void SetStatus(string text, Color foreground, Color background)
+    {
+        _selectedStatus.Text = text;
+        _selectedStatus.ForeColor = foreground;
+        if (_selectedStatus.Parent is Panel panel)
+            panel.BackColor = background;
     }
 
     private void UpdatePackageLabel()
     {
-        _packageLabel.Text = _package is null
-            ? "更新包：未选择（可选择本地 ZIP/目录，或下载 GitHub 最新 Release）"
-            : $"更新包：{_package.DisplayName}    来源：{_package.Source}";
+        if (_package is null)
+        {
+            _packageLabel.Text = "还没有选择更新包";
+            _packageSource.Text = "第 1 步：选择本地 ZIP/目录，或者下载最新 Release";
+            return;
+        }
+        _packageLabel.Text = _package.DisplayName;
+        _packageSource.Text = $"来源：{_package.Source}";
+    }
+
+    private void UpdateGuidance()
+    {
+        var profile = SelectedProfile();
+        var hasPackage = _package is not null;
+        var hasGame = profile is not null;
+        var hasValidGame = _settings.Games.Any(x => Directory.Exists(x.InstallDirectory));
+
+        _stepPackage.BackColor = hasPackage ? AccentSoft : SurfaceRaised;
+        _stepGame.BackColor = hasGame ? AccentSoft : SurfaceRaised;
+        _stepAction.BackColor = hasPackage && hasGame ? AccentSoft : SurfaceRaised;
+
+        if (_busy)
+            _hintLabel.Text = "正在处理，请不要关闭管理器或启动相关游戏。";
+        else if (!hasPackage)
+            _hintLabel.Text = "下一步：先选择一个 OptiScaler 更新包。";
+        else if (!hasGame)
+            _hintLabel.Text = "下一步：从左侧添加并选择一个游戏。";
+        else if (!Directory.Exists(profile!.InstallDirectory))
+            _hintLabel.Text = "当前游戏目录不存在，请重新添加正确的游戏 EXE。";
+        else
+            _hintLabel.Text = "可以安装当前游戏，也可以批量更新左侧所有有效游戏。";
+
+        _installButton.Enabled = hasPackage && hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy;
+        _installAllButton.Enabled = hasPackage && hasValidGame && !_busy;
+        _restoreButton.Enabled = hasGame && !string.IsNullOrWhiteSpace(profile?.LastBackupPath) && !_busy;
+        _proxyButton.Enabled = hasGame && !_busy;
+        _openButton.Enabled = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy;
+        _removeButton.Enabled = hasGame && !_busy;
     }
 
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        foreach (var button in _actionButtons)
+        foreach (var button in _busyButtons)
             button.Enabled = !busy;
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         _statusLabel.Text = busy ? "正在处理，请稍候..." : "就绪";
+        UpdateGuidance();
     }
 
     private void SaveSettings()
@@ -635,5 +1028,31 @@ public sealed class MainForm : Form
     {
         AppendLog($"{title}：{ex.Message}");
         MessageBox.Show(this, ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    private sealed class CardPanel : Panel
+    {
+        public Color BorderColor { get; set; } = Border;
+
+        public CardPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var path = new GraphicsPath();
+            const int radius = 8;
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            path.AddArc(rect.X, rect.Y, radius, radius, 180, 90);
+            path.AddArc(rect.Right - radius, rect.Y, radius, radius, 270, 90);
+            path.AddArc(rect.Right - radius, rect.Bottom - radius, radius, radius, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - radius, radius, radius, 90, 90);
+            path.CloseFigure();
+            using var pen = new Pen(BorderColor);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.DrawPath(pen, path);
+        }
     }
 }
