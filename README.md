@@ -53,8 +53,19 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 - New project - [**OptiPatcher**](https://github.com/optiscaler/OptiPatcher) - an ASI Plugin for OptiScaler for enabling DLSS and DLSSG inputs without spoofing in ***supported games***.
 - Since v0.7.8, OptiScaler is now automatically applying certain game patches for a better out-of-the-box experience
 - This integration keeps Intel XeFG and standalone FSR Frame Generation as explicit outputs.
-- For a detailed list of all features, check [Features](Features.md)
+- A repository-maintained **DLSS 5 Manager** is included under [`DLSS5Manager/`](DLSS5Manager/). It can keep multiple game folders, install or update the same OptiScaler package in batches, preserve per-game `OptiScaler.ini`, and restore the last managed backup. This manager is an experimental companion to this fork, not an official OptiScaler application.
 
+## DLSS 5 Manager
+
+The Windows x64 manager is built as a self-contained single-file application. It accepts a local OptiScaler ZIP or extracted package directory and can also query the configured GitHub Release API. Each game entry stores its executable path, installation directory and proxy DLL name. Before an update, the manager backs up the files it will touch under `%LOCALAPPDATA%\DLSS5Manager\backups` and keeps an existing game-specific `OptiScaler.ini`.
+
+Build a lightweight manager package with:
+
+```powershell
+.\DLSS5Manager\Build-DLSS5Manager.ps1
+```
+
+Add the current integration package for offline installation with `-IncludeOfflinePackage`. See [`DLSS5Manager/README.md`](DLSS5Manager/README.md) for the install flow and recovery behavior.
 
 ## Heokami versioning and integration ledger
 

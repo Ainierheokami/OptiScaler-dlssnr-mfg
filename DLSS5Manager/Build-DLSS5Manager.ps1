@@ -1,0 +1,57 @@
+param(
+    [ValidateSet('Debug', 'Release')]
+    [string]$Configuration = 'Release',
+    [string]$OutputRoot = 'artifacts',
+    [switch]$IncludeOfflinePackage
+)
+
+$ErrorActionPreference = 'Stop'
+$scriptDirectory = Split-Path -Parent $PSCommandPath
+$root = Split-Path -Parent $scriptDirectory
+$project = Join-Path $root 'DLSS5Manager\DLSS5Manager.csproj'
+$resource = Join-Path $root 'OptiScaler\resource.h'
+$versionLine = Get-Content -LiteralPath $resource | Where-Object { $_ -match 'HEOKAMI_VERSION_STR' } | Select-Object -First 1
+if ($versionLine -notmatch '"([^"]+)"') { throw "Unable to read HEOKAMI_VERSION_STR from $resource" }
+$version = $Matches[1]
+
+$publishRoot = Join-Path $root ('DLSS5Manager\bin\' + $Configuration + '\net8.0-windows\win-x64\publish')
+$stage = Join-Path $root ($OutputRoot + '\DLSS5Manager-' + $version)
+$archive = Join-Path $root ($OutputRoot + '\DLSS5Manager-' + $version + '.zip')
+
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+& dotnet publish $project -c $Configuration -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+if ($LASTEXITCODE -ne 0) { throw 'DLSS5Manager publish failed.' }
+
+Copy-Item -LiteralPath (Join-Path $publishRoot 'DLSS5Manager.exe') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.ps1') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.bat') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (Join-Path $stage 'README.md')
+
+$packageMode = 'download-or-local'
+if ($IncludeOfflinePackage) { $packageMode = 'offline' }
+$sourceConfig = [ordered]@{
+    managerVersion = '1.0.0'
+    integration = $version
+    defaultGitHubApi = 'https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest'
+    packageMode = $packageMode
+} | ConvertTo-Json
+$sourceConfig | Set-Content -LiteralPath (Join-Path $stage 'manager.json') -Encoding UTF8
+
+if ($IncludeOfflinePackage) {
+    $packageSource = Join-Path $root ('release\' + $version)
+    if (-not (Test-Path -LiteralPath (Join-Path $packageSource 'OptiScaler.dll'))) {
+        throw "Offline package not found: $packageSource"
+    }
+    $packagesDirectory = Join-Path $stage 'packages'
+    New-Item -ItemType Directory -Force -Path $packagesDirectory | Out-Null
+    Copy-Item -LiteralPath $packageSource -Destination (Join-Path $packagesDirectory $version) -Recurse
+}
+
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'DLSS5Manager.exe')).Hash
+('DLSS5Manager.exe SHA256: ' + $hash) | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding UTF8
+if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
+Write-Host ('Created: ' + $archive)
+Write-Host ('Stage: ' + $stage)
