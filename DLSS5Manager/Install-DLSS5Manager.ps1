@@ -7,6 +7,9 @@ $sourceRoot = Split-Path -Parent $PSCommandPath
 $installRoot = Join-Path $env:LOCALAPPDATA "DLSS5Manager"
 New-Item -ItemType Directory -Force -Path $installRoot | Out-Null
 Copy-Item -LiteralPath (Join-Path $sourceRoot "DLSS5Manager.exe") -Destination (Join-Path $installRoot "DLSS5Manager.exe") -Force
+if (Test-Path (Join-Path $sourceRoot "web")) {
+    Copy-Item -LiteralPath (Join-Path $sourceRoot "web") -Destination $installRoot -Recurse -Force
+}
 if (Test-Path (Join-Path $sourceRoot "manager.json")) {
     Copy-Item -LiteralPath (Join-Path $sourceRoot "manager.json") -Destination (Join-Path $installRoot "manager.json") -Force
 }

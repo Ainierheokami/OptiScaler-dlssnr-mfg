@@ -1,6 +1,6 @@
 # DLSS 5 Manager
 
-这是一个 Windows x64 桌面管理器，用来集中维护多个游戏的 OptiScaler / DLSS 5 Neural Rendering 安装。
+这是一个 Windows x64 桌面管理器，用来集中维护多个游戏的 OptiScaler / DLSS 5 Neural Rendering 安装。界面使用 Element Plus 构建，并通过 Microsoft Edge WebView2 在桌面窗口中运行。
 
 ## 功能
 
@@ -31,6 +31,8 @@
 如果 Release 没有 ZIP 资源，请使用本地 ZIP/目录。默认 Release 版本以当前集成版本为准，后续会随管理器包更新。
 
 ## 构建
+
+构建界面需要 Node.js/npm。首次构建会在 `DLSS5Manager\WebUi` 下安装前端依赖，之后由构建脚本自动生成 Element Plus 静态资源；发布包会把这些资源放到管理器旁边的 `web` 目录。运行管理器的电脑需要可用的 Microsoft Edge WebView2 Runtime。
 
 在仓库根目录执行：
 

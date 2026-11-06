@@ -9,7 +9,22 @@ $ErrorActionPreference = 'Stop'
 $scriptDirectory = Split-Path -Parent $PSCommandPath
 $root = Split-Path -Parent $scriptDirectory
 $project = Join-Path $root 'DLSS5Manager\DLSS5Manager.csproj'
+$webRoot = Join-Path $root 'DLSS5Manager\WebUi'
 $resource = Join-Path $root 'OptiScaler\resource.h'
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw 'npm is required to build the Element Plus interface.' }
+Push-Location $webRoot
+try {
+    if (-not (Test-Path -LiteralPath (Join-Path $webRoot 'node_modules'))) {
+        & npm ci
+        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+    }
+    & npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Element Plus interface build failed.' }
+}
+finally {
+    Pop-Location
+}
+
 $versionLine = Get-Content -LiteralPath $resource | Where-Object { $_ -match 'HEOKAMI_VERSION_STR' } | Select-Object -First 1
 if ($versionLine -notmatch '"([^"]+)"') { throw "Unable to read HEOKAMI_VERSION_STR from $resource" }
 $version = $Matches[1]
@@ -25,6 +40,11 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'DLSS5Manager publish failed.' }
 
 Copy-Item -LiteralPath (Join-Path $publishRoot 'DLSS5Manager.exe') -Destination $stage
+$webPublishRoot = Join-Path $publishRoot 'web'
+if (-not (Test-Path -LiteralPath (Join-Path $webPublishRoot 'index.html'))) {
+    throw 'Published Element Plus interface was not found.'
+}
+Copy-Item -LiteralPath $webPublishRoot -Destination (Join-Path $stage 'web') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.ps1') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.bat') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (Join-Path $stage 'README.md')
