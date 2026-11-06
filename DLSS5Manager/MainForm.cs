@@ -61,6 +61,8 @@ public sealed class MainForm : Form
     {
         Text = "DLSS 5 Manager · OptiScaler 多游戏管理器";
         StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
         MinimumSize = new Size(1080, 700);
         ClientSize = new Size(1240, 820);
         BackColor = Canvas;
@@ -86,47 +88,84 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             Height = 152,
             BackColor = Surface,
-            Padding = new Padding(26, 19, 26, 15)
+            Padding = new Padding(26, 16, 26, 15)
         };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var top = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
+
+        var intro = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        intro.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        intro.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var title = new Label
         {
-            AutoSize = true,
+            Dock = DockStyle.Fill,
             Text = "DLSS 5 Manager",
             Font = new Font("Segoe UI Semibold", 23F),
             ForeColor = TextPrimary,
-            Location = new Point(26, 15)
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true
         };
-        header.Controls.Add(title);
+        intro.Controls.Add(title, 0, 0);
 
         var subtitle = new Label
         {
-            AutoSize = true,
+            Dock = DockStyle.Fill,
             Text = "用一个界面管理多个游戏的 OptiScaler 安装、更新与回滚",
             ForeColor = TextSecondary,
-            Location = new Point(29, 54)
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true
         };
-        header.Controls.Add(subtitle);
+        intro.Controls.Add(subtitle, 0, 1);
 
         var badge = new Label
         {
-            AutoSize = false,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(14, 5, 0, 5),
             Text = "heokami-050  ·  Windows x64",
             TextAlign = ContentAlignment.MiddleCenter,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Size = new Size(205, 30),
-            Location = new Point(header.ClientSize.Width - 231, 24),
             BackColor = AccentSoft,
             ForeColor = Color.FromArgb(190, 220, 255),
-            Font = new Font("Segoe UI Semibold", 9F)
+            Font = new Font("Segoe UI Semibold", 9F),
+            AutoEllipsis = true
         };
-        header.Controls.Add(badge);
-        header.Resize += (_, _) => badge.Left = header.ClientSize.Width - badge.Width - 26;
+        top.Controls.Add(intro, 0, 0);
+        top.Controls.Add(badge, 1, 0);
+        layout.Controls.Add(top, 0, 0);
 
         var steps = new TableLayoutPanel
         {
-            Dock = DockStyle.Bottom,
-            Height = 55,
+            Dock = DockStyle.Fill,
             ColumnCount = 3,
             RowCount = 1,
             BackColor = Color.Transparent,
@@ -139,10 +178,13 @@ public sealed class MainForm : Form
         _stepPackage = CreateStepCard("1", "选择更新包", "选择本地 ZIP，或下载最新版本");
         _stepGame = CreateStepCard("2", "添加游戏", "选择游戏实际加载的 EXE");
         _stepAction = CreateStepCard("3", "安装或更新", "先备份，再复制文件到游戏目录");
+        _stepAction.Margin = Padding.Empty;
         steps.Controls.Add(_stepPackage, 0, 0);
         steps.Controls.Add(_stepGame, 1, 0);
         steps.Controls.Add(_stepAction, 2, 0);
-        header.Controls.Add(steps);
+        layout.Controls.Add(steps, 0, 1);
+
+        header.Controls.Add(layout);
         return header;
     }
 
@@ -155,22 +197,23 @@ public sealed class MainForm : Form
             Padding = new Padding(22, 20, 22, 15)
         };
 
-        var split = new SplitContainer
+        var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Orientation = Orientation.Vertical,
-            SplitterDistance = 304,
-            FixedPanel = FixedPanel.Panel1,
-            IsSplitterFixed = false,
-            BorderStyle = BorderStyle.None,
-            BackColor = Canvas
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        body.Controls.Add(split);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28F));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 72F));
 
-        split.Panel1.Padding = new Padding(0, 0, 14, 0);
-        split.Panel2.Padding = new Padding(0, 0, 0, 0);
-        split.Panel1.Controls.Add(BuildGamesCard());
-        split.Panel2.Controls.Add(BuildDetailsArea());
+        var games = BuildGamesCard();
+        games.Margin = new Padding(0, 0, 14, 0);
+        layout.Controls.Add(games, 0, 0);
+        layout.Controls.Add(BuildDetailsArea(), 1, 0);
+        body.Controls.Add(layout);
         return body;
     }
 
@@ -179,11 +222,25 @@ public sealed class MainForm : Form
         var card = CreateCard();
         card.Dock = DockStyle.Fill;
 
-        var title = CreateSectionTitle("我的游戏", "添加后可批量更新多个游戏");
-        card.Controls.Add(title);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+
+        var title = CreateSectionTitle("我的游戏", "管理多个游戏");
+        layout.Controls.Add(title, 0, 0);
 
         _gamesList.Dock = DockStyle.Fill;
-        _gamesList.Margin = new Padding(0, 14, 0, 10);
+        _gamesList.Margin = new Padding(0, 8, 0, 8);
         _gamesList.BorderStyle = BorderStyle.FixedSingle;
         _gamesList.BackColor = Color.FromArgb(18, 28, 48);
         _gamesList.ForeColor = TextPrimary;
@@ -196,32 +253,40 @@ public sealed class MainForm : Form
             UpdateSelectedGameDetails();
             UpdateGuidance();
         };
-        card.Controls.Add(_gamesList);
+        layout.Controls.Add(_gamesList, 0, 1);
 
-        var buttons = new FlowLayoutPanel
+        var buttons = new TableLayoutPanel
         {
-            Dock = DockStyle.Bottom,
-            Height = 39,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
+        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         var add = CreateButton("+ 添加游戏", AddGame_Click, 116, 32, primary: true);
-        buttons.Controls.Add(add);
-        buttons.Controls.Add(_removeButton);
-        card.Controls.Add(buttons);
+        add.Dock = DockStyle.Fill;
+        add.Margin = new Padding(0, 0, 6, 0);
+        _removeButton.Dock = DockStyle.Fill;
+        _removeButton.Margin = Padding.Empty;
+        buttons.Controls.Add(add, 0, 0);
+        buttons.Controls.Add(_removeButton, 1, 0);
+        layout.Controls.Add(buttons, 0, 2);
 
         var hint = new Label
         {
-            Dock = DockStyle.Bottom,
-            Height = 28,
+            Dock = DockStyle.Fill,
             Text = "双击游戏可打开目录",
             ForeColor = TextSecondary,
-            TextAlign = ContentAlignment.MiddleLeft
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true
         };
+        layout.Controls.Add(hint, 0, 3);
         _gamesList.DoubleClick += (_, _) => OpenFolder_Click(this, EventArgs.Empty);
-        card.Controls.Add(hint);
+
+        card.Controls.Add(layout);
         return card;
     }
 
@@ -236,8 +301,8 @@ public sealed class MainForm : Form
             Padding = Padding.Empty,
             Margin = Padding.Empty
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 154));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.Controls.Add(BuildPackageCard(), 0, 0);
@@ -251,35 +316,80 @@ public sealed class MainForm : Form
     {
         var card = CreateCard();
         card.Dock = DockStyle.Fill;
+        card.Padding = new Padding(18, 10, 18, 10);
 
-        var title = CreateSectionTitle("更新包", "所有更新都会使用这里选中的版本");
-        card.Controls.Add(title);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(CreateSectionTitle("更新包", "所有更新都会使用这里选中的版本"), 0, 0);
 
-        _packageLabel.AutoSize = false;
-        _packageLabel.Location = new Point(18, 54);
-        _packageLabel.Size = new Size(530, 24);
+        var content = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 226F));
+
+        var info = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 1, 12, 0),
+            Padding = Padding.Empty
+        };
+        info.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        info.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _packageLabel.Dock = DockStyle.Fill;
         _packageLabel.ForeColor = TextPrimary;
         _packageLabel.Font = new Font("Segoe UI Semibold", 10.5F);
-        card.Controls.Add(_packageLabel);
-
-        _packageSource.AutoSize = false;
-        _packageSource.Location = new Point(18, 78);
-        _packageSource.Size = new Size(560, 23);
+        _packageLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _packageLabel.AutoEllipsis = true;
+        info.Controls.Add(_packageLabel, 0, 0);
+        _packageSource.Dock = DockStyle.Fill;
         _packageSource.ForeColor = TextSecondary;
+        _packageSource.TextAlign = ContentAlignment.MiddleLeft;
         _packageSource.AutoEllipsis = true;
-        card.Controls.Add(_packageSource);
+        info.Controls.Add(_packageSource, 0, 1);
+        content.Controls.Add(info, 0, 0);
 
-        var buttons = new FlowLayoutPanel
+        var buttons = new TableLayoutPanel
         {
-            Dock = DockStyle.Right,
-            Width = 245,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Padding = new Padding(0, 16, 4, 0)
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 0),
+            Padding = Padding.Empty
         };
-        buttons.Controls.Add(CreateButton("选择本地包", SelectPackage_Click, 220, 34, primary: true));
-        buttons.Controls.Add(CreateButton("下载最新 Release", DownloadLatest_Click, 220, 32));
-        card.Controls.Add(buttons);
+        buttons.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        var choose = CreateButton("选择本地包", SelectPackage_Click, 220, 28, primary: true);
+        choose.Dock = DockStyle.Fill;
+        choose.Margin = new Padding(0, 0, 0, 4);
+        var download = CreateButton("下载最新 Release", DownloadLatest_Click, 220, 28);
+        download.Dock = DockStyle.Fill;
+        download.Margin = Padding.Empty;
+        buttons.Controls.Add(choose, 0, 0);
+        buttons.Controls.Add(download, 0, 1);
+        content.Controls.Add(buttons, 1, 0);
+
+        layout.Controls.Add(content, 0, 1);
+        card.Controls.Add(layout);
         return card;
     }
 
@@ -288,49 +398,101 @@ public sealed class MainForm : Form
         var card = CreateCard();
         card.Dock = DockStyle.Fill;
 
-        var title = CreateSectionTitle("当前游戏", "先在左侧选择一个游戏");
-        card.Controls.Add(title);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(CreateSectionTitle("当前游戏", "先在左侧选择一个游戏"), 0, 0);
 
-        _selectedTitle.AutoSize = false;
-        _selectedTitle.Location = new Point(18, 51);
-        _selectedTitle.Size = new Size(470, 28);
+        var content = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 226F));
+
+        var info = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 12, 0),
+            Padding = Padding.Empty
+        };
+        info.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        info.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+        info.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _selectedTitle.Dock = DockStyle.Fill;
         _selectedTitle.Font = new Font("Segoe UI Semibold", 14F);
         _selectedTitle.ForeColor = TextPrimary;
+        _selectedTitle.TextAlign = ContentAlignment.MiddleLeft;
         _selectedTitle.AutoEllipsis = true;
-        card.Controls.Add(_selectedTitle);
-
-        _selectedPath.AutoSize = false;
-        _selectedPath.Location = new Point(18, 81);
-        _selectedPath.Size = new Size(620, 23);
+        info.Controls.Add(_selectedTitle, 0, 0);
+        _selectedPath.Dock = DockStyle.Fill;
         _selectedPath.ForeColor = TextSecondary;
+        _selectedPath.TextAlign = ContentAlignment.MiddleLeft;
         _selectedPath.AutoEllipsis = true;
-        card.Controls.Add(_selectedPath);
+        info.Controls.Add(_selectedPath, 0, 1);
 
-        var detailRow = new FlowLayoutPanel
+        var detailRow = new TableLayoutPanel
         {
-            Location = new Point(18, 112),
-            Size = new Size(650, 37),
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Padding = Padding.Empty,
-            Margin = Padding.Empty
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 5, 0, 0),
+            Padding = Padding.Empty
         };
-        detailRow.Controls.Add(CreateDetailPill("已安装版本", _selectedVersion));
-        detailRow.Controls.Add(CreateDetailPill("代理 DLL", _selectedProxy));
-        detailRow.Controls.Add(CreateStatusPill(_selectedStatus));
-        card.Controls.Add(detailRow);
+        detailRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+        detailRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+        detailRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34F));
+        var versionPill = CreateDetailPill("已安装版本", _selectedVersion);
+        versionPill.Dock = DockStyle.Fill;
+        var proxyPill = CreateDetailPill("代理 DLL", _selectedProxy);
+        proxyPill.Dock = DockStyle.Fill;
+        var statusPill = CreateStatusPill(_selectedStatus);
+        statusPill.Dock = DockStyle.Fill;
+        detailRow.Controls.Add(versionPill, 0, 0);
+        detailRow.Controls.Add(proxyPill, 1, 0);
+        detailRow.Controls.Add(statusPill, 2, 0);
+        info.Controls.Add(detailRow, 0, 2);
+        content.Controls.Add(info, 0, 0);
 
-        var buttons = new FlowLayoutPanel
+        var buttons = new TableLayoutPanel
         {
-            Dock = DockStyle.Right,
-            Width = 270,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Padding = new Padding(0, 15, 4, 0)
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        buttons.Controls.Add(_proxyButton);
-        buttons.Controls.Add(_openButton);
-        card.Controls.Add(buttons);
+        buttons.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _proxyButton.Dock = DockStyle.Fill;
+        _proxyButton.Margin = new Padding(0, 0, 0, 6);
+        _openButton.Dock = DockStyle.Fill;
+        _openButton.Margin = Padding.Empty;
+        buttons.Controls.Add(_proxyButton, 0, 0);
+        buttons.Controls.Add(_openButton, 0, 1);
+        content.Controls.Add(buttons, 1, 0);
+
+        layout.Controls.Add(content, 0, 1);
+        card.Controls.Add(layout);
         return card;
     }
 
@@ -339,41 +501,73 @@ public sealed class MainForm : Form
         var card = CreateCard();
         card.Dock = DockStyle.Fill;
 
-        var title = CreateSectionTitle("开始操作", "管理器会自动备份被替换的文件");
-        card.Controls.Add(title);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(CreateSectionTitle("开始操作", "管理器会自动备份被替换的文件"), 0, 0);
 
-        _installButton.Location = new Point(18, 54);
-        _installButton.Margin = Padding.Empty;
-        card.Controls.Add(_installButton);
-
+        var primary = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        primary.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210F));
+        primary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        _installButton.Dock = DockStyle.Fill;
+        _installButton.Margin = new Padding(0, 0, 0, 4);
+        primary.Controls.Add(_installButton, 0, 0);
         var primaryHint = new Label
         {
-            AutoSize = false,
-            Location = new Point(238, 59),
-            Size = new Size(360, 38),
+            Dock = DockStyle.Fill,
+            Margin = new Padding(12, 0, 0, 4),
             Text = "安装或更新当前游戏\n已有 OptiScaler.ini 会保留",
-            ForeColor = TextSecondary
+            ForeColor = TextSecondary,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true
         };
-        card.Controls.Add(primaryHint);
+        primary.Controls.Add(primaryHint, 1, 0);
+        layout.Controls.Add(primary, 0, 1);
 
-        var secondary = new FlowLayoutPanel
+        var secondary = new TableLayoutPanel
         {
-            Location = new Point(18, 108),
-            Size = new Size(650, 40),
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Padding = Padding.Empty,
-            Margin = Padding.Empty
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        secondary.Controls.Add(_installAllButton);
-        secondary.Controls.Add(_restoreButton);
-        card.Controls.Add(secondary);
+        secondary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        secondary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        _installAllButton.Dock = DockStyle.Fill;
+        _installAllButton.Margin = new Padding(0, 0, 6, 0);
+        _restoreButton.Dock = DockStyle.Fill;
+        _restoreButton.Margin = Padding.Empty;
+        secondary.Controls.Add(_installAllButton, 0, 0);
+        secondary.Controls.Add(_restoreButton, 1, 0);
+        layout.Controls.Add(secondary, 0, 2);
 
-        _hintLabel.AutoSize = false;
-        _hintLabel.Location = new Point(18, 151);
-        _hintLabel.Size = new Size(680, 22);
+        _hintLabel.Dock = DockStyle.Fill;
         _hintLabel.ForeColor = Color.FromArgb(181, 204, 233);
-        card.Controls.Add(_hintLabel);
+        _hintLabel.TextAlign = ContentAlignment.MiddleLeft;
+        _hintLabel.AutoEllipsis = true;
+        layout.Controls.Add(_hintLabel, 0, 3);
+
+        card.Controls.Add(layout);
         return card;
     }
 
@@ -382,23 +576,47 @@ public sealed class MainForm : Form
         var card = CreateCard();
         card.Dock = DockStyle.Fill;
 
-        var title = CreateSectionTitle("最近操作", "出现问题时可以把这里的内容复制给我");
-        card.Controls.Add(title);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var header = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
+        header.Controls.Add(CreateSectionTitle("最近操作", "出现问题时可以把这里的内容复制给我"), 0, 0);
         var clear = CreateButton("清空", (_, _) => _logBox.Clear(), 68, 28);
-        clear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        clear.Location = new Point(0, 17);
-        card.Controls.Add(clear);
-        card.Resize += (_, _) => clear.Left = card.ClientSize.Width - clear.Width - 16;
+        clear.Dock = DockStyle.Fill;
+        clear.Margin = new Padding(0, 0, 0, 2);
+        header.Controls.Add(clear, 1, 0);
+        layout.Controls.Add(header, 0, 0);
 
         _logBox.ReadOnly = true;
         _logBox.Dock = DockStyle.Fill;
-        _logBox.Margin = new Padding(0, 12, 0, 0);
+        _logBox.Margin = new Padding(0, 8, 0, 0);
         _logBox.BackColor = Color.FromArgb(12, 20, 36);
         _logBox.ForeColor = Color.FromArgb(194, 211, 235);
         _logBox.BorderStyle = BorderStyle.FixedSingle;
         _logBox.Font = new Font("Consolas", 9F);
         _logBox.DetectUrls = false;
-        card.Controls.Add(_logBox);
+        layout.Controls.Add(_logBox, 0, 1);
+
+        card.Controls.Add(layout);
         return card;
     }
 
@@ -425,7 +643,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 8, 0),
-            Padding = new Padding(13, 7, 10, 5),
+            Padding = new Padding(13, 5, 10, 4),
             BackColor = SurfaceRaised,
             BorderColor = Border
         };
@@ -454,39 +672,37 @@ public sealed class MainForm : Form
 
     private Label CreateSectionTitle(string title, string description)
     {
-        var label = new Label
+        return new Label
         {
-            Dock = DockStyle.Top,
-            Height = 34,
+            Dock = DockStyle.Fill,
             Text = $"{title}  ·  {description}",
             ForeColor = TextPrimary,
             Font = new Font("Segoe UI Semibold", 11F),
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
             Padding = new Padding(0, 1, 0, 0)
         };
-        return label;
     }
 
     private Panel CreateDetailPill(string name, Label value)
     {
         var panel = new Panel
         {
-            Width = 148,
             Height = 32,
             Margin = new Padding(0, 0, 8, 0),
+            Padding = new Padding(8, 2, 8, 2),
             BackColor = SurfaceSoft
         };
         var caption = new Label
         {
-            AutoSize = false,
-            Location = new Point(8, 2),
-            Size = new Size(132, 13),
+            Dock = DockStyle.Top,
+            Height = 13,
             Text = name,
             ForeColor = TextSecondary,
-            Font = new Font("Segoe UI", 7.5F)
+            Font = new Font("Segoe UI", 7.5F),
+            AutoEllipsis = true
         };
-        value.AutoSize = false;
-        value.Location = new Point(8, 14);
-        value.Size = new Size(132, 16);
+        value.Dock = DockStyle.Fill;
         value.ForeColor = TextPrimary;
         value.Font = new Font("Segoe UI Semibold", 8.5F);
         value.AutoEllipsis = true;
@@ -499,15 +715,16 @@ public sealed class MainForm : Form
     {
         var panel = new Panel
         {
-            Width = 128,
             Height = 32,
-            Margin = new Padding(0),
+            Margin = Padding.Empty,
+            Padding = new Padding(5, 2, 5, 2),
             BackColor = AccentSoft
         };
         value.Dock = DockStyle.Fill;
         value.TextAlign = ContentAlignment.MiddleCenter;
         value.ForeColor = Color.FromArgb(201, 226, 255);
         value.Font = new Font("Segoe UI Semibold", 8.5F);
+        value.AutoEllipsis = true;
         panel.Controls.Add(value);
         return panel;
     }
@@ -524,7 +741,9 @@ public sealed class MainForm : Form
             ForeColor = Color.White,
             Margin = new Padding(0, 0, 8, 6),
             Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = false
+            UseVisualStyleBackColor = false,
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleCenter
         };
         button.FlatAppearance.BorderColor = primary ? AccentHover : Border;
         button.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Color.FromArgb(48, 66, 99);
