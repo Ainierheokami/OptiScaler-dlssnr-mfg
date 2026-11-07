@@ -21,6 +21,7 @@ public sealed class MainForm : Form
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
     private const int ResizeBorder = 8;
+    private const int WsThickFrame = 0x00040000;
     private const string WebHostName = "dlss5.local";
 
     [DllImport("user32.dll")]
@@ -40,6 +41,7 @@ public sealed class MainForm : Form
     private readonly List<string> _logs = [];
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private readonly WebView2 _webView = new();
+    private readonly List<ResizeGrip> _resizeGrips = [];
     private PackageInfo? _package;
     private string? _selectedGameId;
     private bool _busy;
@@ -71,6 +73,65 @@ public sealed class MainForm : Form
         _webView.Dock = DockStyle.Fill;
         _webView.DefaultBackgroundColor = BackColor;
         Controls.Add(_webView);
+        CreateResizeGrips();
+        Resize += (_, _) => LayoutResizeGrips();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.Style |= WsThickFrame;
+            return parameters;
+        }
+    }
+
+    private void CreateResizeGrips()
+    {
+        AddResizeGrip(HtTop, Cursors.SizeNS);
+        AddResizeGrip(HtBottom, Cursors.SizeNS);
+        AddResizeGrip(HtLeft, Cursors.SizeWE);
+        AddResizeGrip(HtRight, Cursors.SizeWE);
+        AddResizeGrip(HtTopLeft, Cursors.SizeNWSE);
+        AddResizeGrip(HtTopRight, Cursors.SizeNESW);
+        AddResizeGrip(HtBottomLeft, Cursors.SizeNESW);
+        AddResizeGrip(HtBottomRight, Cursors.SizeNWSE);
+        LayoutResizeGrips();
+    }
+
+    private void AddResizeGrip(int hitTest, Cursor cursor)
+    {
+        var grip = new ResizeGrip(hitTest, cursor);
+        _resizeGrips.Add(grip);
+        Controls.Add(grip);
+        grip.BringToFront();
+    }
+
+    private void LayoutResizeGrips()
+    {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
+            return;
+
+        var width = ClientSize.Width;
+        var height = ClientSize.Height;
+        var size = ResizeBorder;
+
+        foreach (var grip in _resizeGrips)
+        {
+            grip.Bounds = grip.HitTest switch
+            {
+                HtTop => new Rectangle(size, 0, Math.Max(0, width - size * 2), size),
+                HtBottom => new Rectangle(size, Math.Max(0, height - size), Math.Max(0, width - size * 2), size),
+                HtLeft => new Rectangle(0, size, size, Math.Max(0, height - size * 2)),
+                HtRight => new Rectangle(Math.Max(0, width - size), size, size, Math.Max(0, height - size * 2)),
+                HtTopLeft => new Rectangle(0, 0, size, size),
+                HtTopRight => new Rectangle(Math.Max(0, width - size), 0, size, size),
+                HtBottomLeft => new Rectangle(0, Math.Max(0, height - size), size, size),
+                HtBottomRight => new Rectangle(Math.Max(0, width - size), Math.Max(0, height - size), size, size),
+                _ => Rectangle.Empty
+            };
+        }
     }
 
     private async Task InitializeWebViewAsync()
@@ -683,6 +744,15 @@ public sealed class MainForm : Form
         SendMessage(Handle, WmNcLButtonDown, (nint)HtCaption, 0);
     }
 
+    private void BeginWindowResize(int hitTest)
+    {
+        if (WindowState == FormWindowState.Maximized)
+            return;
+
+        ReleaseCapture();
+        SendMessage(Handle, WmNcLButtonDown, (nint)hitTest, 0);
+    }
+
     protected override void WndProc(ref Message message)
     {
         if (message.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
@@ -709,5 +779,26 @@ public sealed class MainForm : Form
         }
 
         base.WndProc(ref message);
+    }
+
+    private sealed class ResizeGrip : Panel
+    {
+        public ResizeGrip(int hitTest, Cursor cursor)
+        {
+            HitTest = hitTest;
+            Cursor = cursor;
+            BackColor = Color.Transparent;
+            TabStop = false;
+            SetStyle(ControlStyles.Selectable, false);
+        }
+
+        public int HitTest { get; }
+
+        protected override void OnMouseDown(MouseEventArgs eventArgs)
+        {
+            base.OnMouseDown(eventArgs);
+            if (eventArgs.Button == MouseButtons.Left && Parent is MainForm form)
+                form.BeginWindowResize(HitTest);
+        }
     }
 }
