@@ -11,6 +11,9 @@ import {
   Download,
   FolderOpened,
   InfoFilled,
+  Close,
+  FullScreen,
+  Minus,
   Plus,
   Refresh,
   RefreshLeft,
@@ -90,6 +93,18 @@ function chooseGame(id) {
   send('selectGame', { gameId: id })
 }
 
+function windowAction(action) {
+  send('windowControl', { action })
+}
+
+function beginWindowDrag(event) {
+  if (event.button === 0) send('windowDrag')
+}
+
+function toggleWindowSize() {
+  windowAction('maximize')
+}
+
 function openProxyDialog() {
   if (!selectedGame.value) return
   proxyDraft.value = selectedGame.value.proxyName || 'dxgi.dll'
@@ -160,6 +175,25 @@ onUnmounted(() => {
 <template>
   <el-config-provider namespace="el">
     <div class="app-shell" :class="{ 'is-busy': state.busy }">
+      <header class="window-chrome" @pointerdown="beginWindowDrag" @dblclick="toggleWindowSize">
+        <div class="window-title">
+          <span class="window-title-mark"><el-icon><Box /></el-icon></span>
+          <strong>DLSS 5 Manager</strong>
+          <span>OptiScaler 多游戏管理器</span>
+        </div>
+        <div class="window-actions">
+          <button class="window-action" type="button" aria-label="最小化" title="最小化" @pointerdown.stop @click.stop="windowAction('minimize')">
+            <el-icon><Minus /></el-icon>
+          </button>
+          <button class="window-action" type="button" aria-label="最大化" title="最大化 / 还原" @pointerdown.stop @click.stop="toggleWindowSize">
+            <el-icon><FullScreen /></el-icon>
+          </button>
+          <button class="window-action is-close" type="button" aria-label="关闭" title="关闭" @pointerdown.stop @click.stop="windowAction('close')">
+            <el-icon><Close /></el-icon>
+          </button>
+        </div>
+      </header>
+
       <aside class="sidebar">
         <div class="brand-lockup">
           <div class="brand-mark"><el-icon><Box /></el-icon></div>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -7,6 +8,27 @@ namespace DLSS5Manager;
 
 public sealed class MainForm : Form
 {
+    private const int WmNcHitTest = 0x0084;
+    private const int WmNcLButtonDown = 0x00A1;
+    private const int HtClient = 1;
+    private const int HtCaption = 2;
+    private const int HtLeft = 10;
+    private const int HtRight = 11;
+    private const int HtTop = 12;
+    private const int HtTopLeft = 13;
+    private const int HtTopRight = 14;
+    private const int HtBottom = 15;
+    private const int HtBottomLeft = 16;
+    private const int HtBottomRight = 17;
+    private const int ResizeBorder = 8;
+    private const string WebHostName = "dlss5.local";
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hWnd, int message, nint wParam, nint lParam);
+
     private static readonly string[] ProxyNames =
     [
         "dxgi.dll", "winmm.dll", "version.dll", "d3d12.dll", "dbghelp.dll",
@@ -41,9 +63,10 @@ public sealed class MainForm : Form
         MinimumSize = new Size(900, 640);
         ClientSize = new Size(1280, 840);
         BackColor = Color.FromArgb(11, 16, 32);
-        FormBorderStyle = FormBorderStyle.Sizable;
+        FormBorderStyle = FormBorderStyle.None;
         MaximizeBox = true;
         MinimizeBox = true;
+        ResizeRedraw = true;
 
         _webView.Dock = DockStyle.Fill;
         _webView.DefaultBackgroundColor = BackColor;
@@ -67,9 +90,13 @@ public sealed class MainForm : Form
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
+            core.SetVirtualHostNameToFolderMapping(
+                WebHostName,
+                webRoot,
+                CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += WebView_WebMessageReceived;
             core.NavigationCompleted += WebView_NavigationCompleted;
-            core.Navigate(new Uri(Path.Combine(webRoot, "index.html")).AbsoluteUri);
+            core.Navigate($"https://{WebHostName}/index.html");
         }
         catch (Exception ex)
         {
@@ -148,6 +175,12 @@ public sealed class MainForm : Form
                 case "clearLog":
                     _logs.Clear();
                     PushState();
+                    break;
+                case "windowControl":
+                    HandleWindowControl(ReadString(root, "action"));
+                    break;
+                case "windowDrag":
+                    BeginWindowDrag();
                     break;
             }
         }
@@ -621,5 +654,60 @@ public sealed class MainForm : Form
         return root.TryGetProperty(propertyName, out var element) && element.ValueKind == JsonValueKind.String
             ? element.GetString()
             : null;
+    }
+
+    private void HandleWindowControl(string? action)
+    {
+        switch (action)
+        {
+            case "minimize":
+                WindowState = FormWindowState.Minimized;
+                break;
+            case "maximize":
+                WindowState = WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal
+                    : FormWindowState.Maximized;
+                break;
+            case "close":
+                Close();
+                break;
+        }
+    }
+
+    private void BeginWindowDrag()
+    {
+        if (WindowState == FormWindowState.Maximized)
+            return;
+
+        ReleaseCapture();
+        SendMessage(Handle, WmNcLButtonDown, (nint)HtCaption, 0);
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
+        {
+            var point = PointToClient(Cursor.Position);
+            var left = point.X <= ResizeBorder;
+            var right = point.X >= ClientSize.Width - ResizeBorder;
+            var top = point.Y <= ResizeBorder;
+            var bottom = point.Y >= ClientSize.Height - ResizeBorder;
+
+            message.Result = (left, right, top, bottom) switch
+            {
+                (true, false, true, false) => (nint)HtTopLeft,
+                (false, true, true, false) => (nint)HtTopRight,
+                (true, false, false, true) => (nint)HtBottomLeft,
+                (false, true, false, true) => (nint)HtBottomRight,
+                (false, false, true, false) => (nint)HtTop,
+                (false, false, false, true) => (nint)HtBottom,
+                (true, false, false, false) => (nint)HtLeft,
+                (false, true, false, false) => (nint)HtRight,
+                _ => (nint)HtClient
+            };
+            return;
+        }
+
+        base.WndProc(ref message);
     }
 }
