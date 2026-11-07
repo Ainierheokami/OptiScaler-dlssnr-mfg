@@ -9,6 +9,7 @@ namespace DLSS5Manager;
 public sealed class MainForm : Form
 {
     private const int WmNcHitTest = 0x0084;
+    private const int WmNcCalcSize = 0x0083;
     private const int WmNcLButtonDown = 0x00A1;
     private const int HtClient = 1;
     private const int HtCaption = 2;
@@ -22,6 +23,9 @@ public sealed class MainForm : Form
     private const int HtBottomRight = 17;
     private const int ResizeBorder = 8;
     private const int WsThickFrame = 0x00040000;
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaBorderColor = 34;
+    private const int DwmwaCaptionColor = 35;
     private const string WebHostName = "dlss5.local";
 
     [DllImport("user32.dll")]
@@ -29,6 +33,9 @@ public sealed class MainForm : Form
 
     [DllImport("user32.dll")]
     private static extern nint SendMessage(nint hWnd, int message, nint wParam, nint lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int valueSize);
 
     private static readonly string[] ProxyNames =
     [
@@ -75,6 +82,34 @@ public sealed class MainForm : Form
         Controls.Add(_webView);
         CreateResizeGrips();
         Resize += (_, _) => LayoutResizeGrips();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyWindowChrome();
+    }
+
+    private void ApplyWindowChrome()
+    {
+        try
+        {
+            var darkMode = 1;
+            var frameColor = ToColorRef(Color.FromArgb(11, 16, 32));
+
+            DwmSetWindowAttribute(Handle, DwmwaUseImmersiveDarkMode, ref darkMode, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref frameColor, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref frameColor, sizeof(int));
+        }
+        catch (DllNotFoundException)
+        {
+            // DWM is present on supported Windows versions; keep the window usable on older systems.
+        }
+    }
+
+    private static int ToColorRef(Color color)
+    {
+        return color.R | (color.G << 8) | (color.B << 16);
     }
 
     protected override CreateParams CreateParams
@@ -814,6 +849,13 @@ public sealed class MainForm : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == WmNcCalcSize)
+        {
+            // Keep the client area flush with the window while WS_THICKFRAME supplies resize hit testing.
+            message.Result = 0;
+            return;
+        }
+
         if (message.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
         {
             var point = PointToClient(Cursor.Position);
