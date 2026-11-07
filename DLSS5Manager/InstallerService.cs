@@ -10,36 +10,30 @@ public static class InstallerService
         WriteIndented = true
     };
 
-    private static readonly HashSet<string> AllowedProxyNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "dxgi.dll", "winmm.dll", "version.dll", "d3d12.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll", "nvapi64.dll", "nvngx.dll"
-    };
+    private static readonly string[] KnownProxyNames =
+    [
+        "dxgi.dll", "winmm.dll", "version.dll", "d3d12.dll", "dbghelp.dll",
+        "wininet.dll", "winhttp.dll", "nvapi64.dll", "nvngx.dll"
+    ];
+
+    private static readonly HashSet<string> AllowedProxyNames = new(KnownProxyNames, StringComparer.OrdinalIgnoreCase);
 
     public static string? DetectInstalledVersion(GameProfile profile)
+    {
+        var managedProxyName = DetectManagedProxyName(profile);
+        if (managedProxyName is null)
+            return null;
+
+        return ReadOptiScalerVersion(Path.Combine(profile.InstallDirectory, managedProxyName));
+    }
+
+    public static string? DetectManagedProxyName(GameProfile profile)
     {
         if (string.IsNullOrWhiteSpace(profile.InstallDirectory))
             return null;
 
-        var proxyPath = Path.Combine(profile.InstallDirectory, NormalizeProxyName(profile.ProxyName));
-        if (!File.Exists(proxyPath))
-            return null;
-
-        try
-        {
-            var info = FileVersionInfo.GetVersionInfo(proxyPath);
-            var original = info.OriginalFilename ?? string.Empty;
-            var product = info.ProductName ?? string.Empty;
-            if (!original.Equals("OptiScaler.dll", StringComparison.OrdinalIgnoreCase) &&
-                !product.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
-                !(info.ProductVersion ?? string.Empty).StartsWith("heokami-", StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            return info.ProductVersion?.Trim();
-        }
-        catch
-        {
-            return null;
-        }
+        return GetCandidateProxyNames(profile)
+            .FirstOrDefault(name => IsOptiScalerProxy(Path.Combine(profile.InstallDirectory, name)));
     }
 
     public static async Task<InstallationResult> InstallAsync(
@@ -52,6 +46,7 @@ public static class InstallerService
         ValidateProfile(profile);
         var gameDirectory = Path.GetFullPath(profile.InstallDirectory);
         var proxyName = NormalizeProxyName(profile.ProxyName);
+        var managedProxyNames = DetectManagedProxyNames(profile);
         if (!Directory.Exists(gameDirectory))
             throw new DirectoryNotFoundException($"游戏目录不存在：{gameDirectory}");
 
@@ -63,6 +58,9 @@ public static class InstallerService
         {
             proxyName
         };
+        foreach (var managedProxyName in managedProxyNames)
+            touched.Add(managedProxyName);
+
         foreach (var source in packageFiles)
         {
             var relative = Path.GetRelativePath(package.RootDirectory, source);
@@ -125,10 +123,22 @@ public static class InstallerService
             Directory.CreateDirectory(Path.GetDirectoryName(proxyPath)!);
             File.Copy(package.OptiScalerPath, proxyPath, true);
             copied++;
+
+            foreach (var staleProxyName in managedProxyNames.Where(name => !name.Equals(proxyName, StringComparison.OrdinalIgnoreCase)))
+            {
+                var staleProxyPath = Path.Combine(gameDirectory, staleProxyName);
+                if (!File.Exists(staleProxyPath))
+                    continue;
+
+                File.Delete(staleProxyPath);
+                progress?.Report($"已清理旧代理文件：{staleProxyName}");
+            }
+
             progress?.Report($"已安装 {package.DisplayName}，代理文件：{proxyName}");
             return new InstallationResult
             {
                 InstalledVersion = package.Version,
+                InstalledProxyName = proxyName,
                 BackupPath = backupDirectory,
                 FilesCopied = copied
             };
@@ -151,16 +161,53 @@ public static class InstallerService
     {
         return Task.Run(() =>
         {
-            if (string.IsNullOrWhiteSpace(profile.LastBackupPath))
-                throw new InvalidOperationException("这个游戏没有可恢复的备份。");
-            var manifestPath = AppStore.ManifestPath(profile.LastBackupPath);
-            if (!File.Exists(manifestPath))
-                throw new FileNotFoundException("找不到备份清单。", manifestPath);
-            var manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(manifestPath), JsonOptions)
-                ?? throw new InvalidOperationException("备份清单无效。");
-            progress?.Report("正在恢复安装前的文件...");
+            var manifest = LoadLatestManifest(profile);
+            progress?.Report("正在恢复最近一次安装前的文件...");
             RestoreManifest(manifest);
             progress?.Report("恢复完成。");
+        });
+    }
+
+    public static Task UninstallAsync(GameProfile profile, AppStore store, IProgress<string>? progress = null)
+    {
+        return Task.Run(() =>
+        {
+            var candidates = LoadBackupManifests(profile, store);
+            if (candidates.Count == 0)
+                throw new InvalidOperationException("没有找到由管理器创建的安装备份，无法安全卸载。");
+
+            var originalEntries = new Dictionary<string, BackupEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var candidate in candidates)
+            {
+                foreach (var entry in candidate.Manifest.Entries)
+                {
+                    if (!originalEntries.ContainsKey(entry.RelativePath))
+                        originalEntries.Add(entry.RelativePath, entry);
+                }
+            }
+
+            var firstManifest = candidates[0].Manifest;
+            var uninstallManifest = new BackupManifest
+            {
+                GameDirectory = firstManifest.GameDirectory,
+                Entries = originalEntries.Values.ToList()
+            };
+
+            progress?.Report($"正在卸载 OptiScaler，并恢复 {uninstallManifest.Entries.Count} 个文件...");
+            RestoreManifest(uninstallManifest);
+
+            var restoredPaths = new HashSet<string>(originalEntries.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var proxyName in DetectManagedProxyNames(profile))
+            {
+                if (restoredPaths.Contains(proxyName))
+                    continue;
+
+                var proxyPath = Path.Combine(profile.InstallDirectory, proxyName);
+                if (File.Exists(proxyPath) && IsOptiScalerProxy(proxyPath))
+                    File.Delete(proxyPath);
+            }
+
+            progress?.Report("卸载完成，游戏记录和管理器备份仍会保留。");
         });
     }
 
@@ -177,6 +224,103 @@ public static class InstallerService
         if (string.IsNullOrWhiteSpace(profile.InstallDirectory))
             throw new InvalidOperationException("请先为游戏选择安装目录。");
         NormalizeProxyName(profile.ProxyName);
+    }
+
+    private static IEnumerable<string> GetCandidateProxyNames(GameProfile profile)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var candidate in new[] { profile.ManagedProxyName, profile.ProxyName }.Concat(KnownProxyNames))
+        {
+            var name = Path.GetFileName(candidate ?? string.Empty);
+            if (AllowedProxyNames.Contains(name) && seen.Add(name))
+                yield return name;
+        }
+    }
+
+    private static IReadOnlyList<string> DetectManagedProxyNames(GameProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.InstallDirectory))
+            return [];
+
+        return GetCandidateProxyNames(profile)
+            .Where(name => IsOptiScalerProxy(Path.Combine(profile.InstallDirectory, name)))
+            .ToArray();
+    }
+
+    private static string? ReadOptiScalerVersion(string path)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            var original = info.OriginalFilename ?? string.Empty;
+            var product = info.ProductName ?? string.Empty;
+            if (!original.Equals("OptiScaler.dll", StringComparison.OrdinalIgnoreCase) &&
+                !product.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
+                !(info.ProductVersion ?? string.Empty).StartsWith("heokami-", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            return info.ProductVersion?.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsOptiScalerProxy(string path) => ReadOptiScalerVersion(path) is not null;
+
+    private static BackupManifest LoadLatestManifest(GameProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.LastBackupPath))
+            throw new InvalidOperationException("这个游戏没有可恢复的备份。");
+
+        var manifestPath = AppStore.ManifestPath(profile.LastBackupPath);
+        if (!File.Exists(manifestPath))
+            throw new FileNotFoundException("找不到备份清单。", manifestPath);
+
+        return DeserializeManifest(manifestPath);
+    }
+
+    private static List<BackupCandidate> LoadBackupManifests(GameProfile profile, AppStore store)
+    {
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var backupRoot = Path.Combine(store.DataDirectory, "backups", profile.Id);
+        if (Directory.Exists(backupRoot))
+        {
+            foreach (var directory in Directory.EnumerateDirectories(backupRoot))
+                paths.Add(AppStore.ManifestPath(directory));
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile.LastBackupPath))
+            paths.Add(AppStore.ManifestPath(profile.LastBackupPath));
+
+        var candidates = new List<BackupCandidate>();
+        foreach (var manifestPath in paths.Where(File.Exists))
+        {
+            try
+            {
+                candidates.Add(new BackupCandidate(manifestPath, DeserializeManifest(manifestPath)));
+            }
+            catch
+            {
+                // Ignore an incomplete backup and continue with the valid manifests.
+            }
+        }
+
+        return candidates
+            .OrderBy(x => x.Manifest.CreatedAt)
+            .ThenBy(x => x.ManifestPath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static BackupManifest DeserializeManifest(string manifestPath)
+    {
+        return JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(manifestPath), JsonOptions)
+            ?? throw new InvalidOperationException("备份清单无效。");
     }
 
     private static void WriteManifest(string backupDirectory, BackupManifest manifest)
@@ -200,4 +344,6 @@ public static class InstallerService
             }
         }
     }
+
+    private sealed record BackupCandidate(string ManifestPath, BackupManifest Manifest);
 }

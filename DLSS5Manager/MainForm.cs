@@ -233,6 +233,9 @@ public sealed class MainForm : Form
                 case "restore":
                     await RestoreAsync(ReadString(root, "gameId"));
                     break;
+                case "uninstall":
+                    await UninstallAsync(ReadString(root, "gameId"));
+                    break;
                 case "clearLog":
                     _logs.Clear();
                     PushState();
@@ -542,6 +545,7 @@ public sealed class MainForm : Form
         var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
         var result = await InstallerService.InstallAsync(_package, profile, _store, progress);
         profile.InstalledVersion = result.InstalledVersion;
+        profile.ManagedProxyName = result.InstalledProxyName;
         profile.LastBackupPath = result.BackupPath;
         profile.LastUpdatedUtc = DateTimeOffset.UtcNow;
         AppendLog($"{profile.Name}：完成，共复制 {result.FilesCopied} 个文件。");
@@ -564,6 +568,7 @@ public sealed class MainForm : Form
             var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
             await InstallerService.RestoreAsync(profile, progress);
             profile.InstalledVersion = null;
+            profile.ManagedProxyName = null;
             profile.LastBackupPath = null;
             SaveSettings();
             RefreshGameList(profile.Id);
@@ -572,6 +577,41 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             ReportError("恢复失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task UninstallAsync(string? gameId)
+    {
+        var profile = FindProfile(gameId);
+        if (profile is null)
+            return;
+        if (string.IsNullOrWhiteSpace(profile.LastBackupPath) &&
+            string.IsNullOrWhiteSpace(profile.ManagedProxyName) &&
+            string.IsNullOrWhiteSpace(profile.InstalledVersion))
+        {
+            PostToast("info", "这个游戏没有由管理器安装的 OptiScaler。");
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
+            await InstallerService.UninstallAsync(profile, _store, progress);
+            profile.InstalledVersion = null;
+            profile.ManagedProxyName = null;
+            profile.LastBackupPath = null;
+            SaveSettings();
+            RefreshGameList(profile.Id);
+            PostToast("success", $"已卸载 {profile.Name} 的 OptiScaler。");
+        }
+        catch (Exception ex)
+        {
+            ReportError("卸载失败", ex);
         }
         finally
         {
@@ -591,8 +631,20 @@ public sealed class MainForm : Form
     private void RefreshGameList(string? keepSelectedId = null)
     {
         var selectedId = keepSelectedId ?? _selectedGameId;
+        var settingsChanged = false;
         foreach (var profile in _settings.Games)
+        {
+            var managedProxyName = InstallerService.DetectManagedProxyName(profile);
+            if (!string.Equals(profile.ManagedProxyName, managedProxyName, StringComparison.OrdinalIgnoreCase))
+            {
+                profile.ManagedProxyName = managedProxyName;
+                settingsChanged = true;
+            }
             profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
+        }
+
+        if (settingsChanged)
+            SaveSettings();
 
         if (selectedId is null || _settings.Games.All(x => !string.Equals(x.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
             selectedId = _settings.Games.FirstOrDefault()?.Id;
@@ -608,6 +660,11 @@ public sealed class MainForm : Form
         var hasValidGame = _settings.Games.Any(x => Directory.Exists(x.InstallDirectory));
         var canInstallCurrent = hasPackage && hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy;
         var canInstallAll = hasPackage && hasValidGame && !_busy;
+        var canUninstall = hasGame &&
+            (!string.IsNullOrWhiteSpace(profile?.LastBackupPath) ||
+             !string.IsNullOrWhiteSpace(profile?.ManagedProxyName) ||
+             !string.IsNullOrWhiteSpace(profile?.InstalledVersion)) &&
+            !_busy;
         var guidance = _busy
             ? "正在处理，请不要关闭管理器或启动相关游戏。"
             : !hasPackage
@@ -641,6 +698,7 @@ public sealed class MainForm : Form
                 restore = hasGame && !string.IsNullOrWhiteSpace(profile?.LastBackupPath) && !_busy,
                 proxy = hasGame && !_busy,
                 openFolder = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
+                uninstall = canUninstall,
                 remove = hasGame && !_busy
             }
         };
@@ -655,6 +713,7 @@ public sealed class MainForm : Form
             path = profile.DisplayPath,
             installedVersion = profile.InstalledVersion,
             proxyName = profile.ProxyName,
+            managedProxyName = profile.ManagedProxyName,
             hasBackup = !string.IsNullOrWhiteSpace(profile.LastBackupPath),
             lastUpdated = profile.LastUpdatedUtc
         };

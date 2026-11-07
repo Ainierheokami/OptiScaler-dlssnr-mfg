@@ -17,6 +17,7 @@ public sealed class GameProfile
     public string GameExePath { get; set; } = string.Empty;
     public string InstallDirectory { get; set; } = string.Empty;
     public string ProxyName { get; set; } = "dxgi.dll";
+    public string? ManagedProxyName { get; set; }
     public string? InstalledVersion { get; set; }
     public string? LastBackupPath { get; set; }
     public DateTimeOffset? LastUpdatedUtc { get; set; }
@@ -53,6 +54,7 @@ public sealed class BackupEntry
 public sealed class InstallationResult
 {
     public required string InstalledVersion { get; init; }
+    public required string InstalledProxyName { get; init; }
     public required string BackupPath { get; init; }
     public int FilesCopied { get; init; }
 }

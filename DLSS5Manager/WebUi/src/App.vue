@@ -159,6 +159,19 @@ async function confirmRestore() {
   }
 }
 
+async function confirmUninstall() {
+  if (!selectedGame.value || !state.can.uninstall) return
+  try {
+    await ElMessageBox.confirm(
+      `卸载“${selectedGame.value.name}”中的 OptiScaler？管理器会移除自己安装的文件，并尽量恢复安装前的文件；游戏本体和游戏记录会保留。`,
+      '卸载 OptiScaler',
+      { type: 'warning', confirmButtonText: '卸载', cancelButtonText: '取消' }
+    )
+    send('uninstall', { gameId: selectedGame.value.id })
+  } catch {
+    // User cancelled the confirmation.
+  }
+}
 onMounted(() => {
   bridgeAvailable.value = Boolean(window.chrome?.webview)
   if (bridgeAvailable.value) {
@@ -208,9 +221,14 @@ onUnmounted(() => {
             <span class="eyebrow">GAME LIBRARY</span>
             <h2>我的游戏</h2>
           </div>
-          <el-tag round effect="dark" class="count-tag">{{ state.games.length }}</el-tag>
+          <div class="sidebar-heading-actions">
+            <el-tag round effect="dark" class="count-tag">{{ state.games.length }}</el-tag>
+            <el-button type="primary" size="small" class="add-game-inline" :loading="state.busy" :disabled="state.busy" @click="send('addGame')">
+              <el-icon><Plus /></el-icon>
+              添加游戏
+            </el-button>
+          </div>
         </div>
-
         <div class="game-list" :class="{ 'is-empty': !state.games.length }">
           <button
             v-for="game in state.games"
@@ -231,11 +249,7 @@ onUnmounted(() => {
         </div>
 
         <div class="sidebar-footer">
-          <el-button type="primary" class="add-game-button" :loading="state.busy" @click="send('addGame')">
-            <el-icon><Plus /></el-icon>
-            添加游戏
-          </el-button>
-          <p class="sidebar-tip"><el-icon><InfoFilled /></el-icon> 选择游戏后可安装、更新或恢复备份</p>
+          <p class="sidebar-tip"><el-icon><InfoFilled /></el-icon> 选择游戏后可安装、更新、卸载或恢复备份</p>
         </div>
       </aside>
 
@@ -319,7 +333,7 @@ onUnmounted(() => {
               <div class="path-line" :title="selectedGame.path">{{ selectedGame.path }}</div>
               <div class="detail-pills">
                 <div class="detail-pill"><span>已安装版本</span><strong>{{ selectedGame.installedVersion || '未安装' }}</strong></div>
-                <div class="detail-pill"><span>代理 DLL</span><strong>{{ selectedGame.proxyName }}</strong></div>
+                <div class="detail-pill"><span>当前注入 DLL</span><strong>{{ selectedGame.managedProxyName || "尚未注入" }}</strong></div>
                 <div class="detail-pill status-pill" :class="selectedGame.installedVersion ? 'is-ready' : 'is-muted'">
                   <el-icon v-if="selectedGame.installedVersion"><CircleCheckFilled /></el-icon>
                   <el-icon v-else><InfoFilled /></el-icon>
@@ -371,6 +385,10 @@ onUnmounted(() => {
               <el-button :disabled="!state.can.restore || state.busy" @click="confirmRestore">
                 <el-icon><RefreshLeft /></el-icon>
                 恢复最近一次备份
+              </el-button>
+              <el-button type="warning" plain :disabled="!state.can.uninstall || state.busy" @click="confirmUninstall">
+                <el-icon><Delete /></el-icon>
+                卸载 OptiScaler
               </el-button>
               <el-button type="danger" plain :disabled="!state.can.remove || state.busy" @click="confirmRemove">
                 <el-icon><Delete /></el-icon>

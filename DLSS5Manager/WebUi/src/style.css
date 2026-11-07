@@ -95,6 +95,8 @@ button, input, textarea { font: inherit; }
 .sidebar-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 0 6px 14px; }
 .sidebar-heading h2 { margin: 6px 0 0; font-size: 20px; letter-spacing: -.03em; }
 .count-tag { border: 0; color: #dce2ff; background: rgba(140,156,255,.18); }
+.sidebar-heading-actions { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.add-game-inline { flex: 0 0 auto; height: 32px; padding: 0 9px; border: 0; border-radius: 10px; font-size: 11px; font-weight: 650; }
 
 .game-list { min-height: 0; flex: 1; overflow: auto; padding: 2px 2px 12px; scrollbar-width: thin; scrollbar-color: rgba(140,156,255,.35) transparent; }
 .game-list.is-empty { display: grid; place-items: center; }
@@ -108,7 +110,7 @@ button, input, textarea { font: inherit; }
 .game-arrow { color: #9eacff; }
 .game-list .el-empty { --el-empty-padding: 12px; }
 
-.sidebar-footer { padding: 12px 2px 0; border-top: 1px solid rgba(133, 154, 205, .12); }
+.sidebar-footer { flex: 0 0 auto; padding: 12px 2px 0; border-top: 1px solid rgba(133, 154, 205, .12); }
 .add-game-button { width: 100%; height: 42px; border: 0; border-radius: 12px; font-weight: 650; box-shadow: 0 12px 24px rgba(87, 101, 212, .24); }
 .sidebar-tip { display: flex; gap: 7px; margin: 13px 3px 0; color: #7787a2; font-size: 11px; line-height: 1.45; }
 .sidebar-tip .el-icon { flex: 0 0 auto; margin-top: 1px; }
@@ -173,7 +175,7 @@ button, input, textarea { font: inherit; }
 .primary-action { display: flex; align-items: center; gap: 13px; min-width: 0; }
 .install-button { min-width: 225px; height: 43px; border: 0; border-radius: 12px; font-weight: 650; box-shadow: 0 14px 26px rgba(87, 101, 212, .25); }
 .primary-action span { color: #7f8daa; font-size: 11px; line-height: 1.45; }
-.secondary-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.secondary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .secondary-actions .el-button { min-width: 0; height: 43px; margin: 0; padding: 0 10px; border-radius: 11px; font-size: 12px; }
 .guidance-line { display: flex; align-items: center; gap: 7px; margin-top: 16px; padding-top: 13px; border-top: 1px solid rgba(133, 154, 205, .12); color: #8e9fbb; font-size: 12px; }
 .guidance-line .el-icon { color: #aeb8ff; }
@@ -194,6 +196,8 @@ button, input, textarea { font: inherit; }
 @media (max-width: 1120px) {
   .app-shell { grid-template-columns: 238px minmax(0, 1fr); }
   .sidebar { padding-left: 15px; padding-right: 15px; }
+  .sidebar-heading-actions { gap: 5px; }
+  .add-game-inline { padding-left: 7px; padding-right: 7px; }
   .welcome-row { grid-template-columns: 1fr; gap: 24px; }
   .welcome-copy h2 br { display: none; }
   .action-grid { grid-template-columns: 1fr; }
