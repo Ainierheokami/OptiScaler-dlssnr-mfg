@@ -2418,10 +2418,39 @@ struct ScopedNrStateEnvelope
 // So each distinct reason is reported once. Once, not once per frame.
 void ReportSkipOnce(const char* reason)
 {
+    // The same literal arrives every frame while a skip persists (most often "it is switched off").
+    // Compare the pointer first so the steady state costs no string construction or set lookup.
+    static const char* lastReason = nullptr;
+
+    if (reason == lastReason)
+        return;
+
+    lastReason = reason;
+
     static std::set<std::string> seen;
 
     if (seen.insert(reason).second)
         LOG_INFO("DLSS-NR did not run: {}", reason);
+}
+
+// A guide-strategy skip repeats every frame for as long as the strategy and the resource sizes stay
+// the same. Its warning carries the sizes, so it is worth printing again when they change -- and only
+// then; an unconditional warning here wrote one log line per frame for the whole session.
+bool GuideSkipChanged(unsigned int kind, uint64_t depthWidth, uint64_t depthHeight, uint64_t motionWidth,
+                      uint64_t motionHeight, uint64_t targetWidth, uint64_t targetHeight)
+{
+    static bool valid = false;
+    static unsigned int lastKind = 0;
+    static uint64_t last[6] = {};
+    const uint64_t now[6] = { depthWidth, depthHeight, motionWidth, motionHeight, targetWidth, targetHeight };
+
+    if (valid && lastKind == kind && std::memcmp(last, now, sizeof(now)) == 0)
+        return false;
+
+    valid = true;
+    lastKind = kind;
+    std::memcpy(last, now, sizeof(now));
+    return true;
 }
 
 // The composition pass currently edits Color in place because that is also the safe fallback for
@@ -3313,9 +3342,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     if (postSr && activeGuideMode == DlssNrPostSrGuideMode::Native && guideMismatch)
     {
         ReportSkipOnce("post-SR native guides do not match the target resolution");
-        LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
-                 "motion guide={}x{}, target={}x{}",
-                 guideWidth, guideHeight, motionWidth, motionHeight, width, height);
+        if (GuideSkipChanged(1, guideWidth, guideHeight, motionWidth, motionHeight, width, height))
+            LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
+                     "motion guide={}x{}, target={}x{}",
+                     guideWidth, guideHeight, motionWidth, motionHeight, width, height);
         device->Release();
         return;
     }
@@ -3324,9 +3354,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         !frame.MotionVectorsLowResolution)
     {
         ReportSkipOnce("post-SR low-resolution guides require the MVLowRes contract");
-        LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
-                 "depth guide={}x{}, motion guide={}x{}, target={}x{}",
-                 guideWidth, guideHeight, motionWidth, motionHeight, width, height);
+        if (GuideSkipChanged(2, guideWidth, guideHeight, motionWidth, motionHeight, width, height))
+            LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
+                     "depth guide={}x{}, motion guide={}x{}, target={}x{}",
+                     guideWidth, guideHeight, motionWidth, motionHeight, width, height);
         device->Release();
         return;
     }
@@ -6549,20 +6580,24 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         if (configuredGuideMode == DlssNrPostSrGuideMode::LowResolution && !mvLowRes)
         {
             ReportSkipOnce("post-SR low-resolution guides require the MVLowRes contract");
-            LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
-                     "depth guide={}x{}, motion guide={}x{}, target={}x{}",
-                     depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
-                     targetDesc.Width, targetDesc.Height);
+            if (GuideSkipChanged(2, depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                                 targetDesc.Width, targetDesc.Height))
+                LOG_WARN("DLSS-NR after-SR skipped: strategy=low-resolution, MVLowRes contract missing, "
+                         "depth guide={}x{}, motion guide={}x{}, target={}x{}",
+                         depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                         targetDesc.Width, targetDesc.Height);
             return;
         }
 
         if (configuredGuideMode == DlssNrPostSrGuideMode::Native && allocationMismatch)
         {
             ReportSkipOnce("post-SR native guides do not match the target resolution");
-            LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
-                     "motion guide={}x{}, target={}x{}",
-                     depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
-                     targetDesc.Width, targetDesc.Height);
+            if (GuideSkipChanged(1, depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                                 targetDesc.Width, targetDesc.Height))
+                LOG_WARN("DLSS-NR after-SR skipped: strategy=native, depth guide={}x{}, "
+                         "motion guide={}x{}, target={}x{}",
+                         depthDesc.Width, depthDesc.Height, motionDesc.Width, motionDesc.Height,
+                         targetDesc.Width, targetDesc.Height);
             return;
         }
     }

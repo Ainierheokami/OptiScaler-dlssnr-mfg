@@ -8055,11 +8055,19 @@ class ScopedSciFiSection
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + barWidth + 6.0f * menuResScale);
         ImGui::TextColored(ImVec4(0.96f, 0.98f, 1.00f, 1.00f), "%s", title);
 
-        // 副标题
+        // 副标题 -- dropped when the column is too narrow for it to clear the status badge; the
+        // badge is drawn at a fixed right-aligned position and would otherwise overlap the text.
+        const bool hasBadge = badge != nullptr && badge[0] != '\0';
+        const float badgeReserve = hasBadge ? ImGui::CalcTextSize(badge).x + 20.0f * menuResScale : 0.0f;
         if (subtitle != nullptr && subtitle[0] != '\0')
         {
-            ImGui::SameLine(0.0f, 6.0f * menuResScale);
-            ImGui::TextColored(ImVec4(0.55f, 0.63f, 0.74f, 0.85f), "%s", subtitle);
+            const float titleEnd = barWidth + 6.0f * menuResScale + ImGui::CalcTextSize(title).x;
+            const float subtitleEnd = titleEnd + 6.0f * menuResScale + ImGui::CalcTextSize(subtitle).x;
+            if (subtitleEnd <= availW - badgeReserve)
+            {
+                ImGui::SameLine(0.0f, 6.0f * menuResScale);
+                ImGui::TextColored(ImVec4(0.55f, 0.63f, 0.74f, 0.85f), "%s", subtitle);
+            }
         }
 
         // 右侧状态胶囊 Badge
@@ -8118,8 +8126,17 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
         // [左列] 核心 1：DLSS 5 (NR) 神经渲染矩阵 (置顶旗舰)
         {
-            bool nrActive = config->DlssNrEnabled.value_or_default();
-            std::string nrBadge = nrActive ? "● ACTIVE" : "○ STANDBY";
+            // The badge reports what the pass is doing, not what the checkbox says: an enabled NR
+            // that failed or is still waiting for inputs must not read as ACTIVE.
+            const bool nrEnabled = config->DlssNrEnabled.value_or_default();
+            const bool nrActive = nrEnabled && (DlssNr::IsRunning() || DlssNr::IsRunningVk());
+            const bool nrFailed = nrEnabled && !nrActive &&
+                                  (DlssNr::FailureReason()[0] != 0 || DlssNr::FailureReasonVk()[0] != 0);
+            std::string nrBadge = nrActive ? "● ACTIVE" : (nrFailed ? "● FAILED" : (nrEnabled ? "○ WAITING" : "○ STANDBY"));
+            const ImU32 nrBadgeColor = nrActive   ? IM_COL32(0, 240, 160, 255)
+                                       : nrFailed ? IM_COL32(255, 105, 90, 255)
+                                       : nrEnabled ? IM_COL32(255, 190, 90, 255)
+                                                   : IM_COL32(110, 125, 145, 200);
             auto nrGpuTime = ActiveNrGpuTime();
             if (nrActive && nrGpuTime.has_value() && nrGpuTime.value() > 0.0)
             {
@@ -8130,9 +8147,7 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
 
             ScopedSciFiSection sec(MENU_TEXT("DLSS 5 NEURAL MATRIX", u8"DLSS 5 \u795E\u7ECF\u6E32\u67D3\u77E9\u9635"),
                                    MENU_TEXT("[AI Denoise & Reconstruction]", u8"[AI \u964D\u566A\u91CD\u6784]"),
-                                   nrBadge.c_str(),
-                                   nrActive ? IM_COL32(0, 240, 160, 255) : IM_COL32(110, 125, 145, 200),
-                                   menuResScale);
+                                   nrBadge.c_str(), nrBadgeColor, menuResScale);
 
             // 直接调用真实的 DLSS 5 (NR) 控制面板（预设卡片、执行时机、核心调节、高级专家抽屉）
             DlssNr::RenderMenu(config, menuResScale);

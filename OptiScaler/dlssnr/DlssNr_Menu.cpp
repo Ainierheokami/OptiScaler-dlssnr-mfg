@@ -633,8 +633,11 @@ static void RenderPipelineEditor(Config* config)
             const std::string label = PipelineNodeLabel(order[index]) + "##pipeline-stage";
 
             // BUG FIX 4: 增强UI视觉反馈 - 高亮显示正在拖动的节点
-            isDragging = ImGui::GetDragDropPayload() != nullptr &&
-                         ImGui::GetDragDropPayload()->IsDataType("DLSS_NR_PIPELINE_STAGE");
+            // Only the node being dragged is tinted; tinting every node gave no cue at all.
+            const ImGuiPayload* draggedStage = ImGui::GetDragDropPayload();
+            isDragging = draggedStage != nullptr && draggedStage->IsDataType("DLSS_NR_PIPELINE_STAGE") &&
+                         draggedStage->DataSize == sizeof(int) &&
+                         *static_cast<const int*>(draggedStage->Data) == index;
             if (isDragging)
             {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
@@ -724,25 +727,25 @@ static void RenderPipelineEditor(Config* config)
 
 static void RenderNrLayerBody(Config* config, unsigned int source)
 {
-    static const char* presets[] = {
+    const char* presets[] = {
         MENU_TEXT("Model preset 0", u8"\u6A21\u578B\u9884\u8BBE 0"),
         MENU_TEXT("Model preset 1", u8"\u6A21\u578B\u9884\u8BBE 1"),
         MENU_TEXT("Model preset 2", u8"\u6A21\u578B\u9884\u8BBE 2"),
         MENU_TEXT("Model preset 3", u8"\u6A21\u578B\u9884\u8BBE 3")
     };
-    static const char* inheritedPresets[] = {
+    const char* inheritedPresets[] = {
         MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u5C42\uFF09"),
         MENU_TEXT("Model preset 0", u8"\u6A21\u578B\u9884\u8BBE 0"),
         MENU_TEXT("Model preset 1", u8"\u6A21\u578B\u9884\u8BBE 1"),
         MENU_TEXT("Model preset 2", u8"\u6A21\u578B\u9884\u8BBE 2"),
         MENU_TEXT("Model preset 3", u8"\u6A21\u578B\u9884\u8BBE 3")
     };
-    static const char* styles[] = {
+    const char* styles[] = {
         MENU_TEXT("Standard", u8"\u6807\u51C6"),
         MENU_TEXT("Natural", u8"\u81EA\u7136"),
         MENU_TEXT("Cinematic", u8"\u7535\u5F71")
     };
-    static const char* inheritedStyles[] = {
+    const char* inheritedStyles[] = {
         MENU_TEXT("Auto (inherit pass 1)", u8"\u81EA\u52A8\uFF08\u7EE7\u627F\u7B2C 1 \u5C42\uFF09"),
         MENU_TEXT("Standard", u8"\u6807\u51C6"),
         MENU_TEXT("Natural", u8"\u81EA\u7136"),
@@ -852,15 +855,19 @@ static void RenderNrLayerEditor(Config* config)
         "Insert up to three sequential NR layers. Drag a layer to change the order used by DX12 and native Vulkan; each layer keeps its own effect and mask settings.",
         u8"\u6700\u591A\u63D2\u5165\u4E09\u5C42\u8FDE\u7EED NR\u3002\u62D6\u52A8\u5C42\u5373\u53EF\u6539\u53D8 DX12 \u4E0E\u539F\u751F Vulkan \u7684\u5B9E\u9645\u987A\u5E8F\uFF1B\u6BCF\u5C42\u4FDD\u7559\u72EC\u7ACB\u7684\u6548\u679C\u4E0E\u8499\u7248\u8BBE\u7F6E\u3002"));
 
+    ImGui::BeginDisabled(activePasses >= static_cast<int>(DlssNr::MaxPassCount));
     if (ImGui::SmallButton(MENU_TEXT("+ NR layer##nr-stack-add", u8"+ \u6DFB\u52A0 NR \u5C42##nr-stack-add")))
     {
         ApplyPipelinePassCount(config, static_cast<unsigned int>(activePasses + 1));
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(activePasses <= 1);
     if (ImGui::SmallButton(MENU_TEXT("- Remove last layer##nr-stack-remove", u8"- \u79FB\u9664\u672B\u5C42##nr-stack-remove")))
     {
         ApplyPipelinePassCount(config, static_cast<unsigned int>(std::max(activePasses - 1, 1)));
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::TextDisabled(MENU_TEXT("%d / %u active", u8"%d / %u \u5C42\u5DF2\u542F\u7528"), activePasses,
                         DlssNr::MaxPassCount);
@@ -1007,7 +1014,40 @@ void RenderMenu(Config* config, float menuResScale)
     // 快速配置预设 (Quick Style Presets)
     ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"\u5FEB\u901F\u914D\u7F6E\u9884\u8BBE\uFF1A"));
-    if (ImGui::Button(MENU_TEXT("Ultra Quality##nr-ultra", u8"\u6781\u81F4\u753B\u8D28##nr-ultra")))
+    const auto quickPipeline = DlssNr::PipelineFromConfig(*config);
+    const unsigned int quickPasses = quickPipeline.valid && DlssNr::PipelineNrCount(quickPipeline) > 0
+                                         ? DlssNr::PipelineNrCount(quickPipeline)
+                                         : config->DlssNrPasses.value_or_default();
+    const float quickScale = config->DlssNrWorkingScale.value_or_default();
+    const bool quickFullScale = std::fabs(quickScale - 1.0f) < 0.005f;
+    const int quickActive = (quickPasses == 2 && quickFullScale)   ? 0
+                            : (quickPasses == 1 && quickFullScale) ? 1
+                            : (quickPasses == 1 && std::fabs(quickScale - 0.75f) < 0.005f) ? 2
+                                                                                           : -1;
+    // The profile matching the current layer count and effect resolution stays lit, so the row
+    // doubles as a readout; the tooltip says exactly which settings a click overwrites.
+    const auto quickProfileButton = [quickActive](const char* label, int index, const char* tip)
+    {
+        const bool active = quickActive == index;
+        if (active)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        const bool pressed = ImGui::Button(label);
+        if (active)
+            ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            ImGui::TextUnformatted(tip);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        return pressed;
+    };
+
+    if (quickProfileButton(MENU_TEXT("Ultra Quality##nr-ultra", u8"\u6781\u81F4\u753B\u8D28##nr-ultra"), 0,
+                           MENU_TEXT("2 NR layers at 100% effect resolution. Roughly twice the model cost.",
+                                     u8"2 层 NR，100% NR 渲染比例。模型开销约为 2 倍。")))
     {
         config->DlssNrPasses = 2;
         config->DlssNrWorkingScale = 1.0f;
@@ -1015,7 +1055,9 @@ void RenderMenu(Config* config, float menuResScale)
         ApplyPipelinePassCount(config, 2);
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Balanced##nr-balanced", u8"\u5E73\u8861\u63A8\u8350##nr-balanced")))
+    if (quickProfileButton(MENU_TEXT("Balanced##nr-balanced", u8"\u5E73\u8861\u63A8\u8350##nr-balanced"), 1,
+                           MENU_TEXT("1 NR layer at 100% effect resolution. The default.",
+                                     u8"1 层 NR，100% NR 渲染比例。默认配置。")))
     {
         config->DlssNrPasses = 1;
         config->DlssNrWorkingScale.reset();
@@ -1023,7 +1065,9 @@ void RenderMenu(Config* config, float menuResScale)
         ApplyPipelinePassCount(config, 1);
     }
     ImGui::SameLine();
-    if (ImGui::Button(MENU_TEXT("Fast eSports##nr-fast", u8"\u7ADE\u6280\u6027\u80FD##nr-fast")))
+    if (quickProfileButton(MENU_TEXT("Fast eSports##nr-fast", u8"\u7ADE\u6280\u6027\u80FD##nr-fast"), 2,
+                           MENU_TEXT("1 NR layer at 75% effect resolution. Lowest model cost, slightly softer result.",
+                                     u8"1 层 NR，75% NR 渲染比例。模型开销最低，画面略偏软。")))
     {
         config->DlssNrPasses = 1;
         config->DlssNrWorkingScale = 0.75f;
@@ -1167,12 +1211,16 @@ void RenderMenu(Config* config, float menuResScale)
             ImGui::TextWrapped(MENU_AUTO("Waiting for Vulkan inputs: %s."), MENU_AUTO(vulkanWaiting));
         else if (showVulkan)
             ImGui::TextUnformatted(MENU_AUTO("Vulkan upscaler call seen; waiting for a valid input block."));
+        else
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", MENU_TEXT(
+                "○ Waiting for the game's upscaler call. If this persists, check that DLSS / FSR / XeSS is on in the game.",
+                u8"○ 等待游戏的超分调用。若长时间停留在此状态，请确认游戏内已启用 DLSS / FSR / XeSS。"));
     }
 
     ImGui::Spacing();
 
     // 抽屉 1: 进阶神经流水线定制 (Advanced Pipeline Editor)
-    if (ImGui::TreeNode(MENU_AUTO("进阶神经流水线定制 (Advanced Pipeline Editor)")))
+    if (ImGui::TreeNode(MENU_TEXT("Advanced Pipeline Editor", u8"进阶神经流水线定制 (Advanced Pipeline Editor)")))
     {
         const char* order = PipelineOrderDescription();
         const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
