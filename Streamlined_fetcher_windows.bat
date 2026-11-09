@@ -3,20 +3,20 @@ setlocal enabledelayedexpansion
 
 REM Config
 set "REPO=NVIDIA-RTX/Streamline"
-set "DEST=%~dp0streamline"
+set "DEST=%~dp0external-packages\steam\streamline"
 set "WORKDIR=%TEMP%\streamline_dl_%RANDOM%"
 set "ZIPFILE=%WORKDIR%\release.zip"
 set "EXTRACTDIR=%WORKDIR%\extracted"
 
 echo ==========================
-echo  Streamline files fetcher
+echo  External Streamline package fetcher
 echo ==========================
 echo v1.1
 echo.
 echo.
 echo [1] Download latest Streamline DLLs
 echo.
-echo [2] Delete "streamline" folder
+echo [2] Delete external Streamline folder
 echo.
 choice /c 12 /n /m "Select an option (1 or 2): "
 echo.
@@ -128,3 +128,4 @@ echo Temp files cleaned up.
 echo.
 pause
 exit /b 0
+
