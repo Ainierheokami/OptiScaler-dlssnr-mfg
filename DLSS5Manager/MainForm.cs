@@ -54,6 +54,7 @@ public sealed class MainForm : Form
     private bool _busy;
     private bool _webReady;
     private bool _startupLoaded;
+    private FormWindowState _lastWindowState = FormWindowState.Normal;
 
     public MainForm()
     {
@@ -81,7 +82,15 @@ public sealed class MainForm : Form
         _webView.DefaultBackgroundColor = BackColor;
         Controls.Add(_webView);
         CreateResizeGrips();
-        Resize += (_, _) => LayoutResizeGrips();
+        Resize += (_, _) =>
+        {
+            LayoutResizeGrips();
+            if (_lastWindowState != WindowState)
+            {
+                _lastWindowState = WindowState;
+                PushState();
+            }
+        };
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -232,6 +241,16 @@ public sealed class MainForm : Form
                 ? typeElement.GetString()
                 : null;
 
+            // The page disables these while busy, but a queued click can still arrive. Two file
+            // operations must never overlap on the same game directory.
+            var changesFiles = type is "selectPackage" or "selectPackageFolder" or "downloadLatest"
+                or "installCurrent" or "installAll" or "restore" or "uninstall" or "removeGame" or "setProxy";
+            if (_busy && changesFiles)
+            {
+                PostToast("info", "正在处理上一个操作，请稍候。");
+                return;
+            }
+
             switch (type)
             {
                 case "ready":
@@ -248,7 +267,10 @@ public sealed class MainForm : Form
                     RemoveGame(ReadString(root, "gameId"));
                     break;
                 case "selectPackage":
-                    await SelectPackageAsync();
+                    await SelectPackageAsync(false);
+                    break;
+                case "selectPackageFolder":
+                    await SelectPackageAsync(true);
                     break;
                 case "downloadLatest":
                     await DownloadLatestAsync();
@@ -330,28 +352,34 @@ public sealed class MainForm : Form
         AppendLog("尚未载入更新包。请完成第 1 步：选择本地包或下载最新 Release。");
     }
 
-    private async Task SelectPackageAsync()
+    // ZIP and folder are separate buttons. Chaining the folder dialog behind a cancelled file dialog
+    // made "cancel" open a second dialog instead of cancelling.
+    private async Task SelectPackageAsync(bool folder)
     {
-        using var fileDialog = new OpenFileDialog
-        {
-            Filter = "OptiScaler 包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
-            Title = "选择 OptiScaler ZIP 包",
-            CheckFileExists = true,
-            Multiselect = false,
-            RestoreDirectory = true
-        };
-
-        string? selectedPath = fileDialog.ShowDialog(this) == DialogResult.OK ? fileDialog.FileName : null;
-        if (selectedPath is null)
+        string? selectedPath = null;
+        if (folder)
         {
             using var folderDialog = new FolderBrowserDialog
             {
-                Description = "也可以直接选择已解压的 OptiScaler 包目录",
+                Description = "选择已解压的 OptiScaler 包目录",
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = false
             };
             if (folderDialog.ShowDialog(this) == DialogResult.OK)
                 selectedPath = folderDialog.SelectedPath;
+        }
+        else
+        {
+            using var fileDialog = new OpenFileDialog
+            {
+                Filter = "OptiScaler 包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+                Title = "选择 OptiScaler ZIP 包",
+                CheckFileExists = true,
+                Multiselect = false,
+                RestoreDirectory = true
+            };
+            if (fileDialog.ShowDialog(this) == DialogResult.OK)
+                selectedPath = fileDialog.FileName;
         }
         if (selectedPath is null)
             return;
@@ -713,6 +741,7 @@ public sealed class MainForm : Form
         return new
         {
             busy = _busy,
+            maximized = WindowState == FormWindowState.Maximized,
             games = _settings.Games.Select(BuildGameView).ToArray(),
             selectedGameId = _selectedGameId,
             selectedGame = profile is null ? null : BuildGameView(profile),
@@ -746,6 +775,7 @@ public sealed class MainForm : Form
             id = profile.Id,
             name = profile.Name,
             path = profile.DisplayPath,
+            exists = Directory.Exists(profile.InstallDirectory),
             installedVersion = profile.InstalledVersion,
             proxyName = profile.ProxyName,
             managedProxyName = profile.ManagedProxyName,

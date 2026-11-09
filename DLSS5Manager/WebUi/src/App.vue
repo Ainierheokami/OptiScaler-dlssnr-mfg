@@ -1,24 +1,24 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ArrowRight,
   Box,
   CircleCheckFilled,
-  Collection,
   CopyDocument,
   Delete,
+  Document,
   Download,
   FolderOpened,
   InfoFilled,
+  ArrowDown,
   Close,
+  Setting,
   FullScreen,
   Minus,
   Plus,
   Refresh,
   RefreshLeft,
   Search,
-  Setting,
   Upload,
   WarningFilled
 } from '@element-plus/icons-vue'
@@ -37,6 +37,7 @@ const proxyOptions = [
 
 const emptyState = () => ({
   busy: false,
+  maximized: false,
   games: [],
   selectedGameId: null,
   selectedGame: null,
@@ -59,9 +60,94 @@ const proxyDialogVisible = ref(false)
 const proxyDraft = ref('dxgi.dll')
 const bridgeAvailable = ref(false)
 const gameQuery = ref('')
+const pendingAction = ref('')
+const logView = ref(null)
+// The log is reference material, not something to read on every visit: it stays folded to its
+// latest line until asked for.
+const logOpen = ref(false)
+
+// heokami-051 -> 51. Versions that do not end in a number cannot be ordered, only told apart.
+function versionNumber(version) {
+  const match = /(\d+)\s*$/.exec(version || '')
+  return match ? Number(match[1]) : null
+}
+
+// How a game's installed build relates to the loaded package:
+// 'none' (not installed), 'same', 'older' (package is newer), 'newer' (package is older), 'different'.
+function versionRelation(game) {
+  if (!game?.installedVersion) return 'none'
+  if (!state.package) return 'unknown'
+  if (game.installedVersion === state.package.version) return 'same'
+  const installed = versionNumber(game.installedVersion)
+  const offered = versionNumber(state.package.version)
+  if (installed === null || offered === null || installed === offered) return 'different'
+  return installed < offered ? 'older' : 'newer'
+}
+
+function gameStatusText(game) {
+  if (game.exists === false) return '游戏目录不存在'
+  return game.installedVersion || '尚未安装 OptiScaler'
+}
+
+// A stable colour and initial per game, so the list can be scanned by shape instead of by reading.
+function avatarStyle(name) {
+  let hue = 0
+  for (const ch of name || '') hue = (hue * 31 + ch.codePointAt(0)) % 360
+  return { '--hue': hue }
+}
+
+function avatarText(name) {
+  return Array.from((name || '?').trim())[0]?.toUpperCase() || '?'
+}
+
+function formatTime(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = number => String(number).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function logLineClass(line) {
+  if (/失败|错误|无法|不存在/.test(line)) return 'is-error'
+  if (/尚未|请/.test(line)) return ''
+  if (/完成|已载入|已准备|已添加|已恢复|已卸载/.test(line)) return 'is-ok'
+  return ''
+}
 
 const selectedGame = computed(() => state.selectedGame || state.games.find(game => game.id === state.selectedGameId) || null)
 const logsText = computed(() => state.logs.join('\n'))
+const lastLogLine = computed(() => state.logs.length ? state.logs[state.logs.length - 1] : '')
+const selectedRelation = computed(() => versionRelation(selectedGame.value))
+const outdatedGameCount = computed(() => state.games.filter(game => versionRelation(game) === 'older').length)
+const proxyPending = computed(() => {
+  const game = selectedGame.value
+  return Boolean(game?.managedProxyName && game.proxyName && game.managedProxyName.toLowerCase() !== game.proxyName.toLowerCase())
+})
+const installLabel = computed(() => {
+  const relation = selectedRelation.value
+  if (!state.package || !selectedGame.value) return '安装 / 更新当前游戏'
+  if (relation === 'none') return `安装 ${state.package.version}`
+  if (relation === 'same') return '重新安装当前版本'
+  if (relation === 'newer') return `回退到 ${state.package.version}`
+  return `更新到 ${state.package.version}`
+})
+const statusPill = computed(() => {
+  const game = selectedGame.value
+  if (!game) return { tone: 'is-muted', text: '未安装' }
+  if (game.exists === false) return { tone: 'is-danger', text: '目录不存在' }
+  switch (selectedRelation.value) {
+    case 'none': return { tone: 'is-muted', text: '未安装' }
+    case 'older': return { tone: 'is-warn', text: '可更新' }
+    case 'newer': return { tone: 'is-warn', text: '比更新包新' }
+    case 'different': return { tone: 'is-warn', text: '与更新包不同' }
+    case 'unknown': return { tone: 'is-ready', text: '已安装' }
+    default: return { tone: 'is-ready', text: '已是更新包版本' }
+  }
+})
+// First-run guidance ends once a package is loaded and at least one game is installed. Deliberately
+// not tied to the selected game, so clicking an uninstalled game does not bring the hint back.
+const onboardingDone = computed(() => packageReady.value && state.games.length > 0 && installedGameCount.value > 0)
 const packageReady = computed(() => Boolean(state.package))
 const filteredGames = computed(() => {
   const query = gameQuery.value.trim().toLocaleLowerCase()
@@ -70,17 +156,13 @@ const filteredGames = computed(() => {
 })
 const installedGameCount = computed(() => state.games.filter(game => game.installedVersion).length)
 const backupGameCount = computed(() => state.games.filter(game => game.hasBackup).length)
+// The three cards are the three steps. The first one not yet done is highlighted as "next".
 const activeStepIndex = computed(() => {
   if (!packageReady.value) return 0
-  if (!selectedGame.value) return 1
-  if (!state.can.installCurrent && !state.can.installAll) return 2
-  return 2
+  if (!state.games.length) return 1
+  if (installedGameCount.value === 0) return 2
+  return -1
 })
-const steps = computed(() => [
-  { number: '01', title: '选择更新包', description: '准备要安装的版本', done: packageReady.value },
-  { number: '02', title: '添加游戏', description: '选择实际加载的 EXE', done: Boolean(selectedGame.value) },
-  { number: '03', title: '安装或更新', description: '备份后复制文件', done: Boolean(selectedGame.value?.installedVersion) }
-])
 
 function send(type, payload = {}) {
   if (!bridgeAvailable.value) {
@@ -89,6 +171,37 @@ function send(type, payload = {}) {
   }
   window.chrome.webview.postMessage({ type, ...payload })
 }
+
+// Remembers which button started the work so only that button shows a spinner.
+function run(type, payload = {}) {
+  pendingAction.value = type
+  send(type, payload)
+}
+
+function isRunning(...types) {
+  return state.busy && types.includes(pendingAction.value)
+}
+
+async function copyLog() {
+  if (!state.logs.length) return
+  try {
+    await navigator.clipboard.writeText(logsText.value)
+    ElMessage.success('日志已复制到剪贴板')
+  } catch {
+    ElMessage.error('无法访问剪贴板')
+  }
+}
+
+watch(logOpen, async open => {
+  if (!open) return
+  await nextTick()
+  if (logView.value) logView.value.scrollTop = logView.value.scrollHeight
+})
+
+watch(() => state.logs.length, async () => {
+  await nextTick()
+  if (logView.value) logView.value.scrollTop = logView.value.scrollHeight
+})
 
 function applyMessage(event) {
   const message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
@@ -129,7 +242,7 @@ function openProxyDialog() {
 
 function saveProxy() {
   if (!selectedGame.value) return
-  send('setProxy', { gameId: selectedGame.value.id, proxyName: proxyDraft.value })
+  run('setProxy', { gameId: selectedGame.value.id, proxyName: proxyDraft.value })
   proxyDialogVisible.value = false
 }
 
@@ -155,7 +268,7 @@ async function confirmInstallAll() {
       '确认批量更新',
       { type: 'info', confirmButtonText: '开始更新', cancelButtonText: '取消' }
     )
-    send('installAll')
+    run('installAll')
   } catch {
     // User cancelled the confirmation.
   }
@@ -169,7 +282,7 @@ async function confirmRestore() {
       '恢复最近一次备份',
       { type: 'warning', confirmButtonText: '恢复', cancelButtonText: '取消' }
     )
-    send('restore', { gameId: selectedGame.value.id })
+    run('restore', { gameId: selectedGame.value.id })
   } catch {
     // User cancelled the confirmation.
   }
@@ -183,7 +296,7 @@ async function confirmUninstall() {
       '卸载 OptiScaler',
       { type: 'warning', confirmButtonText: '卸载', cancelButtonText: '取消' }
     )
-    send('uninstall', { gameId: selectedGame.value.id })
+    run('uninstall', { gameId: selectedGame.value.id })
   } catch {
     // User cancelled the confirmation.
   }
@@ -205,269 +318,241 @@ onUnmounted(() => {
 <template>
   <el-config-provider namespace="el">
     <div class="app-shell" :class="{ 'is-busy': state.busy }">
-      <header class="window-chrome" @pointerdown="beginWindowDrag" @dblclick="toggleWindowSize">
-        <div class="window-title">
-          <span class="window-title-mark"><el-icon><Box /></el-icon></span>
+      <header class="titlebar" @pointerdown="beginWindowDrag" @dblclick="toggleWindowSize">
+        <div class="titlebar-brand">
+          <span class="brand-mark"><el-icon><Box /></el-icon></span>
           <strong>DLSS 5 Manager</strong>
-          <span>OptiScaler 多游戏管理器</span>
+        </div>
+        <div class="titlebar-status">
+          <span v-if="state.busy" class="chip is-warn"><span class="dot is-pulse"></span>正在处理</span>
+          <span v-else-if="state.package" class="chip is-ready" :title="state.package.source"><span class="dot"></span>更新包 {{ state.package.version }}</span>
+          <span v-else class="chip is-muted"><span class="dot"></span>未载入更新包</span>
         </div>
         <div class="window-actions">
-          <button class="window-action" type="button" aria-label="最小化" title="最小化" @pointerdown.stop @click.stop="windowAction('minimize')">
+          <button class="window-action" type="button" aria-label="最小化" title="最小化" @pointerdown.stop @dblclick.stop @click.stop="windowAction('minimize')">
             <el-icon><Minus /></el-icon>
           </button>
-          <button class="window-action" type="button" aria-label="最大化" title="最大化 / 还原" @pointerdown.stop @click.stop="toggleWindowSize">
-            <el-icon><FullScreen /></el-icon>
+          <button class="window-action" type="button" :aria-label="state.maximized ? '还原' : '最大化'" :title="state.maximized ? '还原' : '最大化'" @pointerdown.stop @dblclick.stop @click.stop="toggleWindowSize">
+            <el-icon><CopyDocument v-if="state.maximized" /><FullScreen v-else /></el-icon>
           </button>
-          <button class="window-action is-close" type="button" aria-label="关闭" title="关闭" @pointerdown.stop @click.stop="windowAction('close')">
+          <button class="window-action is-close" type="button" aria-label="关闭" title="关闭" @pointerdown.stop @dblclick.stop @click.stop="windowAction('close')">
             <el-icon><Close /></el-icon>
           </button>
         </div>
       </header>
 
       <aside class="sidebar">
-        <div class="brand-lockup">
-          <div class="brand-mark"><el-icon><Box /></el-icon></div>
-          <div>
-            <span class="brand-eyebrow">OPTISCALER TOOLKIT</span>
-            <h1>DLSS 5 Manager</h1>
-          </div>
-        </div>
-
-        <div class="sidebar-heading">
-          <div>
-            <span class="eyebrow">GAME LIBRARY</span>
-            <h2>我的游戏</h2>
-          </div>
-          <div class="sidebar-heading-actions">
-            <el-tag round effect="dark" class="count-tag">{{ state.games.length }}</el-tag>
-            <el-button type="primary" size="small" class="add-game-inline" :loading="state.busy" :disabled="state.busy" @click="send('addGame')">
-              <el-icon><Plus /></el-icon>
-              添加游戏
-            </el-button>
-          </div>
+        <div class="sidebar-head">
+          <h2>游戏 <span class="count">{{ state.games.length }}</span></h2>
+          <el-button type="primary" size="small" :icon="Plus" :disabled="state.busy" @click="send('addGame')">添加</el-button>
         </div>
 
         <el-input
-          v-if="state.games.length"
+          v-if="state.games.length > 3"
           v-model="gameQuery"
           class="game-search"
           clearable
-          size="small"
+          :prefix-icon="Search"
           aria-label="搜索游戏"
-          placeholder="搜索游戏或安装路径"
-        >
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
+          placeholder="搜索名称或路径"
+        />
 
-        <div class="game-list" :class="{ 'is-empty': !state.games.length || !filteredGames.length }">
+        <div class="game-list">
           <button
             v-for="game in filteredGames"
             :key="game.id"
             class="game-item"
-            :class="{ 'is-selected': game.id === state.selectedGameId }"
+            :class="{ 'is-selected': game.id === state.selectedGameId, 'is-missing': game.exists === false }"
+            :title="game.path"
+            :aria-current="game.id === state.selectedGameId ? 'true' : undefined"
             type="button"
             @click="chooseGame(game.id)"
           >
-            <span class="game-icon"><el-icon><FolderOpened /></el-icon></span>
+            <span class="avatar" :style="avatarStyle(game.name)">{{ avatarText(game.name) }}</span>
             <span class="game-copy">
               <strong>{{ game.name }}</strong>
-              <small>{{ game.installedVersion || '尚未安装 OptiScaler' }}</small>
+              <small>{{ gameStatusText(game) }}</small>
             </span>
-            <span v-if="game.hasBackup" class="game-backup-dot" title="已有可恢复备份"></span>
-            <el-icon v-if="game.id === state.selectedGameId" class="game-arrow"><ArrowRight /></el-icon>
+            <span v-if="game.exists === false" class="badge is-danger">缺失</span>
+            <span v-else-if="versionRelation(game) === 'older'" class="badge is-warn" :title="`可更新到 ${state.package?.version}`">可更新</span>
+            <el-icon v-else-if="versionRelation(game) === 'same'" class="game-ok" title="已是更新包版本"><CircleCheckFilled /></el-icon>
           </button>
-          <el-empty v-if="!state.games.length" :image-size="58" description="还没有添加游戏" />
-          <div v-else-if="!filteredGames.length" class="filtered-empty">
-            <el-icon><Search /></el-icon>
-            <strong>没有找到匹配的游戏</strong>
-            <span>尝试搜索名称或安装路径</span>
+
+          <div v-if="!state.games.length" class="list-empty">
+            <span class="list-empty-icon"><el-icon><FolderOpened /></el-icon></span>
+            <strong>还没有游戏</strong>
+            <span>点击“添加”，选择游戏实际运行的 EXE。</span>
+          </div>
+          <div v-else-if="!filteredGames.length" class="list-empty">
+            <strong>没有匹配的游戏</strong>
+            <span>换个名称或路径关键词试试。</span>
           </div>
         </div>
 
-        <div class="sidebar-footer">
-          <p class="sidebar-tip"><el-icon><InfoFilled /></el-icon> 选择游戏后可安装、更新、卸载或恢复备份</p>
+        <div v-if="state.games.length" class="sidebar-foot">
+          <div><strong>{{ installedGameCount }}</strong><span>已安装</span></div>
+          <div><strong>{{ backupGameCount }}</strong><span>有备份</span></div>
+          <div :class="{ 'is-warn': outdatedGameCount > 0 }"><strong>{{ outdatedGameCount }}</strong><span>可更新</span></div>
         </div>
       </aside>
 
-      <main class="content-area">
-        <header class="topbar">
-          <div class="breadcrumb">
-            <span>管理中心</span>
-            <el-icon><ArrowRight /></el-icon>
-            <strong>游戏与更新</strong>
-          </div>
-          <div class="topbar-meta">
-            <span class="local-badge"><span class="status-dot"></span>本机安全处理</span>
-            <el-tag v-if="state.package" type="success" effect="dark" round>
-              <el-icon><CircleCheckFilled /></el-icon> {{ state.package.version }} · Windows x64
-            </el-tag>
-            <el-tag v-else type="info" effect="plain" round>等待选择更新包</el-tag>
-          </div>
-        </header>
+      <main class="content">
+        <div class="content-inner">
+          <p v-if="!onboardingDone" class="guide">
+            <el-icon><InfoFilled /></el-icon>
+            <span>按 1 → 2 → 3 的顺序完成即可，高亮的卡片是下一步。</span>
+          </p>
 
-        <section class="welcome-row">
-          <div class="welcome-copy">
-            <span class="eyebrow">A QUIET WAY TO UPDATE GAMES</span>
-            <h2>把 OptiScaler 更新<br /><em>变成清晰的三步</em></h2>
-            <p>统一管理多个游戏的安装、更新和回滚，每次操作都会留下可恢复的备份。</p>
-          </div>
-          <div class="welcome-rail">
-            <div class="step-track">
-              <div v-for="(step, index) in steps" :key="step.number" class="step-item" :class="{ 'is-done': step.done, 'is-active': index === activeStepIndex && !step.done }">
-                <span class="step-number">{{ step.number }}</span>
+          <!-- Reading order follows the task: what gets installed, where it goes, what to do, what happened. -->
+          <section class="card" :class="{ 'is-next': activeStepIndex === 0 }" aria-labelledby="sec-package">
+            <header class="card-head">
+              <div>
+                <h3 id="sec-package"><span class="sec-no">1</span>更新包</h3>
+                <p>要安装的 OptiScaler 版本，所有游戏共用。</p>
+              </div>
+              <span v-if="state.package" class="chip is-ready"><el-icon><CircleCheckFilled /></el-icon>已载入</span>
+              <span v-else class="chip is-warn"><el-icon><WarningFilled /></el-icon>尚未载入</span>
+            </header>
+            <div class="package-row">
+              <div class="package-info">
+                <span class="package-icon" :class="{ 'is-ready': state.package }"><el-icon><Box /></el-icon></span>
                 <div>
-                  <strong>{{ step.title }}</strong>
-                  <small>{{ step.description }}</small>
+                  <strong>{{ state.package ? state.package.displayName : '还没有选择更新包' }}</strong>
+                  <p class="path" :title="state.package?.source">{{ state.package ? state.package.source : '从右侧选择一种来源' }}</p>
                 </div>
               </div>
+              <div class="button-row">
+                <el-button :type="state.package ? 'default' : 'primary'" :icon="Document" :loading="isRunning('selectPackage')" :disabled="state.busy" @click="run('selectPackage')">选择 ZIP</el-button>
+                <el-button :icon="FolderOpened" :loading="isRunning('selectPackageFolder')" :disabled="state.busy" @click="run('selectPackageFolder')">选择目录</el-button>
+                <el-button :icon="Download" :loading="isRunning('downloadLatest')" :disabled="state.busy" @click="run('downloadLatest')">下载最新</el-button>
+              </div>
             </div>
-            <div class="metric-strip">
-              <div class="metric-item"><span>已管理游戏</span><strong>{{ state.games.length }}</strong></div>
-              <div class="metric-item"><span>已安装</span><strong>{{ installedGameCount }}</strong></div>
-              <div class="metric-item"><span>可恢复备份</span><strong>{{ backupGameCount }}</strong></div>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        <section class="overview-grid">
-          <el-card class="surface-card package-card" shadow="never">
-            <div class="card-heading">
+          <section class="card" :class="{ 'is-next': activeStepIndex === 1 }" aria-labelledby="sec-game">
+            <header class="card-head">
               <div>
-                <span class="card-kicker">STEP 01 · PACKAGE</span>
-                <h3>更新包</h3>
-                <p>所有游戏都会使用这里选中的版本。</p>
+                <h3 id="sec-game"><span class="sec-no">2</span>当前游戏</h3>
+                <p>在左侧列表中切换；下面是它现在的安装状态。</p>
               </div>
-              <el-icon class="heading-icon"><Collection /></el-icon>
-            </div>
-            <div v-if="state.package" class="package-detail">
-              <div class="version-line">
-                <span class="version-dot"></span>
-                <strong>{{ state.package.displayName }}</strong>
-                <el-tag size="small" type="success" effect="plain">已准备</el-tag>
-              </div>
-              <p class="path-line" :title="state.package.source">{{ state.package.source }}</p>
-            </div>
-            <div v-else class="inline-empty">
-              <el-icon><WarningFilled /></el-icon>
-              <span>选择本地 ZIP / 目录，或下载最新 Release</span>
-            </div>
-            <div class="card-actions">
-              <el-button type="primary" :loading="state.busy" @click="send('selectPackage')">
-                <el-icon><FolderOpened /></el-icon>
-                选择本地包
-              </el-button>
-              <el-button plain :loading="state.busy" @click="send('downloadLatest')">
-                <el-icon><Download /></el-icon>
-                下载最新 Release
-              </el-button>
-            </div>
-          </el-card>
+              <span v-if="selectedGame" class="chip" :class="statusPill.tone">
+                <el-icon v-if="statusPill.tone === 'is-ready'"><CircleCheckFilled /></el-icon>
+                <el-icon v-else-if="statusPill.tone === 'is-muted'"><InfoFilled /></el-icon>
+                <el-icon v-else><WarningFilled /></el-icon>
+                {{ statusPill.text }}
+              </span>
+            </header>
 
-          <el-card class="surface-card current-card" shadow="never">
-            <div class="card-heading">
-              <div>
-                <span class="card-kicker">STEP 02 · GAME</span>
-                <h3>当前游戏</h3>
-                <p>选择一个游戏查看安装状态。</p>
-              </div>
-              <el-icon class="heading-icon"><FolderOpened /></el-icon>
-            </div>
             <template v-if="selectedGame">
-              <div class="current-game-name">{{ selectedGame.name }}</div>
-              <div class="path-line" :title="selectedGame.path">{{ selectedGame.path }}</div>
-              <div class="detail-pills">
-                <div class="detail-pill"><span>已安装版本</span><strong>{{ selectedGame.installedVersion || '未安装' }}</strong></div>
-                <div class="detail-pill"><span>当前注入 DLL</span><strong>{{ selectedGame.managedProxyName || '尚未注入' }}</strong></div>
-                <div class="detail-pill status-pill" :class="selectedGame.installedVersion ? 'is-ready' : 'is-muted'">
-                  <el-icon v-if="selectedGame.installedVersion"><CircleCheckFilled /></el-icon>
-                  <el-icon v-else><InfoFilled /></el-icon>
-                  {{ selectedGame.installedVersion ? '已安装' : '等待安装' }}
+              <div class="game-head">
+                <span class="avatar is-large" :style="avatarStyle(selectedGame.name)">{{ avatarText(selectedGame.name) }}</span>
+                <div class="game-title">
+                  <h2>{{ selectedGame.name }}</h2>
+                  <p class="path" :title="selectedGame.path">{{ selectedGame.path }}</p>
                 </div>
               </div>
+              <dl class="facts">
+                <div>
+                  <dt>已安装版本</dt>
+                  <dd>{{ selectedGame.installedVersion || '未安装' }}</dd>
+                </div>
+                <div>
+                  <dt>更新包版本</dt>
+                  <dd :class="{ 'is-accent': selectedRelation === 'older' || selectedRelation === 'none' }">{{ state.package?.version || '未载入' }}</dd>
+                </div>
+                <div>
+                  <dt>代理 DLL</dt>
+                  <dd>{{ selectedGame.managedProxyName || selectedGame.proxyName }}</dd>
+                </div>
+                <div>
+                  <dt>上次更新</dt>
+                  <dd>{{ formatTime(selectedGame.lastUpdated) }}</dd>
+                </div>
+              </dl>
+              <p v-if="proxyPending" class="note is-warn">
+                <el-icon><InfoFilled /></el-icon>
+                代理已改为 {{ selectedGame.proxyName }}，下次安装 / 更新时生效（当前仍是 {{ selectedGame.managedProxyName }}）。
+              </p>
             </template>
-            <div v-else class="current-empty">
-              <div class="empty-orb"><el-icon><FolderOpened /></el-icon></div>
-              <div><strong>还没有选择游戏</strong><p>从左侧添加游戏后，在这里查看安装状态。</p></div>
+            <div v-else class="empty-block">
+              <span class="list-empty-icon"><el-icon><FolderOpened /></el-icon></span>
+              <div>
+                <strong>还没有添加游戏</strong>
+                <p>选择游戏实际运行的 EXE，管理器会记住它的目录。</p>
+              </div>
+              <el-button type="primary" :icon="Plus" :disabled="state.busy" @click="send('addGame')">添加游戏</el-button>
             </div>
-            <div class="card-actions compact-actions">
-              <el-button plain :disabled="!state.can.proxy || state.busy" @click="openProxyDialog">
-                <el-icon><Setting /></el-icon>
-                修改代理 DLL
-              </el-button>
-              <el-button plain :disabled="!state.can.openFolder || state.busy" @click="send('openFolder', { gameId: selectedGame?.id })">
-                <el-icon><FolderOpened /></el-icon>
-                打开游戏目录
-              </el-button>
-            </div>
-          </el-card>
-        </section>
+          </section>
 
-        <el-card class="surface-card action-card" shadow="never">
-          <div class="action-heading">
-            <div>
-              <span class="card-kicker">STEP 03 · ACTIONS</span>
-              <h3>开始操作</h3>
-              <p>管理器会先备份被替换的文件，已有 OptiScaler.ini 会保留。</p>
+          <section class="card" :class="{ 'is-next': activeStepIndex === 2 }" aria-labelledby="sec-actions">
+            <header class="card-head">
+              <div>
+                <h3 id="sec-actions"><span class="sec-no">3</span>操作</h3>
+                <p>{{ state.guidance }}</p>
+              </div>
+            </header>
+            <div class="action-groups">
+              <div class="action-group">
+                <h4>安装与更新</h4>
+                <p>先备份被替换的文件，再复制更新包；已有的 OptiScaler.ini 会保留。</p>
+                <div class="button-row">
+                  <el-button type="primary" class="install-button" :icon="Upload" :disabled="!state.can.installCurrent || state.busy" :loading="isRunning('installCurrent')" @click="run('installCurrent', { gameId: selectedGame?.id })">
+                    {{ installLabel }}
+                  </el-button>
+                  <el-button :icon="Refresh" :disabled="!state.can.installAll || state.busy" :loading="isRunning('installAll')" @click="confirmInstallAll">更新全部游戏</el-button>
+                </div>
+              </div>
+              <div class="action-group">
+                <h4>维护</h4>
+                <p>不改变已安装的版本。</p>
+                <div class="button-row">
+                  <el-button :icon="Setting" :disabled="!state.can.proxy || state.busy" @click="openProxyDialog">修改代理 DLL</el-button>
+                  <el-button :icon="FolderOpened" :disabled="!state.can.openFolder || state.busy" @click="send('openFolder', { gameId: selectedGame?.id })">打开游戏目录</el-button>
+                </div>
+              </div>
+              <div class="action-group is-danger">
+                <h4>撤销与移除</h4>
+                <p>执行前都会再次确认；游戏本体不会被删除。</p>
+                <div class="button-row">
+                  <el-button :icon="RefreshLeft" :disabled="!state.can.restore || state.busy" :loading="isRunning('restore')" @click="confirmRestore">恢复备份</el-button>
+                  <el-button type="warning" plain :icon="Delete" :disabled="!state.can.uninstall || state.busy" :loading="isRunning('uninstall')" @click="confirmUninstall">卸载 OptiScaler</el-button>
+                  <el-button type="danger" plain :icon="Close" :disabled="!state.can.remove || state.busy" @click="confirmRemove">移除记录</el-button>
+                </div>
+              </div>
             </div>
-            <el-tag v-if="state.busy" type="warning" effect="dark" round>正在处理</el-tag>
-            <el-tag v-else-if="state.can.installCurrent || state.can.installAll" type="success" effect="plain" round>可以开始</el-tag>
-            <el-tag v-else type="info" effect="plain" round>等待前置步骤</el-tag>
-          </div>
-          <div class="action-grid">
-            <div class="primary-action">
-              <el-button type="primary" size="large" class="install-button" :disabled="!state.can.installCurrent || state.busy" :loading="state.busy" @click="send('installCurrent', { gameId: selectedGame?.id })">
-                <el-icon><Upload /></el-icon>
-                安装 / 更新当前游戏
-              </el-button>
-              <span>自动创建备份，出现问题时可以恢复。</span>
-            </div>
-            <div class="secondary-actions">
-              <el-button :disabled="!state.can.installAll || state.busy" @click="confirmInstallAll">
-                <el-icon><Refresh /></el-icon>
-                批量更新所有游戏
-              </el-button>
-              <el-button :disabled="!state.can.restore || state.busy" @click="confirmRestore">
-                <el-icon><RefreshLeft /></el-icon>
-                恢复最近一次备份
-              </el-button>
-              <el-button type="warning" plain :disabled="!state.can.uninstall || state.busy" @click="confirmUninstall">
-                <el-icon><Delete /></el-icon>
-                卸载 OptiScaler
-              </el-button>
-              <el-button type="danger" plain :disabled="!state.can.remove || state.busy" @click="confirmRemove">
-                <el-icon><Delete /></el-icon>
-                移除当前记录
-              </el-button>
-            </div>
-          </div>
-          <div class="guidance-line"><el-icon><InfoFilled /></el-icon> {{ state.guidance }}</div>
-        </el-card>
+          </section>
 
-        <el-card class="surface-card log-card" shadow="never">
-          <div class="log-heading">
-            <div>
-              <span class="card-kicker">ACTIVITY LOG</span>
-              <h3>最近操作</h3>
+          <section class="card log-card" :class="{ 'is-open': logOpen }" aria-labelledby="sec-log">
+            <div class="log-head">
+              <button class="log-toggle" type="button" :aria-expanded="logOpen" aria-controls="log-view" @click="logOpen = !logOpen">
+                <el-icon class="log-caret"><ArrowDown /></el-icon>
+                <h3 id="sec-log">操作日志</h3>
+                <span v-if="!logOpen" class="log-preview" :class="logLineClass(lastLogLine)">{{ lastLogLine || '暂无记录' }}</span>
+              </button>
+              <div v-if="logOpen" class="button-row">
+                <el-button text size="small" :icon="CopyDocument" :disabled="!state.logs.length" @click="copyLog">复制</el-button>
+                <el-button text size="small" :icon="Delete" :disabled="!state.logs.length" @click="send('clearLog')">清空</el-button>
+              </div>
+              <span v-else-if="state.logs.length" class="count">{{ state.logs.length }}</span>
             </div>
-            <el-button text @click="send('clearLog')"><el-icon><CopyDocument /></el-icon> 清空</el-button>
-          </div>
-          <el-input :model-value="logsText" type="textarea" readonly resize="none" class="log-input" placeholder="完成操作后，详细日志会显示在这里。" />
-        </el-card>
+            <div v-show="logOpen" id="log-view" ref="logView" class="log-view" role="log" aria-live="polite" tabindex="0">
+              <p v-if="!state.logs.length" class="log-empty">完成操作后，详细日志会显示在这里。</p>
+              <p v-for="(line, index) in state.logs" :key="index" class="log-line" :class="logLineClass(line)">{{ line }}</p>
+            </div>
+          </section>
 
-        <footer class="content-footer">
-          <span><span class="footer-dot"></span> OptiScaler 多游戏管理器</span>
-          <span>文件只在本机处理 · 备份可恢复</span>
-        </footer>
+          <footer class="content-foot">所有文件只在本机处理</footer>
+        </div>
       </main>
 
       <el-dialog v-model="proxyDialogVisible" title="修改代理 DLL" width="420px" align-center>
-        <p class="dialog-copy">选择游戏加载 OptiScaler 时使用的代理文件名。通常使用 dxgi.dll；Vulkan、商店版或其他 Loader 可能需要不同名称。</p>
+        <p class="dialog-copy">选择游戏加载 OptiScaler 时使用的代理文件名。通常使用 dxgi.dll；Vulkan、商店版或其他 Loader 可能需要不同名称。修改后在下次安装 / 更新时生效。</p>
         <el-select v-model="proxyDraft" class="proxy-select" placeholder="选择代理 DLL">
           <el-option v-for="proxy in proxyOptions" :key="proxy" :label="proxy" :value="proxy" />
         </el-select>
         <template #footer>
           <el-button @click="proxyDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="saveProxy">保存设置</el-button>
+          <el-button type="primary" @click="saveProxy">保存</el-button>
         </template>
       </el-dialog>
     </div>

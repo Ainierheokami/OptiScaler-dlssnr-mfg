@@ -93,11 +93,37 @@ public static class PackageService
         var zipPath = Path.Combine(downloadDirectory, SanitizeFileName(assetName));
 
         progress?.Report($"正在下载 {assetName}...");
-        using var downloadResponse = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        downloadResponse.EnsureSuccessStatusCode();
-        await using var input = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken);
-        await using var output = File.Create(zipPath);
-        await input.CopyToAsync(output, cancellationToken);
+        using (var downloadResponse = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+        {
+            downloadResponse.EnsureSuccessStatusCode();
+            var totalBytes = downloadResponse.Content.Headers.ContentLength ?? 0;
+            await using var input = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken);
+
+            // The file must be closed before the ZIP is opened for extraction below: File.Create
+            // holds it exclusively, so loading the package inside this scope fails with a sharing
+            // violation and can read a partially flushed archive.
+            await using var output = File.Create(zipPath);
+            var buffer = new byte[81920];
+            long receivedBytes = 0;
+            var lastStep = -1;
+            int count;
+            while ((count = await input.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+                receivedBytes += count;
+                if (totalBytes <= 0)
+                    continue;
+
+                // One line per 10 % keeps the activity log readable.
+                var step = (int)(receivedBytes * 10 / totalBytes);
+                if (step == lastStep)
+                    continue;
+                lastStep = step;
+                progress?.Report(
+                    $"下载进度 {step * 10}%（{receivedBytes / 1048576.0:F1} / {totalBytes / 1048576.0:F1} MB）");
+            }
+        }
+
         progress?.Report("下载完成，正在检查包内容...");
         return await LoadFromPathAsync(zipPath);
     }
