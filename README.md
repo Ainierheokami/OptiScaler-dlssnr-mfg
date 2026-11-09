@@ -65,7 +65,36 @@ Build a lightweight manager package with:
 .\DLSS5Manager\Build-DLSS5Manager.ps1
 ```
 
-Add the current integration package for offline installation with `-IncludeOfflinePackage`. See [`DLSS5Manager/README.md`](DLSS5Manager/README.md) for the install flow and recovery behavior.
+Add the current Core package for offline installation with `-IncludeOfflinePackage`. See [`DLSS5Manager/README.md`](DLSS5Manager/README.md) for the install flow and recovery behavior.
+
+## Release packaging
+
+The release workflow separates files that change frequently from large external runtime files:
+
+- `OptiScaler-core-<version>.zip` contains the project DLLs, installer scripts, documentation and licenses.
+- `OptiScaler-steam-<version>.*` is an optional companion artifact made from a separately obtained Steam or third-party runtime package.
+- The Core package never copies the Steam/NVIDIA/Streamline runtime bundle from a local build directory.
+
+Build the frequently updated Core package with:
+
+```powershell
+.\package_release.ps1 -Force
+```
+
+Use `-SkipBuild` when the current `x64\Release\a` output already contains the build you want to package.
+
+When an external companion package is available locally, publish it separately or publish both artifacts
+in one run:
+
+```powershell
+.\package_release.ps1 `
+    -PackageSet Both `
+    -SteamPackagePath '.\external-packages\steam\streamline' `
+    -Force
+```
+
+The external input is not tracked by Git. The complete workflow and companion metadata format are
+documented in [`docs/EXTERNAL-STEAM-PACKAGE.md`](docs/EXTERNAL-STEAM-PACKAGE.md).
 
 ## Heokami versioning and integration ledger
 
@@ -117,7 +146,7 @@ are kept so a future maintainer can inspect the exact local merge or port with
 | [Coldwood1026/dlssg_for_sm75](https://github.com/Coldwood1026/dlssg_for_sm75) | SM75/SM86 CUDA re-host assets for the RTX 20/30 fallback runtime | Pinned source commit `c60c2aa363c7e66a523122aa5cec9c884658ad5f` and the corresponding license/source note are in `OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt`. |
 | sdli1995 0.3.x native sidecar | Optional hash-pinned native 6X provider for the Ampere/Turing path | Added by `e1c88ca0`; accepted hashes `3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d` (310.9/6X) and `a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d` (310.1/4X). The binary is user-supplied, loaded as-is, not patched or redistributed, and no public source URL is claimed without a verifiable provenance record. |
 | [RenoDX](https://github.com/clshortfuse/renodx) | DLSS-NR colour composition: luminance-ratio upgrade, OkLab hue correction, neutral-axis gamut compression and blend model | Reimplemented in `OptiScaler/shaders/dlssnr/precompile/dlssnr.hlsl`; attribution and MIT text are in `Licenses/RenoDX_ATTRIBUTION.txt`. |
-| NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | Proprietary NGX/DLSS and Streamline runtime contracts and presentation behavior | Runtime binaries remain separately identified in `dist/` and their license files; NVIDIA binaries are not relicensed by this project. |
+| NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | Proprietary NGX/DLSS and Streamline runtime contracts and presentation behavior | Runtime binaries are supplied through a separately obtained external companion package; NVIDIA binaries are not relicensed or redistributed by this project. |
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
 
 ### Recent Heokami milestones

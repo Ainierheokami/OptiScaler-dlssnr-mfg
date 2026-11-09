@@ -48,6 +48,7 @@ public static class PackageService
             throw new InvalidOperationException("该 Release 没有可下载的资源。");
 
         JsonElement selected = default;
+        JsonElement fallback = default;
         foreach (var asset in assets.EnumerateArray())
         {
             if (!asset.TryGetProperty("name", out var nameElement) ||
@@ -58,12 +59,29 @@ public static class PackageService
             if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) || selected.ValueKind == JsonValueKind.Undefined)
+            // Core is the manager's update payload. A release may also contain a
+            // separately supplied Steam/runtime archive, which must never be selected
+            // because it does not contain the project DLLs.
+            if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
+            {
                 selected = asset;
+                break;
+            }
+
+            if (fallback.ValueKind == JsonValueKind.Undefined &&
+                name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
+                !name.Contains("steam", StringComparison.OrdinalIgnoreCase) &&
+                !name.Contains("manager", StringComparison.OrdinalIgnoreCase))
+            {
+                fallback = asset;
+            }
         }
 
         if (selected.ValueKind == JsonValueKind.Undefined)
-            throw new InvalidOperationException("最新 Release 中没有找到 ZIP 包。");
+            selected = fallback;
+
+        if (selected.ValueKind == JsonValueKind.Undefined)
+            throw new InvalidOperationException("最新 Release 中没有找到 OptiScaler Core ZIP 包。文件名应包含 OptiScaler-core。");
 
         var assetName = selected.GetProperty("name").GetString() ?? "OptiScaler-latest.zip";
         var downloadUrl = selected.GetProperty("browser_download_url").GetString()

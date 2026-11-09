@@ -2,15 +2,52 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [string]$OutputRoot = 'artifacts',
-    [switch]$IncludeOfflinePackage
+    [switch]$IncludeOfflinePackage,
+    [string]$OfflinePackagePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptDirectory = Split-Path -Parent $PSCommandPath
 $root = Split-Path -Parent $scriptDirectory
+$root = [IO.Path]::GetFullPath($root)
+$outputRootPath = if ([IO.Path]::IsPathRooted($OutputRoot)) {
+    [IO.Path]::GetFullPath($OutputRoot)
+}
+else {
+    [IO.Path]::GetFullPath((Join-Path $root $OutputRoot))
+}
 $project = Join-Path $root 'DLSS5Manager\DLSS5Manager.csproj'
 $webRoot = Join-Path $root 'DLSS5Manager\WebUi'
 $resource = Join-Path $root 'OptiScaler\resource.h'
+
+$versionLine = Get-Content -LiteralPath $resource | Where-Object { $_ -match 'HEOKAMI_VERSION_STR' } | Select-Object -First 1
+if ($versionLine -notmatch '"([^"]+)"') { throw "Unable to read HEOKAMI_VERSION_STR from $resource" }
+$version = $Matches[1]
+
+if (-not [string]::IsNullOrWhiteSpace($OfflinePackagePath)) {
+    $IncludeOfflinePackage = $true
+}
+
+$packageSource = $null
+if ($IncludeOfflinePackage) {
+    $packageSource = if ([string]::IsNullOrWhiteSpace($OfflinePackagePath)) {
+        Join-Path $root ('release\core\' + $version)
+    }
+    elseif ([IO.Path]::IsPathRooted($OfflinePackagePath)) {
+        [IO.Path]::GetFullPath($OfflinePackagePath)
+    }
+    else {
+        [IO.Path]::GetFullPath((Join-Path $root $OfflinePackagePath))
+    }
+
+    if (-not (Test-Path -LiteralPath $packageSource)) {
+        throw "Offline package not found: $packageSource"
+    }
+    if ((Test-Path -LiteralPath $packageSource -PathType Leaf) -and [IO.Path]::GetExtension($packageSource) -ne '.zip') {
+        throw "OfflinePackagePath must be a Core package directory or .zip: $packageSource"
+    }
+}
+
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw 'npm is required to build the Element Plus interface.' }
 Push-Location $webRoot
 try {
@@ -25,13 +62,9 @@ finally {
     Pop-Location
 }
 
-$versionLine = Get-Content -LiteralPath $resource | Where-Object { $_ -match 'HEOKAMI_VERSION_STR' } | Select-Object -First 1
-if ($versionLine -notmatch '"([^"]+)"') { throw "Unable to read HEOKAMI_VERSION_STR from $resource" }
-$version = $Matches[1]
-
 $publishRoot = Join-Path $root ('DLSS5Manager\bin\' + $Configuration + '\net8.0-windows\win-x64\publish')
-$stage = Join-Path $root ($OutputRoot + '\DLSS5Manager-' + $version)
-$archive = Join-Path $root ($OutputRoot + '\DLSS5Manager-' + $version + '.zip')
+$stage = Join-Path $outputRootPath ('DLSS5Manager-' + $version)
+$archive = Join-Path $outputRootPath ('DLSS5Manager-' + $version + '.zip')
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -50,23 +83,33 @@ Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.bat')
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (Join-Path $stage 'README.md')
 
 $packageMode = 'download-or-local'
-if ($IncludeOfflinePackage) { $packageMode = 'offline' }
+if ($IncludeOfflinePackage) { $packageMode = 'offline-core' }
 $sourceConfig = [ordered]@{
     managerVersion = '1.0.0'
     integration = $version
     defaultGitHubApi = 'https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest'
     packageMode = $packageMode
+    offlinePackage = if ($IncludeOfflinePackage) { 'packages/' + $version } else { $null }
 } | ConvertTo-Json
 $sourceConfig | Set-Content -LiteralPath (Join-Path $stage 'manager.json') -Encoding UTF8
 
 if ($IncludeOfflinePackage) {
-    $packageSource = Join-Path $root ('release\' + $version)
-    if (-not (Test-Path -LiteralPath (Join-Path $packageSource 'OptiScaler.dll'))) {
-        throw "Offline package not found: $packageSource"
-    }
     $packagesDirectory = Join-Path $stage 'packages'
-    New-Item -ItemType Directory -Force -Path $packagesDirectory | Out-Null
-    Copy-Item -LiteralPath $packageSource -Destination (Join-Path $packagesDirectory $version) -Recurse
+    $offlineDestination = Join-Path $packagesDirectory $version
+    New-Item -ItemType Directory -Force -Path $offlineDestination | Out-Null
+
+    if (Test-Path -LiteralPath $packageSource -PathType Container) {
+        foreach ($item in Get-ChildItem -LiteralPath $packageSource -Force) {
+            Copy-Item -LiteralPath $item.FullName -Destination $offlineDestination -Recurse -Force
+        }
+    }
+    elseif (Test-Path -LiteralPath $packageSource -PathType Leaf) {
+        Expand-Archive -LiteralPath $packageSource -DestinationPath $offlineDestination -Force
+    }
+
+    if (-not (Get-ChildItem -LiteralPath $offlineDestination -Filter 'OptiScaler.dll' -Recurse -File | Select-Object -First 1)) {
+        throw "Offline Core package does not contain OptiScaler.dll: $packageSource"
+    }
 }
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'DLSS5Manager.exe')).Hash

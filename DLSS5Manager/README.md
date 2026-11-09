@@ -28,7 +28,13 @@
 
 `https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest`
 
-如果 Release 没有 ZIP 资源，请使用本地 ZIP/目录。默认 Release 版本以当前集成版本为准，后续会随管理器包更新。
+管理器会优先选择名称为 `OptiScaler-core-<version>.zip` 的 Core 包；同一个 Release 中的
+`OptiScaler-steam-<version>.*` 是外部运行库伴侣包，不会被管理器误当成更新包。如果 Release
+没有 Core ZIP，请使用本地 Core ZIP/目录。
+
+Core 包只包含本项目高频迭代的 DLL、安装脚本、文档和许可证。Steam、NVIDIA DLSS、Streamline
+等体积较大的第三方运行库不再由本项目默认提供，也不会被自动并入 Core 包。外部包的来源和
+打包方式见 [`docs/EXTERNAL-STEAM-PACKAGE.md`](../docs/EXTERNAL-STEAM-PACKAGE.md)。
 
 ## 构建
 
@@ -40,10 +46,22 @@
 .\DLSS5Manager\Build-DLSS5Manager.ps1
 ```
 
-生成的轻量安装包在 `artifacts\DLSS5Manager-heokami-XXX.zip`。如果需要把当前仓库的完整 OptiScaler 包一并放入离线安装包：
+生成的轻量安装包在 `artifacts\DLSS5Manager-heokami-XXX.zip`。如果需要把当前构建的 Core 包
+放入离线管理器包，先生成 Core 包：
 
 ```powershell
+.\package_release.ps1 -Force
 .\DLSS5Manager\Build-DLSS5Manager.ps1 -IncludeOfflinePackage
 ```
 
-离线包会明显变大，因为它包含 DLSS、Streamline 和 FidelityFX 运行库。建议普通分发使用轻量包，让管理器按需下载或选择本地包。
+默认离线路径是 `release\core\heokami-XXX`。也可以显式指定 Core 目录或 Core ZIP：
+
+```powershell
+.\DLSS5Manager\Build-DLSS5Manager.ps1 `
+    -IncludeOfflinePackage `
+    -OfflinePackagePath '.\release\core\heokami-XXX'
+```
+
+离线管理器包只会携带 Core 内容，不会把 Steam/NVIDIA/Streamline 运行库复制进去。普通分发
+建议使用轻量管理器包，让管理器按需下载 Core，或选择本地 Core 包；外部 Steam 包继续单独
+获取和发布。

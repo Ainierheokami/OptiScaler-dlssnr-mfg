@@ -445,7 +445,7 @@ CyberFSR/imgui.ini
 /OptiScaler/resource_build_commit.h
 /OptiScaler/misc/Telemetry.cpp
 /OptiScaler/misc/Telemetry.h
-release
+/release/
 
 # Local test, diagnostic, and packaging outputs
 _test-unexpected-restart/
