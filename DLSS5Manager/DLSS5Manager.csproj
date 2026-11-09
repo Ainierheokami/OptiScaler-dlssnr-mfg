@@ -29,6 +29,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <TargetPath>web\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
+      <!-- Keep the page beside the executable. Without this the single-file bundler takes the
+           web files as bundle candidates and the script bundle never reaches publish\web,
+           leaving a window that loads index.html and stays blank. -->
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
   </ItemGroup>
 </Project>
