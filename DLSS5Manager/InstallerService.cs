@@ -36,12 +36,25 @@ public static class InstallerService
             .FirstOrDefault(name => IsOptiScalerProxy(Path.Combine(profile.InstallDirectory, name)));
     }
 
-    public static async Task<InstallationResult> InstallAsync(
+    // Backing up and copying a package is tens of megabytes of blocking file I/O. It runs on a
+    // worker thread so the window keeps painting and the log keeps scrolling; progress is marshalled
+    // back to the UI thread by Progress<T>.
+    public static Task<InstallationResult> InstallAsync(
         PackageInfo package,
         GameProfile profile,
         AppStore store,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => Install(package, profile, store, progress, cancellationToken), cancellationToken);
+    }
+
+    private static InstallationResult Install(
+        PackageInfo package,
+        GameProfile profile,
+        AppStore store,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
     {
         ValidateProfile(profile);
         var gameDirectory = Path.GetFullPath(profile.InstallDirectory);
