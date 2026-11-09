@@ -17,6 +17,7 @@ import {
   Plus,
   Refresh,
   RefreshLeft,
+  Search,
   Setting,
   Upload,
   WarningFilled
@@ -48,7 +49,8 @@ const emptyState = () => ({
     restore: false,
     proxy: false,
     openFolder: false,
-    remove: false
+    remove: false,
+    uninstall: false
   }
 })
 
@@ -56,14 +58,28 @@ const state = reactive(emptyState())
 const proxyDialogVisible = ref(false)
 const proxyDraft = ref('dxgi.dll')
 const bridgeAvailable = ref(false)
+const gameQuery = ref('')
 
 const selectedGame = computed(() => state.selectedGame || state.games.find(game => game.id === state.selectedGameId) || null)
 const logsText = computed(() => state.logs.join('\n'))
 const packageReady = computed(() => Boolean(state.package))
+const filteredGames = computed(() => {
+  const query = gameQuery.value.trim().toLocaleLowerCase()
+  if (!query) return state.games
+  return state.games.filter(game => `${game.name} ${game.path}`.toLocaleLowerCase().includes(query))
+})
+const installedGameCount = computed(() => state.games.filter(game => game.installedVersion).length)
+const backupGameCount = computed(() => state.games.filter(game => game.hasBackup).length)
+const activeStepIndex = computed(() => {
+  if (!packageReady.value) return 0
+  if (!selectedGame.value) return 1
+  if (!state.can.installCurrent && !state.can.installAll) return 2
+  return 2
+})
 const steps = computed(() => [
   { number: '01', title: '选择更新包', description: '准备要安装的版本', done: packageReady.value },
   { number: '02', title: '添加游戏', description: '选择实际加载的 EXE', done: Boolean(selectedGame.value) },
-  { number: '03', title: '安装或更新', description: '备份后复制文件', done: state.can.installCurrent || state.can.installAll }
+  { number: '03', title: '安装或更新', description: '备份后复制文件', done: Boolean(selectedGame.value?.installedVersion) }
 ])
 
 function send(type, payload = {}) {
@@ -172,6 +188,7 @@ async function confirmUninstall() {
     // User cancelled the confirmation.
   }
 }
+
 onMounted(() => {
   bridgeAvailable.value = Boolean(window.chrome?.webview)
   if (bridgeAvailable.value) {
@@ -229,9 +246,22 @@ onUnmounted(() => {
             </el-button>
           </div>
         </div>
-        <div class="game-list" :class="{ 'is-empty': !state.games.length }">
+
+        <el-input
+          v-if="state.games.length"
+          v-model="gameQuery"
+          class="game-search"
+          clearable
+          size="small"
+          aria-label="搜索游戏"
+          placeholder="搜索游戏或安装路径"
+        >
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+
+        <div class="game-list" :class="{ 'is-empty': !state.games.length || !filteredGames.length }">
           <button
-            v-for="game in state.games"
+            v-for="game in filteredGames"
             :key="game.id"
             class="game-item"
             :class="{ 'is-selected': game.id === state.selectedGameId }"
@@ -243,9 +273,15 @@ onUnmounted(() => {
               <strong>{{ game.name }}</strong>
               <small>{{ game.installedVersion || '尚未安装 OptiScaler' }}</small>
             </span>
+            <span v-if="game.hasBackup" class="game-backup-dot" title="已有可恢复备份"></span>
             <el-icon v-if="game.id === state.selectedGameId" class="game-arrow"><ArrowRight /></el-icon>
           </button>
           <el-empty v-if="!state.games.length" :image-size="58" description="还没有添加游戏" />
+          <div v-else-if="!filteredGames.length" class="filtered-empty">
+            <el-icon><Search /></el-icon>
+            <strong>没有找到匹配的游戏</strong>
+            <span>尝试搜索名称或安装路径</span>
+          </div>
         </div>
 
         <div class="sidebar-footer">
@@ -261,6 +297,7 @@ onUnmounted(() => {
             <strong>游戏与更新</strong>
           </div>
           <div class="topbar-meta">
+            <span class="local-badge"><span class="status-dot"></span>本机安全处理</span>
             <el-tag v-if="state.package" type="success" effect="dark" round>
               <el-icon><CircleCheckFilled /></el-icon> {{ state.package.version }} · Windows x64
             </el-tag>
@@ -274,13 +311,20 @@ onUnmounted(() => {
             <h2>把 OptiScaler 更新<br /><em>变成清晰的三步</em></h2>
             <p>统一管理多个游戏的安装、更新和回滚，每次操作都会留下可恢复的备份。</p>
           </div>
-          <div class="step-track">
-            <div v-for="step in steps" :key="step.number" class="step-item" :class="{ 'is-done': step.done }">
-              <span class="step-number">{{ step.number }}</span>
-              <div>
-                <strong>{{ step.title }}</strong>
-                <small>{{ step.description }}</small>
+          <div class="welcome-rail">
+            <div class="step-track">
+              <div v-for="(step, index) in steps" :key="step.number" class="step-item" :class="{ 'is-done': step.done, 'is-active': index === activeStepIndex && !step.done }">
+                <span class="step-number">{{ step.number }}</span>
+                <div>
+                  <strong>{{ step.title }}</strong>
+                  <small>{{ step.description }}</small>
+                </div>
               </div>
+            </div>
+            <div class="metric-strip">
+              <div class="metric-item"><span>已管理游戏</span><strong>{{ state.games.length }}</strong></div>
+              <div class="metric-item"><span>已安装</span><strong>{{ installedGameCount }}</strong></div>
+              <div class="metric-item"><span>可恢复备份</span><strong>{{ backupGameCount }}</strong></div>
             </div>
           </div>
         </section>
@@ -333,7 +377,7 @@ onUnmounted(() => {
               <div class="path-line" :title="selectedGame.path">{{ selectedGame.path }}</div>
               <div class="detail-pills">
                 <div class="detail-pill"><span>已安装版本</span><strong>{{ selectedGame.installedVersion || '未安装' }}</strong></div>
-                <div class="detail-pill"><span>当前注入 DLL</span><strong>{{ selectedGame.managedProxyName || "尚未注入" }}</strong></div>
+                <div class="detail-pill"><span>当前注入 DLL</span><strong>{{ selectedGame.managedProxyName || '尚未注入' }}</strong></div>
                 <div class="detail-pill status-pill" :class="selectedGame.installedVersion ? 'is-ready' : 'is-muted'">
                   <el-icon v-if="selectedGame.installedVersion"><CircleCheckFilled /></el-icon>
                   <el-icon v-else><InfoFilled /></el-icon>
