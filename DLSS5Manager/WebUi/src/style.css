@@ -89,8 +89,7 @@ ol { list-style: none; }
 }
 .titlebar-brand { display: flex; align-items: center; gap: 10px; font-size: 13px; letter-spacing: .01em; }
 .titlebar-brand strong { font-weight: 650; }
-.brand-mark { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; color: #fff; background: linear-gradient(140deg, #a495ff, #6f5df0); box-shadow: 0 4px 14px rgba(111, 93, 240, .4); }
-.brand-mark .el-icon { font-size: 14px; }
+.brand-mark { width: 24px; height: 24px; display: block; border-radius: 7px; box-shadow: 0 4px 14px rgba(111, 93, 240, .4); pointer-events: none; }
 .titlebar-status { margin-left: auto; display: flex; align-items: center; }
 .window-actions { align-self: stretch; display: flex; }
 .window-action { width: 46px; display: grid; place-items: center; border: 0; color: var(--text-2); background: transparent; cursor: pointer; transition: background .15s, color .15s; }
@@ -174,6 +173,7 @@ ol { list-style: none; }
 .card-head h3 { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 650; }
 .card-head p { margin-top: 3px; padding-left: 31px; color: var(--text-3); font-size: 12.5px; }
 .sec-no { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: var(--accent-strong); background: var(--accent-soft); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sec-no.is-icon { font-size: 13px; }
 .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .button-row .el-button { margin: 0; }
 
@@ -218,6 +218,15 @@ ol { list-style: none; }
 .install-button { min-width: 240px; height: 42px; padding: 0 22px; border-radius: 11px; font-size: 14px; font-weight: 650; }
 .action-group:first-child .el-button:not(.install-button) { height: 42px; border-radius: 11px; }
 
+/* diagnostics: options on the left, the one action on the right */
+.diagnostics-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 18px; margin-bottom: 12px; }
+.diagnostics-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.diagnostics-options .el-checkbox { height: 32px; margin: 0; }
+.diagnostics-options .el-checkbox__label { font-size: 13px; }
+.field { display: flex; align-items: center; gap: 9px; color: var(--text-2); font-size: 13px; }
+.window-select { width: 140px; }
+.path-inline { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+
 /* log, folded by default */
 .log-card { padding: 6px 12px 6px 8px; }
 .log-card.is-open { padding-bottom: 14px; }
@@ -249,6 +258,8 @@ ol { list-style: none; }
 /* Element's plain warning / danger buttons assume a light page; restate them for this one. */
 .app-shell .el-button--warning.is-plain { --el-button-bg-color: transparent; --el-button-border-color: rgba(240, 180, 105, .34); --el-button-text-color: var(--warn); --el-button-hover-bg-color: var(--warn-soft); --el-button-hover-border-color: rgba(240, 180, 105, .6); --el-button-hover-text-color: var(--warn); --el-button-active-bg-color: var(--warn-soft); --el-button-active-border-color: var(--warn); --el-button-active-text-color: var(--warn); --el-button-disabled-bg-color: transparent; --el-button-disabled-border-color: var(--line); --el-button-disabled-text-color: #555c6d; }
 .app-shell .el-button--danger.is-plain { --el-button-bg-color: transparent; --el-button-border-color: rgba(240, 138, 156, .34); --el-button-text-color: var(--danger); --el-button-hover-bg-color: var(--danger-soft); --el-button-hover-border-color: rgba(240, 138, 156, .6); --el-button-hover-text-color: var(--danger); --el-button-active-bg-color: var(--danger-soft); --el-button-active-border-color: var(--danger); --el-button-active-text-color: var(--danger); --el-button-disabled-bg-color: transparent; --el-button-disabled-border-color: var(--line); --el-button-disabled-text-color: #555c6d; }
+.app-shell .el-button--primary.is-plain { --el-button-bg-color: var(--accent-soft); --el-button-border-color: rgba(155, 140, 255, .4); --el-button-text-color: var(--accent-strong); --el-button-hover-bg-color: rgba(155, 140, 255, .24); --el-button-hover-border-color: rgba(155, 140, 255, .65); --el-button-hover-text-color: #fff; --el-button-active-bg-color: rgba(155, 140, 255, .2); --el-button-active-border-color: var(--accent); --el-button-active-text-color: #fff; background-image: none; box-shadow: none; }
+.app-shell .el-checkbox { --el-checkbox-text-color: var(--text-2); --el-checkbox-bg-color: transparent; --el-checkbox-input-border: 1px solid var(--line-strong); --el-checkbox-checked-text-color: var(--text); --el-checkbox-disabled-input-fill: transparent; --el-checkbox-disabled-border-color: var(--line); font-weight: 400; }
 .app-shell .el-button.is-plain.is-disabled, .app-shell .el-button.is-plain.is-disabled:hover { color: #555c6d; background: transparent; border-color: var(--line); }
 .app-shell .el-button.is-text { --el-button-bg-color: transparent; --el-button-border-color: transparent; --el-button-text-color: var(--text-2); --el-button-disabled-bg-color: transparent; --el-button-disabled-border-color: transparent; padding: 8px 10px; }
 .app-shell .el-button.is-text:not(.is-disabled):hover { background: rgba(255, 255, 255, .07); color: var(--text); }

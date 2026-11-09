@@ -55,6 +55,8 @@ public sealed class MainForm : Form
     private bool _webReady;
     private bool _startupLoaded;
     private FormWindowState _lastWindowState = FormWindowState.Normal;
+    private string? _lastDiagnosticsPath;
+    private string? _lastDiagnosticsGame;
 
     public MainForm()
     {
@@ -74,6 +76,15 @@ public sealed class MainForm : Form
         ClientSize = new Size(1280, 840);
         BackColor = Color.FromArgb(11, 16, 32);
         FormBorderStyle = FormBorderStyle.None;
+        try
+        {
+            // The taskbar and Alt+Tab use the form icon; reuse the one compiled into the executable.
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? Icon;
+        }
+        catch
+        {
+            // A missing icon must not stop the manager from starting.
+        }
         MaximizeBox = true;
         MinimizeBox = true;
         ResizeRedraw = true;
@@ -244,7 +255,8 @@ public sealed class MainForm : Form
             // The page disables these while busy, but a queued click can still arrive. Two file
             // operations must never overlap on the same game directory.
             var changesFiles = type is "selectPackage" or "selectPackageFolder" or "downloadLatest"
-                or "installCurrent" or "installAll" or "restore" or "uninstall" or "removeGame" or "setProxy";
+                or "installCurrent" or "installAll" or "restore" or "uninstall" or "removeGame" or "setProxy"
+                or "collectDiagnostics";
             if (_busy && changesFiles)
             {
                 PostToast("info", "正在处理上一个操作，请稍候。");
@@ -292,6 +304,16 @@ public sealed class MainForm : Form
                     break;
                 case "uninstall":
                     await UninstallAsync(ReadString(root, "gameId"));
+                    break;
+                case "collectDiagnostics":
+                    await CollectDiagnosticsAsync(
+                        ReadString(root, "gameId"),
+                        ReadInt(root, "eventHours", 24),
+                        ReadBool(root, "includeDumps", true),
+                        ReadBool(root, "configureLocalDumps", false));
+                    break;
+                case "revealDiagnostics":
+                    RevealDiagnostics();
                     break;
                 case "clearLog":
                     _logs.Clear();
@@ -518,6 +540,68 @@ public sealed class MainForm : Form
             FileName = profile.InstallDirectory,
             UseShellExecute = true
         });
+    }
+
+    private async Task CollectDiagnosticsAsync(string? gameId, int eventHours, bool includeDumps, bool configureLocalDumps)
+    {
+        var profile = FindProfile(gameId);
+        if (profile is null)
+        {
+            PostToast("info", "请先从左侧选择一个游戏。");
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
+            var result = await DiagnosticsService.CollectAsync(
+                profile,
+                _store,
+                new DiagnosticsOptions
+                {
+                    EventHours = eventHours,
+                    IncludeDumps = includeDumps,
+                    ConfigureLocalDumps = configureLocalDumps
+                },
+                progress);
+
+            _lastDiagnosticsPath = result.ZipPath ?? result.Folder;
+            _lastDiagnosticsGame = profile.Name;
+            AppendLog($"{profile.Name}：诊断包已生成：{_lastDiagnosticsPath}");
+            if (configureLocalDumps)
+                AppendLog($"{profile.Name}：已开启崩溃转储记录，复现崩溃后请再收集一次。");
+            PostToast("success", "诊断包已生成，已在资源管理器中选中。");
+            RevealDiagnostics();
+        }
+        catch (Exception ex)
+        {
+            ReportError("收集诊断信息失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    // Selects the latest bundle in Explorer, or opens the diagnostics folder when there is none yet.
+    private void RevealDiagnostics()
+    {
+        if (!string.IsNullOrWhiteSpace(_lastDiagnosticsPath) && Path.Exists(_lastDiagnosticsPath))
+        {
+            // Explorer wants the quotes around the path only, not around the whole switch.
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{_lastDiagnosticsPath}\"",
+                UseShellExecute = false
+            });
+            return;
+        }
+
+        var directory = DiagnosticsService.DiagnosticsDirectory(_store);
+        Directory.CreateDirectory(directory);
+        Process.Start(new ProcessStartInfo { FileName = directory, UseShellExecute = true });
     }
 
     private async Task InstallCurrentAsync(string? gameId)
@@ -754,6 +838,11 @@ public sealed class MainForm : Form
                     source = _package.Source
                 },
             guidance,
+            diagnostics = new
+            {
+                lastPath = _lastDiagnosticsPath,
+                lastGame = _lastDiagnosticsGame
+            },
             logs = _logs.ToArray(),
             can = new
             {
@@ -763,6 +852,7 @@ public sealed class MainForm : Form
                 proxy = hasGame && !_busy,
                 openFolder = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 uninstall = canUninstall,
+                diagnose = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 remove = hasGame && !_busy
             }
         };
@@ -839,6 +929,26 @@ public sealed class MainForm : Form
         return root.TryGetProperty(propertyName, out var element) && element.ValueKind == JsonValueKind.String
             ? element.GetString()
             : null;
+    }
+
+    private static int ReadInt(JsonElement root, string propertyName, int fallback)
+    {
+        return root.TryGetProperty(propertyName, out var element) &&
+               element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var value)
+            ? value
+            : fallback;
+    }
+
+    private static bool ReadBool(JsonElement root, string propertyName, bool fallback)
+    {
+        if (!root.TryGetProperty(propertyName, out var element))
+            return fallback;
+        return element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => fallback
+        };
     }
 
     private void HandleWindowControl(string? action)

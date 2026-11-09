@@ -1,9 +1,11 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import appIcon from './assets/app-icon.svg'
 import {
   Box,
   CircleCheckFilled,
+  FirstAidKit,
   CopyDocument,
   Delete,
   Document,
@@ -43,6 +45,7 @@ const emptyState = () => ({
   selectedGame: null,
   package: null,
   guidance: '先选择一个 OptiScaler 更新包，再添加游戏。',
+  diagnostics: { lastPath: null, lastGame: null },
   logs: [],
   can: {
     installCurrent: false,
@@ -51,7 +54,8 @@ const emptyState = () => ({
     proxy: false,
     openFolder: false,
     remove: false,
-    uninstall: false
+    uninstall: false,
+    diagnose: false
   }
 })
 
@@ -65,6 +69,13 @@ const logView = ref(null)
 // The log is reference material, not something to read on every visit: it stays folded to its
 // latest line until asked for.
 const logOpen = ref(false)
+const diagnosticsOptions = reactive({ eventHours: 24, includeDumps: true, configureLocalDumps: false })
+const eventWindowOptions = [
+  { value: 1, label: '最近 1 小时' },
+  { value: 24, label: '最近 24 小时' },
+  { value: 72, label: '最近 3 天' },
+  { value: 168, label: '最近 7 天' }
+]
 
 // heokami-051 -> 51. Versions that do not end in a number cannot be ordered, only told apart.
 function versionNumber(version) {
@@ -288,6 +299,23 @@ async function confirmRestore() {
   }
 }
 
+async function collectDiagnostics() {
+  if (!selectedGame.value || !state.can.diagnose) return
+  if (diagnosticsOptions.configureLocalDumps) {
+    try {
+      await ElMessageBox.confirm(
+        '将为该游戏的可执行文件开启 Windows 崩溃转储（仅写入当前用户的注册表，最多保留 5 个完整转储）。开启后需要再复现一次崩溃，然后重新收集。',
+        '开启崩溃转储记录',
+        { type: 'info', confirmButtonText: '开启并收集', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  logOpen.value = true
+  run('collectDiagnostics', { gameId: selectedGame.value.id, ...diagnosticsOptions })
+}
+
 async function confirmUninstall() {
   if (!selectedGame.value || !state.can.uninstall) return
   try {
@@ -320,7 +348,7 @@ onUnmounted(() => {
     <div class="app-shell" :class="{ 'is-busy': state.busy }">
       <header class="titlebar" @pointerdown="beginWindowDrag" @dblclick="toggleWindowSize">
         <div class="titlebar-brand">
-          <span class="brand-mark"><el-icon><Box /></el-icon></span>
+          <img class="brand-mark" :src="appIcon" alt="" draggable="false" />
           <strong>DLSS 5 Manager</strong>
         </div>
         <div class="titlebar-status">
@@ -520,6 +548,36 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
+          </section>
+
+          <section class="card" aria-labelledby="sec-diagnostics">
+            <header class="card-head">
+              <div>
+                <h3 id="sec-diagnostics"><span class="sec-no is-icon"><el-icon><FirstAidKit /></el-icon></span>故障诊断</h3>
+                <p>游戏崩溃或画面异常时，把日志、配置、显卡与系统事件、崩溃转储打包成一个 ZIP，用于反馈问题。</p>
+              </div>
+            </header>
+            <div class="diagnostics-row">
+              <div class="diagnostics-options">
+                <label class="field">
+                  <span>事件范围</span>
+                  <el-select v-model="diagnosticsOptions.eventHours" class="window-select" :disabled="state.busy">
+                    <el-option v-for="option in eventWindowOptions" :key="option.value" :label="option.label" :value="option.value" />
+                  </el-select>
+                </label>
+                <el-checkbox v-model="diagnosticsOptions.includeDumps" :disabled="state.busy">包含已有的崩溃转储</el-checkbox>
+                <el-checkbox v-model="diagnosticsOptions.configureLocalDumps" :disabled="state.busy">开启崩溃转储记录</el-checkbox>
+              </div>
+              <div class="button-row">
+                <el-button type="primary" plain :icon="FirstAidKit" :disabled="!state.can.diagnose || state.busy" :loading="isRunning('collectDiagnostics')" @click="collectDiagnostics">收集诊断包</el-button>
+                <el-button :icon="FolderOpened" :disabled="state.busy" @click="send('revealDiagnostics')">{{ state.diagnostics?.lastPath ? '显示诊断包' : '打开诊断目录' }}</el-button>
+              </div>
+            </div>
+            <p class="note">
+              <el-icon><InfoFilled /></el-icon>
+              <span v-if="state.diagnostics?.lastPath">最近一次：{{ state.diagnostics.lastGame }} · <span class="path-inline" :title="state.diagnostics.lastPath">{{ state.diagnostics.lastPath }}</span></span>
+              <span v-else>针对左侧选中的游戏。用户名、电脑名和游戏路径会自动脱敏；管理器不会上传任何内容。没有转储时，勾选“开启崩溃转储记录”，复现崩溃后再收集一次。</span>
+            </p>
           </section>
 
           <section class="card log-card" :class="{ 'is-open': logOpen }" aria-labelledby="sec-log">
