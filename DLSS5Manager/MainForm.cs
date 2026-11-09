@@ -26,6 +26,7 @@ public sealed class MainForm : Form
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
     private const int DwmwaCaptionColor = 35;
+    private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
     private const string WebHostName = "dlss5.local";
 
     [DllImport("user32.dll")]
@@ -115,11 +116,12 @@ public sealed class MainForm : Form
         try
         {
             var darkMode = 1;
-            var frameColor = ToColorRef(Color.FromArgb(11, 16, 32));
+            var borderColor = DwmwaColorNone;
+            var captionColor = ToColorRef(Color.FromArgb(11, 16, 32));
 
             DwmSetWindowAttribute(Handle, DwmwaUseImmersiveDarkMode, ref darkMode, sizeof(int));
-            DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref frameColor, sizeof(int));
-            DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref frameColor, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref borderColor, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref captionColor, sizeof(int));
         }
         catch (DllNotFoundException)
         {
