@@ -362,6 +362,7 @@ public sealed class MainForm : Form
             {
                 _package = await PackageService.LoadFromPathAsync(candidate);
                 _settings.LastPackagePath = _package.RootDirectory;
+                ReportPackageWarnings(_package);
                 RefreshGameList();
                 AppendLog($"已载入更新包：{_package.DisplayName}");
                 return;
@@ -419,6 +420,7 @@ public sealed class MainForm : Form
             _package = await PackageService.LoadFromPathAsync(path);
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
+            ReportPackageWarnings(_package);
             RefreshGameList();
             AppendLog($"已载入：{_package.DisplayName}");
             PostToast("success", $"已准备 {_package.DisplayName}");
@@ -442,6 +444,7 @@ public sealed class MainForm : Form
             _package = await PackageService.DownloadLatestAsync(_settings.GitHubApiUrl, progress);
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
+            ReportPackageWarnings(_package);
             RefreshGameList();
             AppendLog($"已准备更新包：{_package.DisplayName}");
             PostToast("success", $"已准备 {_package.DisplayName}");
@@ -470,6 +473,35 @@ public sealed class MainForm : Form
             return;
 
         var exePath = Path.GetFullPath(dialog.FileName);
+        var candidates = FindGameCandidates(exePath);
+        if (candidates.Count > 1)
+        {
+            var selected = SelectGameCandidate(candidates);
+            if (selected is null)
+                return;
+            exePath = selected.Path;
+            AppendLog($"已根据主程序候选定位游戏：{selected.Path}");
+        }
+        else if (candidates.Count == 1 && !string.Equals(candidates[0].Path, exePath, StringComparison.OrdinalIgnoreCase))
+        {
+            exePath = candidates[0].Path;
+            AppendLog($"已从启动器目录定位游戏主程序：{exePath}");
+            MessageBox.Show(this, $"已定位到游戏实际主程序：\n{exePath}", "已修正游戏目录", MessageBoxButtons.OK,
+                            MessageBoxIcon.Information);
+        }
+        else if (candidates.Count == 0 && LooksLikeLauncherDirectory(Path.GetDirectoryName(exePath)!))
+        {
+            var choice = MessageBox.Show(
+                this,
+                "所选文件所在目录像是启动器目录，但没有找到可确认的 UE Shipping、Unity 或 WinGDK 主程序。是否仍使用当前文件所在目录？",
+                "无法确认游戏主程序",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (choice != DialogResult.Yes)
+                return;
+        }
+
+        exePath = Path.GetFullPath(exePath);
         var directory = Path.GetDirectoryName(exePath)!;
         var existing = _settings.Games.FirstOrDefault(x =>
             !string.IsNullOrWhiteSpace(x.GameExePath) &&
@@ -500,6 +532,106 @@ public sealed class MainForm : Form
         RefreshGameList(profile.Id);
         AppendLog($"已添加游戏：{profile.Name}");
         PostToast("success", $"已添加 {profile.Name}");
+    }
+
+    private static bool LooksLikeLauncherDirectory(string directory)
+    {
+        return Directory.Exists(Path.Combine(directory, "Engine")) ||
+               Directory.Exists(Path.Combine(directory, "Binaries"));
+    }
+
+    private static IReadOnlyList<GameExecutableCandidate> FindGameCandidates(string selectedExePath)
+    {
+        var selectedDirectory = Path.GetDirectoryName(selectedExePath)!;
+        var candidates = new Dictionary<string, GameExecutableCandidate>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string path, string kind)
+        {
+            if (File.Exists(path))
+                candidates[Path.GetFullPath(path)] = new GameExecutableCandidate(Path.GetFullPath(path), kind);
+        }
+
+        var selectedName = Path.GetFileNameWithoutExtension(selectedExePath);
+        if (selectedName.EndsWith("-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ||
+            selectedDirectory.EndsWith("WinGDK", StringComparison.OrdinalIgnoreCase) ||
+            File.Exists(Path.Combine(selectedDirectory, "UnityPlayer.dll")))
+        {
+            Add(selectedExePath, File.Exists(Path.Combine(selectedDirectory, "UnityPlayer.dll")) ? "Unity" : "游戏主程序");
+        }
+
+        if (!LooksLikeLauncherDirectory(selectedDirectory))
+            return candidates.Values.ToArray();
+
+        try
+        {
+            var win64 = Path.Combine(selectedDirectory, "Binaries", "Win64");
+            if (Directory.Exists(win64))
+            {
+                foreach (var path in Directory.EnumerateFiles(win64, "*-Win64-Shipping.exe", SearchOption.TopDirectoryOnly))
+                    Add(path, "UE Win64 Shipping");
+            }
+
+            var winGdk = Path.Combine(selectedDirectory, "Binaries", "WinGDK");
+            if (Directory.Exists(winGdk))
+            {
+                foreach (var path in Directory.EnumerateFiles(winGdk, "*.exe", SearchOption.TopDirectoryOnly))
+                    Add(path, "WinGDK/Xbox");
+            }
+
+            foreach (var unityMarker in Directory.EnumerateFiles(selectedDirectory, "UnityPlayer.dll", SearchOption.AllDirectories))
+            {
+                var unityDirectory = Path.GetDirectoryName(unityMarker)!;
+                foreach (var path in Directory.EnumerateFiles(unityDirectory, "*.exe", SearchOption.TopDirectoryOnly))
+                    Add(path, "Unity");
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The caller will show the unresolved-directory warning when no candidate is found.
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // The selected directory may disappear while the picker is open.
+        }
+
+        return candidates.Values.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private GameExecutableCandidate? SelectGameCandidate(IReadOnlyList<GameExecutableCandidate> candidates)
+    {
+        using var dialog = new Form
+        {
+            Text = "选择游戏实际主程序",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(720, 420),
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false
+        };
+        var list = new ListBox { Dock = DockStyle.Fill, DisplayMember = nameof(GameExecutableCandidate.DisplayName) };
+        foreach (var candidate in candidates)
+            list.Items.Add(candidate);
+        list.SelectedIndex = 0;
+
+        var choose = new Button { Text = "使用此主程序", DialogResult = DialogResult.OK, AutoSize = true };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 48,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8)
+        };
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(choose);
+        dialog.Controls.Add(list);
+        dialog.Controls.Add(buttons);
+        dialog.AcceptButton = choose;
+        dialog.CancelButton = cancel;
+
+        return dialog.ShowDialog(this) == DialogResult.OK && list.SelectedItem is GameExecutableCandidate selected
+            ? selected
+            : null;
     }
 
     private void RemoveGame(string? gameId)
@@ -672,7 +804,6 @@ public sealed class MainForm : Form
         try
         {
             await InstallProfileCoreAsync(profile);
-            SaveSettings();
             RefreshGameList(profile.Id);
             PostToast("success", $"已完成 {profile.Name} 的安装 / 更新。");
         }
@@ -691,12 +822,29 @@ public sealed class MainForm : Form
         if (_package is null)
             throw new InvalidOperationException("没有载入更新包。");
 
+        var previousInstalledVersion = profile.InstalledVersion;
+        var previousManagedProxyName = profile.ManagedProxyName;
+        var previousBackupPath = profile.LastBackupPath;
+        var previousUpdatedUtc = profile.LastUpdatedUtc;
         var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
-        var result = await InstallerService.InstallAsync(_package, profile, _store, progress);
+        var result = await InstallerService.InstallAsync(
+            _package,
+            profile,
+            _store,
+            progress,
+            conflict => ShowProxyConflict(conflict, profile));
         profile.InstalledVersion = result.InstalledVersion;
         profile.ManagedProxyName = result.InstalledProxyName;
         profile.LastBackupPath = result.BackupPath;
         profile.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        if (!SaveSettings())
+        {
+            profile.InstalledVersion = previousInstalledVersion;
+            profile.ManagedProxyName = previousManagedProxyName;
+            profile.LastBackupPath = previousBackupPath;
+            profile.LastUpdatedUtc = previousUpdatedUtc;
+            throw new InvalidOperationException($"安装文件已复制，但 settings.json 保存失败。备份仍保留在 {result.BackupPath}。");
+        }
         AppendLog($"{profile.Name}：完成，共复制 {result.FilesCopied} 个文件。");
     }
 
@@ -882,16 +1030,70 @@ public sealed class MainForm : Form
         PushState();
     }
 
-    private void SaveSettings()
+    private bool SaveSettings()
     {
         try
         {
             _store.Save(_settings);
+            return true;
         }
         catch (Exception ex)
         {
             ReportError("保存管理器设置失败", ex);
+            return false;
         }
+    }
+
+    private ProxyConflictAction ShowProxyConflict(ProxyConflict conflict, GameProfile profile)
+    {
+        using var dialog = new Form
+        {
+            Text = "检测到代理 DLL 冲突",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(720, 300),
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false
+        };
+        var text = new Label
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(16),
+            Text = $"目标文件已存在且不是 OptiScaler 代理：\n\n{conflict.Path}\n\n" +
+                   $"OriginalFilename：{conflict.OriginalFilename}\nProductName：{conflict.ProductName}\n\n" +
+                   "可以备份原文件后继续，先更换代理文件名，或取消安装。"
+        };
+        var backup = new Button { Text = "备份原代理并继续", AutoSize = true };
+        var change = new Button { Text = "更换代理文件名", AutoSize = true };
+        var cancel = new Button { Text = "取消安装", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 52,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8)
+        };
+        ProxyConflictAction result = ProxyConflictAction.Cancel;
+        backup.Click += (_, _) => { result = ProxyConflictAction.BackupAndContinue; dialog.DialogResult = DialogResult.OK; };
+        change.Click += (_, _) => { result = ProxyConflictAction.ChangeProxyName; dialog.DialogResult = DialogResult.OK; };
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(change);
+        buttons.Controls.Add(backup);
+        dialog.Controls.Add(text);
+        dialog.Controls.Add(buttons);
+        dialog.CancelButton = cancel;
+        dialog.ShowDialog(this);
+        if (result == ProxyConflictAction.ChangeProxyName)
+            AppendLog($"已取消本次安装，请先将 {profile.Name} 的代理 DLL 改为其他名称后重试。");
+        return result;
+    }
+
+    private void ReportPackageWarnings(PackageInfo package)
+    {
+        foreach (var warning in package.Warnings)
+            AppendLog($"包检查警告：{warning}");
+        if (package.Warnings.Count > 0)
+            PostToast("warning", $"包已载入，但有 {package.Warnings.Count} 项运行时清单警告。请查看操作日志。");
     }
 
     private void AppendLog(string message)

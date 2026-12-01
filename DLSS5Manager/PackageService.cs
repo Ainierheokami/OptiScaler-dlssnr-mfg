@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace DLSS5Manager;
@@ -130,36 +131,182 @@ public static class PackageService
 
     public static PackageInfo LoadFromDirectory(string directory, string source)
     {
-        var root = FindPackageRoot(directory);
+        var packageRoot = FindPackageRoot(directory);
+        var root = packageRoot.RootDirectory;
         var optiScalerPath = Path.Combine(root, "OptiScaler.dll");
+        var forwarderPath = Path.Combine(root, "nvngx.dll_dlssnr.dll");
+        if (!File.Exists(forwarderPath))
+            throw new InvalidOperationException("所选 OptiScaler 包缺少必需文件 nvngx.dll_dlssnr.dll。");
+
         var versionInfo = FileVersionInfo.GetVersionInfo(optiScalerPath);
         var version = versionInfo.ProductVersion?.Trim();
         if (string.IsNullOrWhiteSpace(version))
             version = new DirectoryInfo(root).Name;
+
+        var warnings = packageRoot.Warnings.ToList();
+        var runtime = packageRoot.Runtime;
+        if (runtime.IncludesOptiScalerIni && !File.Exists(Path.Combine(root, "OptiScaler.ini")))
+            warnings.Add("包清单声明包含 OptiScaler.ini，但文件实际缺失。");
+        if (runtime.IncludesD3D12Core && !File.Exists(Path.Combine(root, "OptiScaler", "D3D12_OptiScaler", "D3D12Core.dll")))
+            warnings.Add("包清单声明包含 D3D12Core.dll，但文件实际缺失。");
+        if (!runtime.IncludesD3D12Core)
+            warnings.Add("包清单未声明 D3D12Core.dll，Agility SDK 运行时将由外部安装包提供。");
+        if (!runtime.IncludesFfx)
+            warnings.Add("包清单未声明 FFX 运行时，FSR 相关功能可能需要单独的伴侣运行时。");
+        if (!runtime.IncludesXeSS)
+            warnings.Add("包清单未声明 XeSS/XeFG 运行时，XeSS 相关功能可能需要单独的伴侣运行时。");
+        if (!runtime.IncludesStreamline)
+            warnings.Add("包清单未声明 Streamline 运行时，DLSS/Reflex 相关功能可能需要单独的伴侣运行时。");
 
         return new PackageInfo
         {
             RootDirectory = root,
             OptiScalerPath = optiScalerPath,
             Version = version,
-            Source = source
+            Source = source,
+            HasManifest = packageRoot.HasManifest,
+            IncludesOptiScalerIni = runtime.IncludesOptiScalerIni,
+            IncludesD3D12Core = runtime.IncludesD3D12Core,
+            IncludesFfx = runtime.IncludesFfx,
+            IncludesXeSS = runtime.IncludesXeSS,
+            IncludesStreamline = runtime.IncludesStreamline,
+            Warnings = warnings
         };
     }
 
-    private static string FindPackageRoot(string directory)
+    public static IReadOnlyList<string> ValidateIniFile(string path)
     {
-        var direct = Path.Combine(directory, "OptiScaler.dll");
-        if (File.Exists(direct))
-            return directory;
+        var warnings = new List<string>();
+        if (!File.Exists(path))
+            return warnings;
 
-        var candidate = Directory.EnumerateFiles(directory, "OptiScaler.dll", SearchOption.AllDirectories)
-            .FirstOrDefault();
-        if (candidate is null)
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"无法读取 OptiScaler.ini：{ex.Message}");
+            return warnings;
+        }
+
+        if (bytes.AsSpan().StartsWith(new byte[] { 0xFF, 0xFE }) ||
+            bytes.AsSpan().StartsWith(new byte[] { 0xFE, 0xFF }))
+        {
+            warnings.Add("OptiScaler.ini 使用 UTF-16 编码，安装器仅将其作为异常编码保留。");
+            return warnings;
+        }
+
+        string text;
+        try
+        {
+            text = new UTF8Encoding(false, true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            warnings.Add("OptiScaler.ini 不是有效的 UTF-8 文本。");
+            return warnings;
+        }
+
+        if (text.Contains('\uFFFD'))
+            warnings.Add("OptiScaler.ini 包含损坏字符替换符。");
+
+        var sections = text.Split('\n')
+            .Select(line => line.Trim().TrimEnd('\r'))
+            .Where(line => line.StartsWith('[') && line.EndsWith(']'))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var section in new[] { "[Libraries]", "[Log]", "[FrameGen]" })
+        {
+            if (!sections.Contains(section))
+                warnings.Add($"OptiScaler.ini 缺少基础节 {section}。");
+        }
+
+        return warnings;
+    }
+
+    private static PackageRootInfo FindPackageRoot(string directory)
+    {
+        var fullDirectory = Path.GetFullPath(directory);
+        var candidates = new List<string>();
+        var direct = Path.Combine(fullDirectory, "OptiScaler.dll");
+        if (File.Exists(direct))
+            candidates.Add(fullDirectory);
+
+        candidates.AddRange(Directory.EnumerateFiles(fullDirectory, "OptiScaler.dll", SearchOption.AllDirectories)
+            .Select(Path.GetDirectoryName)
+            .Where(path => path is not null)
+            .Select(path => path!));
+        candidates = candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (candidates.Count == 0)
             throw new InvalidOperationException("所选目录中没有找到 OptiScaler.dll。");
 
-        return Path.GetDirectoryName(candidate)
-            ?? throw new InvalidOperationException("无法确定 OptiScaler 包目录。");
+        foreach (var candidate in candidates.OrderBy(path => path.Length))
+        {
+            var manifestPath = Path.Combine(candidate, "package.json");
+            if (!File.Exists(manifestPath))
+                continue;
+
+            var runtime = ReadManifest(manifestPath);
+            return new PackageRootInfo(candidate, true, runtime, []);
+        }
+
+        var oldRoot = candidates[0];
+        return new PackageRootInfo(
+            oldRoot,
+            false,
+            InferRuntime(oldRoot),
+            ["包目录没有 package.json，按旧版目录兼容模式加载，运行时清单未验证。"]);
     }
+
+    private static RuntimeCapabilities ReadManifest(string manifestPath)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        var root = document.RootElement;
+        if (!root.TryGetProperty("packageType", out var type) ||
+            !string.Equals(type.GetString(), "core", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"包清单无效：{manifestPath} 的 packageType 必须为 core。");
+        }
+
+        if (!root.TryGetProperty("runtimeCapabilities", out var runtime))
+            return InferRuntime(Path.GetDirectoryName(manifestPath)!);
+
+        return new RuntimeCapabilities(
+            ReadBool(runtime, "includesOptiScalerIni"),
+            ReadBool(runtime, "includesD3D12Core"),
+            ReadBool(runtime, "includesFfx"),
+            ReadBool(runtime, "includesXeSS"),
+            ReadBool(runtime, "includesStreamline"));
+    }
+
+    private static RuntimeCapabilities InferRuntime(string root)
+    {
+        return new RuntimeCapabilities(
+            File.Exists(Path.Combine(root, "OptiScaler.ini")),
+            File.Exists(Path.Combine(root, "OptiScaler", "D3D12_OptiScaler", "D3D12Core.dll")),
+            Directory.EnumerateFiles(root, "amd_fidelityfx*.dll", SearchOption.AllDirectories).Any(),
+            Directory.EnumerateFiles(root, "libxess*.dll", SearchOption.AllDirectories).Any(),
+            Directory.EnumerateFiles(root, "sl.*.dll", SearchOption.AllDirectories).Any());
+    }
+
+    private static bool ReadBool(JsonElement parent, string name)
+    {
+        return parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+    }
+
+    private sealed record PackageRootInfo(
+        string RootDirectory,
+        bool HasManifest,
+        RuntimeCapabilities Runtime,
+        IReadOnlyList<string> Warnings);
+
+    private sealed record RuntimeCapabilities(
+        bool IncludesOptiScalerIni,
+        bool IncludesD3D12Core,
+        bool IncludesFfx,
+        bool IncludesXeSS,
+        bool IncludesStreamline);
 
     private static string ExtractZipToCache(string zipPath)
     {

@@ -44,9 +44,10 @@ public static class InstallerService
         GameProfile profile,
         AppStore store,
         IProgress<string>? progress = null,
+        Func<ProxyConflict, ProxyConflictAction>? conflictResolver = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.Run(() => Install(package, profile, store, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => Install(package, profile, store, progress, conflictResolver, cancellationToken), cancellationToken);
     }
 
     private static InstallationResult Install(
@@ -54,6 +55,7 @@ public static class InstallerService
         GameProfile profile,
         AppStore store,
         IProgress<string>? progress,
+        Func<ProxyConflict, ProxyConflictAction>? conflictResolver,
         CancellationToken cancellationToken)
     {
         ValidateProfile(profile);
@@ -65,23 +67,49 @@ public static class InstallerService
 
         var packageFiles = Directory.EnumerateFiles(package.RootDirectory, "*", SearchOption.AllDirectories)
             .Where(path => !Path.GetFileName(path).Equals("OptiScaler.dll", StringComparison.OrdinalIgnoreCase))
+            .Where(path => !Path.GetFileName(path).Equals("package.json", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        var proxyPath = Path.Combine(gameDirectory, proxyName);
+        if (File.Exists(proxyPath) && !IsOptiScalerProxy(proxyPath))
         {
-            proxyName
-        };
-        foreach (var managedProxyName in managedProxyNames)
-            touched.Add(managedProxyName);
+            var conflict = ReadProxyConflict(proxyPath);
+            var action = conflictResolver?.Invoke(conflict) ?? ProxyConflictAction.Cancel;
+            if (action == ProxyConflictAction.ChangeProxyName)
+                throw new InvalidOperationException("检测到第三方代理，请先更换代理 DLL 文件名后重试。");
+            if (action != ProxyConflictAction.BackupAndContinue)
+                throw new OperationCanceledException("用户取消了代理 DLL 冲突处理。");
+        }
 
+        foreach (var warning in PackageService.ValidateIniFile(Path.Combine(package.RootDirectory, "OptiScaler.ini")))
+            progress?.Report($"警告：包内 {warning}");
+        foreach (var warning in PackageService.ValidateIniFile(Path.Combine(gameDirectory, "OptiScaler.ini")))
+            progress?.Report($"警告：目标目录 {warning}");
+        if (!File.Exists(Path.Combine(package.RootDirectory, "OptiScaler.ini")) &&
+            !File.Exists(Path.Combine(gameDirectory, "OptiScaler.ini")))
+        {
+            progress?.Report("警告：包和目标目录都没有 OptiScaler.ini，安装将保留当前运行时默认配置。");
+        }
+
+        var deploymentFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in packageFiles)
         {
             var relative = Path.GetRelativePath(package.RootDirectory, source);
             if (relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase) &&
                 File.Exists(Path.Combine(gameDirectory, relative)))
                 continue;
-            touched.Add(relative);
+            deploymentFiles[relative] = source;
         }
+        deploymentFiles[proxyName] = package.OptiScalerPath;
+
+        var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            proxyName
+        };
+        foreach (var relative in deploymentFiles.Keys)
+            touched.Add(relative);
+        foreach (var managedProxyName in managedProxyNames)
+            touched.Add(managedProxyName);
 
         var backupDirectory = store.CreateBackupDirectory(profile.Id, package.Version);
         var manifest = new BackupManifest
@@ -91,6 +119,7 @@ public static class InstallerService
             ProxyName = proxyName,
             CreatedAt = DateTimeOffset.Now
         };
+        var stagingDirectory = Path.Combine(gameDirectory, $".DLSS5Manager-staging-{Guid.NewGuid():N}");
 
         try
         {
@@ -115,27 +144,28 @@ public static class InstallerService
             }
             WriteManifest(backupDirectory, manifest);
 
-            var copied = 0;
-            progress?.Report("正在安装 OptiScaler 文件...");
-            foreach (var source in packageFiles)
+            progress?.Report("正在暂存并校验 OptiScaler 文件...");
+            Directory.CreateDirectory(stagingDirectory);
+            foreach (var deployment in deploymentFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var relative = Path.GetRelativePath(package.RootDirectory, source);
-                var destination = Path.Combine(gameDirectory, relative);
-                if (relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase) && File.Exists(destination))
-                {
-                    progress?.Report("保留已有 OptiScaler.ini");
-                    continue;
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(source, destination, true);
-                copied++;
+                var stagedPath = Path.Combine(stagingDirectory, deployment.Key);
+                Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+                File.Copy(deployment.Value, stagedPath, true);
+                if (!File.Exists(stagedPath) || new FileInfo(stagedPath).Length != new FileInfo(deployment.Value).Length)
+                    throw new IOException($"暂存文件校验失败：{deployment.Key}");
             }
 
-            var proxyPath = Path.Combine(gameDirectory, proxyName);
-            Directory.CreateDirectory(Path.GetDirectoryName(proxyPath)!);
-            File.Copy(package.OptiScalerPath, proxyPath, true);
-            copied++;
+            progress?.Report("正在原子替换 OptiScaler 文件...");
+            foreach (var deployment in deploymentFiles)
+            {
+                var stagedPath = Path.Combine(stagingDirectory, deployment.Key);
+                var destination = Path.Combine(gameDirectory, deployment.Key);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Move(stagedPath, destination, true);
+            }
+
+            var copied = deploymentFiles.Count;
 
             foreach (var staleProxyName in managedProxyNames.Where(name => !name.Equals(proxyName, StringComparison.OrdinalIgnoreCase)))
             {
@@ -162,11 +192,36 @@ public static class InstallerService
             {
                 RestoreManifest(manifest);
             }
-            catch
+            catch (Exception rollbackException)
             {
-                // Keep the original exception. The backup remains available for manual recovery.
+                manifest.RollbackRequired = true;
+                try
+                {
+                    WriteManifest(backupDirectory, manifest);
+                }
+                catch
+                {
+                    // The original rollback exception remains the actionable failure.
+                }
+                throw new InvalidOperationException(
+                    $"安装失败且自动回滚失败。请使用备份清单手动恢复：{AppStore.ManifestPath(backupDirectory)}",
+                    rollbackException);
             }
             throw;
+        }
+        finally
+        {
+            if (!manifest.RollbackRequired && Directory.Exists(stagingDirectory))
+            {
+                try
+                {
+                    Directory.Delete(stagingDirectory, true);
+                }
+                catch (Exception cleanupException)
+                {
+                    progress?.Report($"警告：暂存目录清理失败：{cleanupException.Message}");
+                }
+            }
         }
     }
 
@@ -285,6 +340,19 @@ public static class InstallerService
     }
 
     private static bool IsOptiScalerProxy(string path) => ReadOptiScalerVersion(path) is not null;
+
+    private static ProxyConflict ReadProxyConflict(string path)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            return new ProxyConflict(path, info.OriginalFilename ?? string.Empty, info.ProductName ?? string.Empty);
+        }
+        catch (Exception ex)
+        {
+            return new ProxyConflict(path, string.Empty, $"无法读取版本信息：{ex.Message}");
+        }
+    }
 
     private static BackupManifest LoadLatestManifest(GameProfile profile)
     {

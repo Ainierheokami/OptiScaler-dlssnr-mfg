@@ -130,11 +130,18 @@ function Write-CoreManifest {
         steamPackage = 'provided separately by the user or release maintainer'
         generatedAt = [DateTimeOffset]::Now.ToString('o')
         artifacts = @('OptiScaler.dll', 'nvngx.dll_dlssnr.dll')
+        runtimeCapabilities = [ordered]@{
+            includesOptiScalerIni = [bool]$IncludeConfig
+            includesD3D12Core = [bool]$IncludeCoreModules
+            includesFfx = $false
+            includesXeSS = $false
+            includesStreamline = $false
+        }
     }
     if ($IncludeCoreModules) {
         $manifest.artifacts += @('OptiScaler\D3D12_OptiScaler\D3D12Core.dll', 'OptiScaler\dlssg_sm86\dlssg_sm86.dll')
     }
-    $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Stage 'package.json') -Encoding UTF8
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Stage 'package.json') -Encoding UTF8
 }
 
 function New-CorePackage {

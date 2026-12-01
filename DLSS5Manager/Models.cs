@@ -26,12 +26,33 @@ public sealed class GameProfile
     public string DisplayPath => string.IsNullOrWhiteSpace(GameExePath) ? InstallDirectory : GameExePath;
 }
 
+public sealed record GameExecutableCandidate(string Path, string Kind)
+{
+    public string DisplayName => $"{System.IO.Path.GetFileName(Path)} · {Kind}\n{Path}";
+}
+
+public enum ProxyConflictAction
+{
+    BackupAndContinue,
+    ChangeProxyName,
+    Cancel
+}
+
+public sealed record ProxyConflict(string Path, string OriginalFilename, string ProductName);
+
 public sealed class PackageInfo
 {
     public required string RootDirectory { get; init; }
     public required string OptiScalerPath { get; init; }
     public required string Version { get; init; }
     public string Source { get; init; } = string.Empty;
+    public bool HasManifest { get; init; }
+    public bool IncludesOptiScalerIni { get; init; }
+    public bool IncludesD3D12Core { get; init; }
+    public bool IncludesFfx { get; init; }
+    public bool IncludesXeSS { get; init; }
+    public bool IncludesStreamline { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = [];
     public string DisplayName => $"OptiScaler {Version}";
 }
 
@@ -41,6 +62,7 @@ public sealed class BackupManifest
     public string PackageVersion { get; set; } = string.Empty;
     public string ProxyName { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
+    public bool RollbackRequired { get; set; }
     public List<BackupEntry> Entries { get; set; } = [];
 }
 
