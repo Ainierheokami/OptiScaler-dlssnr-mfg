@@ -77,7 +77,7 @@ const eventWindowOptions = [
   { value: 168, label: '最近 7 天' }
 ]
 
-// heokami-051 -> 51. Versions that do not end in a number cannot be ordered, only told apart.
+// heokami-052 -> 52. Versions that do not end in a number cannot be ordered, only told apart.
 function versionNumber(version) {
   const match = /(\d+)\s*$/.exec(version || '')
   return match ? Number(match[1]) : null
