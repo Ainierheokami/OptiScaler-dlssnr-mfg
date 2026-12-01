@@ -1328,7 +1328,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
     }
 #endif
 
-    if (*ppPresentQueue != nullptr)
+    if (ppPresentQueue != nullptr && *ppPresentQueue != nullptr)
     {
         auto state = &State::Instance();
         state->currentCommandQueue = (ID3D12CommandQueue*) *ppPresentQueue;

@@ -1,6 +1,7 @@
 #include <pch.h>
 
 #include <functional>
+#include <array>
 #include <vector>
 
 #include "IFeature_Dx12.h"
@@ -96,11 +97,12 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     InParameters->Get(NVSDK_NGX_Parameter_Depth, &paramDepth);
 
     // Order is important as that's the order of shader dispatch
-    std::vector<ShaderPass> pipeline;
+    std::array<ShaderPass, 3> pipeline {};
+    size_t pipelineSize = 0;
 
     if (useOutputScaling)
     {
-        pipeline.push_back(
+        pipeline[pipelineSize++] =
             { // Setup
               [&](ID3D12Resource* nextOutput) -> ID3D12Resource*
               {
@@ -126,13 +128,13 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                       return false;
                   }
                   return true;
-              } });
+              } };
     }
 
     _actualSharpness = _sharpness;
     if (useRcas)
     {
-        pipeline.push_back(
+        pipeline[pipelineSize++] =
             { // Setup
               [&](ID3D12Resource* nextOutput) -> ID3D12Resource*
               {
@@ -193,12 +195,12 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                       return false;
                   }
                   return true;
-              } });
+              } };
     }
 
     if (Magnifier->ShouldRun())
     {
-        pipeline.push_back(
+        pipeline[pipelineSize++] =
             { // Setup
               [&](ID3D12Resource* nextOutput) -> ID3D12Resource*
               {
@@ -220,18 +222,19 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                   Magnifier->SetBufferState(InCommandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
                   return Magnifier->Dispatch(InCommandList, input, output);
-              } });
+              } };
     }
 
     // Iterate BACKWARDS to establish where each shader needs to pull its input from
     ID3D12Resource* currentTarget = paramOutput;
-    for (auto it = pipeline.rbegin(); it != pipeline.rend(); ++it)
+    for (size_t i = pipelineSize; i-- > 0;)
     {
-        ID3D12Resource* requiredInput = it->Setup(currentTarget);
+        auto& pass = pipeline[i];
+        ID3D12Resource* requiredInput = pass.Setup(currentTarget);
         if (requiredInput)
         {
-            it->outputBuffer = currentTarget;
-            it->inputBuffer = requiredInput;
+            pass.outputBuffer = currentTarget;
+            pass.inputBuffer = requiredInput;
             currentTarget = requiredInput; // Shift the target back for the next previous stage
         }
     }
@@ -256,15 +259,16 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
         if (!said)
         {
             said = true;
-            LOG_ERROR("Upscaler evaluate failed; {} pipeline stage(s) skipped this frame", pipeline.size());
+            LOG_ERROR("Upscaler evaluate failed; {} pipeline stage(s) skipped this frame", pipelineSize);
         }
 
         return false;
     }
 
     // Iterate FORWARDS to execute the shaders in the defined order
-    for (auto& pass : pipeline)
+    for (size_t i = 0; i < pipelineSize; ++i)
     {
+        auto& pass = pipeline[i];
         if (pass.inputBuffer && pass.outputBuffer)
         {
             if (!pass.Dispatch(pass.inputBuffer, pass.outputBuffer))

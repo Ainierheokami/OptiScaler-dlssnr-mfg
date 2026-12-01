@@ -697,7 +697,8 @@ void ReflexHooks::setFPSLimit(float fps)
     {
         NV_SET_SLEEP_MODE_PARAMS temp {};
         memcpy(&temp, &_lastSleepParams, sizeof(NV_SET_SLEEP_MODE_PARAMS));
-        temp.minimumIntervalUs = _minimumIntervalUs;
+        if (_minimumIntervalUs != 0)
+            temp.minimumIntervalUs = _minimumIntervalUs;
 
         if (State::Instance().activeFgOutput == FGOutput::XeFG)
             nvapi_calls::NvAPI_D3D_SetSleepMode(_lastSleepDev, &temp);
@@ -709,7 +710,8 @@ void ReflexHooks::setFPSLimit(float fps)
     {
         NV_VULKAN_SET_SLEEP_MODE_PARAMS temp {};
         memcpy(&temp, &_lastVkSleepParams, sizeof(NV_VULKAN_SET_SLEEP_MODE_PARAMS));
-        temp.minimumIntervalUs = _minimumIntervalUs;
+        if (_minimumIntervalUs != 0)
+            temp.minimumIntervalUs = _minimumIntervalUs;
         o_NvAPI_Vulkan_SetSleepMode(_lastVkSleepDev, &temp);
     }
 }

@@ -47,13 +47,14 @@
 #include "spoofing/User32_Spoofing.h"
 
 #include <cwctype>
+#include <mutex>
 #include <magic_enum.hpp>
 #include <version_check.h>
 #include <misc/IdentifyGpu.h>
 #include <sha1/sha1.hpp>
 
 static std::vector<HMODULE> _asiHandles;
-static std::vector<std::filesystem::directory_entry> _lateLoadingEntries;
+static std::mutex _asiMutex;
 static bool _passThruMode = false;
 
 typedef const char*(CDECL* PFN_wine_get_version)(void);
@@ -130,8 +131,28 @@ static bool IsRunningOnWine()
 
 UINT customD3D12SDKVersion = 615;
 
-static void RunAgilityUpgrade(HMODULE dx12Module)
+static void RunAgilityUpgrade()
 {
+    const auto sdkDirectory =
+        std::filesystem::path(Config::Instance()->MainDllPath.value()) / L"D3D12_OptiScaler";
+    const auto corePath = sdkDirectory / L"D3D12Core.dll";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(corePath, ec))
+    {
+        LOG_WARN(L"Skipping OptiScaler Agility SDK upgrade, {} is unavailable", corePath.wstring());
+        return;
+    }
+
+    auto relativeSdkDirectory = std::filesystem::relative(sdkDirectory, Util::ExePath().parent_path(), ec);
+    if (ec || relativeSdkDirectory.empty())
+    {
+        LOG_WARN(L"Skipping OptiScaler Agility SDK upgrade, {} is unreachable from the game directory",
+                 sdkDirectory.wstring());
+        return;
+    }
+    relativeSdkDirectory.make_preferred();
+    const auto sdkPath = wstring_to_string(relativeSdkDirectory.wstring() + L"\\");
+
     typedef HRESULT (*PFN_IsDeveloperModeEnabled)(BOOL* isEnabled);
     PFN_IsDeveloperModeEnabled o_IsDeveloperModeEnabled =
         (PFN_IsDeveloperModeEnabled) GetProcAddress(GetModuleHandle(L"kernelbase.dll"), "IsDeveloperModeEnabled");
@@ -159,44 +180,20 @@ static void RunAgilityUpgrade(HMODULE dx12Module)
         return;
     }
 
-    if (Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
+    Microsoft::WRL::ComPtr<ID3D12SDKConfiguration> sdkConfig;
+    auto hr = D3D12GetInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfig));
+
+    if (SUCCEEDED(hr))
     {
-        Microsoft::WRL::ComPtr<ID3D12SDKConfiguration> sdkConfig;
-        auto hr = D3D12GetInterface(CLSID_D3D12SDKConfiguration, IID_PPV_ARGS(&sdkConfig));
-
-        if (SUCCEEDED(hr))
-        {
-            static bool pathSet = false;
-            static std::string path; // narrow string
-
-            if (!pathSet)
-            {
-                std::wstring widePath = Config::Instance()->MainDllPath.value();
-                widePath = std::filesystem::relative(widePath, Util::ExePath().parent_path());
-                widePath = widePath + L"\\D3D12_OptiScaler\\";
-
-                // Properly convert wstring → string
-                int size = WideCharToMultiByte(CP_UTF8, 0, widePath.c_str(), -1, nullptr, 0, nullptr, nullptr);
-                path.resize(size - 1);
-                WideCharToMultiByte(CP_UTF8, 0, widePath.c_str(), -1, path.data(), size, nullptr, nullptr);
-
-                pathSet = true;
-            }
-
-            hr = sdkConfig->SetSDKVersion(customD3D12SDKVersion, reinterpret_cast<LPCSTR>(path.c_str()));
-            if (FAILED(hr))
-            {
-                LOG_ERROR("Failed to upgrade Agility SDK: {0}", hr);
-            }
-            else
-            {
-                LOG_INFO("Agility SDK upgraded successfully");
-            }
-        }
+        hr = sdkConfig->SetSDKVersion(customD3D12SDKVersion, sdkPath.c_str());
+        if (FAILED(hr))
+            LOG_ERROR("Failed to upgrade Agility SDK: {0}", hr);
         else
-        {
-            LOG_ERROR("Failed to get D3D12 SDK Configuration interface: {0}", hr);
-        }
+            LOG_INFO("Agility SDK upgraded successfully");
+    }
+    else
+    {
+        LOG_ERROR("Failed to get D3D12 SDK Configuration interface: {0}", hr);
     }
 
     DetourTransactionBegin();
@@ -211,6 +208,49 @@ static void RunAgilityUpgrade(HMODULE dx12Module)
     }
 }
 
+static void LoadAsiPlugin(const std::filesystem::path& path, bool late)
+{
+    HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
+    if (hMod == nullptr)
+    {
+        DWORD err = GetLastError();
+        LOG_ERROR(L"Failed to load: {}, error {:X}", path.wstring(), err);
+        return;
+    }
+
+    LOG_INFO(L"Loaded{}: {}", late ? L" late" : L"", path.wstring());
+    {
+        std::lock_guard lock(_asiMutex);
+        _asiHandles.push_back(hMod);
+    }
+
+    auto init = (PFN_InitializeASI) KernelBaseProxy::GetProcAddress_()(hMod, "InitializeASI");
+    auto patchResult = (PFN_PatchResult) KernelBaseProxy::GetProcAddress_()(hMod, "PatchResult");
+
+    if (init != nullptr)
+        init();
+
+    if (patchResult != nullptr && patchResult())
+    {
+        LOG_INFO("Game patching is successful");
+        State::Instance().isOptiPatcherSucceed = true;
+
+        LOG_INFO("Disabling spoofing");
+
+        if (!Config::Instance()->DxgiSpoofing.has_value())
+            Config::Instance()->DxgiSpoofing.set_volatile_value(false);
+
+        if (!Config::Instance()->VulkanSpoofing.has_value() ||
+            !Config::Instance()->VulkanSpoofing.value_for_config())
+        {
+            Config::Instance()->VulkanSpoofing.set_volatile_value(false);
+        }
+
+        if (!Config::Instance()->VulkanExtensionSpoofing.has_value())
+            Config::Instance()->VulkanExtensionSpoofing.set_volatile_value(false);
+    }
+}
+
 void LoadAsiPlugins()
 {
     std::filesystem::path pluginPath(Config::Instance()->PluginPath.value_or(L"plugins"));
@@ -221,6 +261,7 @@ void LoadAsiPlugins()
     if (!std::filesystem::exists(pluginPath))
         return;
 
+    std::vector<std::filesystem::path> latePlugins;
     for (const auto& entry : std::filesystem::directory_iterator(folderPath))
     {
         if (!entry.is_regular_file())
@@ -228,131 +269,44 @@ void LoadAsiPlugins()
 
         std::wstring ext = entry.path().extension().wstring();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return std::towlower(c); });
+        if (ext != L".asi")
+            continue;
 
-        if (ext == L".asi")
+        std::wstring fileName = entry.path().filename().wstring();
+        std::transform(fileName.begin(), fileName.end(), fileName.begin(),
+                       [](wchar_t c) { return std::towlower(c); });
+
+        if (fileName.rfind(L"-loadlate") != std::wstring::npos)
+            latePlugins.push_back(entry.path());
+        else
+            LoadAsiPlugin(entry.path(), false);
+    }
+
+    if (latePlugins.empty())
+        return;
+
+    auto delay = Config::Instance()->LateAsiPluginsDelay.value_or_default();
+    std::thread(
+        [plugins = std::move(latePlugins), delay]()
         {
-            std::wstring fileName = entry.path().filename().wstring();
-            std::transform(fileName.begin(), fileName.end(), fileName.begin(),
-                           [](wchar_t c) { return std::towlower(c); });
-
-            HMODULE hMod = nullptr;
-
-            if (fileName.rfind(L"-loadlate") != std::wstring::npos)
-                _lateLoadingEntries.push_back(entry);
-            else
-                hMod = NtdllProxy::LoadLibraryExW_Ldr(entry.path().c_str(), NULL, 0);
-
-            if (hMod != nullptr)
+            try
             {
-                LOG_INFO(L"Loaded: {}", entry.path().wstring());
-                _asiHandles.push_back(hMod);
+                LOG_INFO("Waiting {} seconds before loading late-load plugins...", delay);
+                std::this_thread::sleep_for(std::chrono::seconds(delay));
 
-                auto init = (PFN_InitializeASI) KernelBaseProxy::GetProcAddress_()(hMod, "InitializeASI");
-                auto patchResult = (PFN_PatchResult) KernelBaseProxy::GetProcAddress_()(hMod, "PatchResult");
-
-                if (init != nullptr)
-                    init();
-
-                if (patchResult != nullptr)
+                for (const auto& path : plugins)
                 {
-                    auto pr = patchResult();
-
-                    if (pr)
-                    {
-                        LOG_INFO("Game patching is successful");
-                        State::Instance().isOptiPatcherSucceed = true;
-
-                        LOG_INFO("Disabling spoofing");
-
-                        if (!Config::Instance()->DxgiSpoofing.has_value())
-                            Config::Instance()->DxgiSpoofing.set_volatile_value(false);
-
-                        if (!Config::Instance()->VulkanSpoofing.has_value() ||
-                            !Config::Instance()->VulkanSpoofing.value_for_config())
-                        {
-                            Config::Instance()->VulkanSpoofing.set_volatile_value(false);
-                        }
-
-                        if (!Config::Instance()->VulkanExtensionSpoofing.has_value())
-                            Config::Instance()->VulkanExtensionSpoofing.set_volatile_value(false);
-                    }
+                    if (State::Instance().isShuttingDown)
+                        break;
+                    LoadAsiPlugin(path, true);
                 }
             }
-            else
+            catch (...)
             {
-                DWORD err = GetLastError();
-                LOG_ERROR(L"Failed to load: {}, error {:X}", entry.path().wstring(), err);
+                LOG_ERROR("Exception occurred while loading late-load plugins");
             }
-
-            if (_lateLoadingEntries.size() > 0)
-            {
-                std::thread(
-                    []()
-                    {
-                        try
-                        {
-
-                            auto delay = Config::Instance()->LateAsiPluginsDelay.value_or_default();
-                            LOG_INFO("Waiting {} seconds before loading late-load plugins...", delay);
-                            std::this_thread::sleep_for(std::chrono::seconds(delay));
-
-                            for (const auto& entry : _lateLoadingEntries)
-                            {
-                                HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(entry.path().c_str(), NULL, 0);
-
-                                if (hMod != nullptr)
-                                {
-                                    LOG_INFO(L"Loaded late: {}", entry.path().wstring());
-                                    _asiHandles.push_back(hMod);
-
-                                    auto init =
-                                        (PFN_InitializeASI) KernelBaseProxy::GetProcAddress_()(hMod, "InitializeASI");
-
-                                    auto patchResult =
-                                        (PFN_PatchResult) KernelBaseProxy::GetProcAddress_()(hMod, "PatchResult");
-
-                                    if (init != nullptr)
-                                        init();
-
-                                    if (patchResult != nullptr)
-                                    {
-                                        auto pr = patchResult();
-                                        if (pr)
-                                        {
-                                            LOG_INFO("Game patching is successful");
-                                            State::Instance().isOptiPatcherSucceed = true;
-                                            LOG_INFO("Disabling spoofing");
-
-                                            if (!Config::Instance()->DxgiSpoofing.has_value())
-                                                Config::Instance()->DxgiSpoofing.set_volatile_value(false);
-
-                                            if (!Config::Instance()->VulkanSpoofing.has_value() ||
-                                                !Config::Instance()->VulkanSpoofing.value_for_config())
-                                            {
-                                                Config::Instance()->VulkanSpoofing.set_volatile_value(false);
-                                            }
-
-                                            if (!Config::Instance()->VulkanExtensionSpoofing.has_value())
-                                                Config::Instance()->VulkanExtensionSpoofing.set_volatile_value(false);
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    DWORD err = GetLastError();
-                                    LOG_ERROR(L"Failed to load: {}, error {:X}", entry.path().wstring(), err);
-                                }
-                            }
-                        }
-                        catch (...)
-                        {
-                            LOG_ERROR("Exception occurred while loading late-load plugins");
-                        }
-                    })
-                    .detach();
-            }
-        }
-    }
+        })
+        .detach();
 }
 
 static void CheckWorkingMode()
@@ -908,7 +862,10 @@ static void CheckWorkingMode()
         if (d3d12AgilityModule == nullptr && Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
         {
             path = optiDllPath / L"D3D12_OptiScaler" / L"D3D12Core.dll";
-            d3d12AgilityModule = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
+            if (std::error_code ec; std::filesystem::is_regular_file(path, ec))
+                d3d12AgilityModule = NtdllProxy::LoadLibraryExW_Ldr(path.c_str(), NULL, 0);
+            else
+                LOG_WARN(L"Skipping OptiScaler Agility SDK load, {} is unavailable", path.wstring());
         }
 
         if (d3d12AgilityModule == nullptr)
@@ -1128,7 +1085,7 @@ static void CheckWorkingMode()
     // For Agility SDK Upgrade
     if (Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
     {
-        RunAgilityUpgrade(GetDllNameWModule(&dx12NamesW));
+        RunAgilityUpgrade();
     }
 
     // SpecialK
@@ -2279,10 +2236,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         if (reshadeModule != nullptr)
             NtdllProxy::FreeLibrary_Ldr(reshadeModule);
 
-        if (_asiHandles.size() > 0)
+        if (lpReserved == nullptr)
         {
-            for (size_t i = 0; i < _asiHandles.size(); i++)
-                NtdllProxy::FreeLibrary_Ldr(_asiHandles[i]);
+            std::vector<HMODULE> asiHandles;
+            {
+                std::lock_guard lock(_asiMutex);
+                asiHandles.swap(_asiHandles);
+            }
+
+            for (auto handle : asiHandles)
+                NtdllProxy::FreeLibrary_Ldr(handle);
         }
 
         for (const PVOID& v : State::Instance().modulesToFree)

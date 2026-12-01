@@ -5,6 +5,11 @@
 #include <resource_tracking/ResTrack_dx12.h>
 
 #include <nvapi/fakenvapi.h>
+#ifndef LOW_LATENCY_INPUTS
+#include <nvapi/fakenvapi/low_latency.h>
+#else
+#include <low_latency/input/input_xell.h>
+#endif
 
 #include <magic_enum.hpp>
 
@@ -43,6 +48,11 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
     }
 
     auto createResult = false;
+#ifdef LOW_LATENCY_INPUTS
+    InputXeLL::xell_input_handle_t localXellContext = nullptr;
+#else
+    bool xellAcquired = false;
+#endif
 
 #ifndef DONT_USE_XMX
     ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
@@ -55,7 +65,8 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
         if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
         {
             LOG_ERROR("D3D12CreateContext error: {} ({})", magic_enum::enum_name(result), (UINT) result);
-            return false;
+            _swapChainContext = nullptr;
+            break;
         }
 
         LOG_INFO("XeFG context created");
@@ -71,29 +82,30 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
         // Force fakenvapi to create XeLL for us
         if (fakenvapi::forceMode(device, LowLatencyMode::XeLL))
         {
+            xellAcquired = true;
             xell_sleep_params_t sleepParams = {};
             sleepParams.bLowLatencyMode = true;
             sleepParams.bLowLatencyBoost = false;
             sleepParams.minimumIntervalUs = 0;
 
-            auto xellResult =
-                XeLLProxy::SetSleepMode()((xell_context_handle_t) fakenvapi::getCurrentContext(), &sleepParams);
+            auto xellContext = static_cast<xell_context_handle_t>(fakenvapi::getCurrentContext());
+            auto xellResult = xellContext != nullptr ? XeLLProxy::SetSleepMode()(xellContext, &sleepParams) :
+                                                      XELL_RESULT_ERROR_INVALID_CONTEXT;
             if (xellResult != XELL_RESULT_SUCCESS)
             {
                 LOG_ERROR("SetSleepMode error: {} ({})", magic_enum::enum_name(xellResult), (UINT) xellResult);
-                return false;
+                break;
             }
 
-            result = XeFGProxy::SetLatencyReduction()(_swapChainContext, fakenvapi::getCurrentContext());
+            result = XeFGProxy::SetLatencyReduction()(_swapChainContext, xellContext);
 
             if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
             {
                 LOG_ERROR("SetLatencyReduction error: {} ({})", magic_enum::enum_name(result), (UINT) result);
-                return false;
+                break;
             }
         }
 #else
-        InputXeLL::xell_input_handle_t localXellContext;
         if (InputXeLL::D3D12CreateContext(device, &localXellContext) == XELL_RESULT_SUCCESS)
         {
             localXellContext->inputContext.localContext = true; // We created this context
@@ -107,7 +119,7 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
             if (xellResult != XELL_RESULT_SUCCESS)
             {
                 LOG_ERROR("SetSleepMode error: {} ({})", magic_enum::enum_name(xellResult), (UINT) xellResult);
-                return false;
+                break;
             }
 
             result = XeFGProxy::SetLatencyReduction()(_swapChainContext, (xell_context_handle_t) localXellContext);
@@ -115,19 +127,38 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
             if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
             {
                 LOG_ERROR("SetLatencyReduction error: {} ({})", magic_enum::enum_name(result), (UINT) result);
-                return false;
+                break;
             }
         }
 #endif
         else
         {
             LOG_ERROR("Couldn't create XeLL");
-            return false;
+            break;
         }
 
         createResult = true;
 
     } while (false);
+
+    if (!createResult)
+    {
+        if (_swapChainContext != nullptr)
+        {
+            auto result = XeFGProxy::Destroy()(_swapChainContext);
+            LOG_DEBUG("Destroyed the half initialized context: {} ({})", magic_enum::enum_name(result),
+                      (UINT) result);
+            _swapChainContext = nullptr;
+        }
+
+#ifdef LOW_LATENCY_INPUTS
+        if (localXellContext != nullptr)
+            InputXeLL::DestroyContext(localXellContext);
+#else
+        if (auto lowLatency = LowLatencyCtx::get(); xellAcquired && lowLatency != nullptr)
+            lowLatency->deinit_current_tech();
+#endif
+    }
 
     return createResult;
 }
