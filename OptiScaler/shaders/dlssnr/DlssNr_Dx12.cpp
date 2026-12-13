@@ -463,6 +463,9 @@ struct NrState
     // through the same fence-backed path as the other scratch surfaces when their shape changes.
     ID3D12Resource* depthUpscaled = nullptr;
     ID3D12Resource* motionUpscaled = nullptr;
+    // 亚原生工作尺寸下与输入颜色像素对齐的引导图缓存（MatchGuides）
+    ID3D12Resource* depthSmall = nullptr;
+    ID3D12Resource* motionSmall = nullptr;
     unsigned int guideUpscaleWidth = 0;
     unsigned int guideUpscaleHeight = 0;
     bool guideUpscaleDepthFailed = false;
@@ -1256,6 +1259,7 @@ void ReleaseSurfacesIfFormatChanged(DXGI_FORMAT needed)
 
     for (ID3D12Resource** r :
          { &g_nr.output, &g_nr.passScratch, &g_nr.colorCopy, &g_nr.hdrCopy, &g_nr.colorSmall,
+           &g_nr.depthSmall, &g_nr.motionSmall,
            &g_nr.outputNative, &g_nr.activeColor, &g_nrResidual.residualEdited,
            &g_nr.preOut, &g_nr.preOriginal,
            &g_nrResidual.residualHistory[0], &g_nrResidual.residualHistory[1],
@@ -3699,6 +3703,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             ParkNrResource(g_nr.colorCopy);
             ParkNrResource(g_nr.hdrCopy);
             ParkNrResource(g_nr.colorSmall);
+            ParkNrResource(g_nr.depthSmall);
+            ParkNrResource(g_nr.motionSmall);
             ParkNrResource(g_nr.outputNative);
             ParkNrResource(g_nr.activeColor);
             ParkNrResource(g_nrResidual.residualEdited);
@@ -4974,10 +4980,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                                      DXGI_FORMAT outputFormat,
                                      const DlssNrGuideUpscaleConstants& constants,
                                      ID3D12PipelineState* pipeline, bool& outputUav,
-                                     bool& outputReadable) -> bool
+                                     bool& outputReadable, unsigned int targetWidth,
+                                     unsigned int targetHeight) -> bool
     {
         bool created = false;
-        if (!EnsureGuideUpscaleResource(device, outputResource, width, height, outputFormat, created))
+        if (!EnsureGuideUpscaleResource(device, outputResource, targetWidth, targetHeight, outputFormat, created))
             return false;
 
         if (!created &&
@@ -5075,11 +5082,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         const bool depthOk = runGuideUpscale(g_nr.depthUpscaled, depthIn, depthFormat, depthConstants,
                                              _guideDepthPipelineState,
-                                             guideUpscaleDepthUav, guideUpscaleDepthReadable);
+                                             guideUpscaleDepthUav, guideUpscaleDepthReadable, width, height);
         const bool motionOk = depthOk &&
             runGuideUpscale(g_nr.motionUpscaled, motionIn, motionFormat, motionConstants,
                             _guideMotionPipelineState, guideUpscaleMotionUav,
-                            guideUpscaleMotionReadable);
+                            guideUpscaleMotionReadable, width, height);
 
         g_nr.guideUpscaleDepthFailed = !depthOk;
         g_nr.guideUpscaleMotionFailed = !motionOk;
@@ -5157,9 +5164,115 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
     }
 
-    // The vectors were scaled to full-frame pixels; the image the model reprojects is the working size.
-    const float mvToWorkX = width != 0 ? (float) workWidth / (float) width : 1.0f;
-    const float mvToWorkY = height != 0 ? (float) workHeight / (float) height : 1.0f;
+    // 亚原生工作尺寸（MatchGuides）：将深度和运动引导图重采样至模型工作尺寸，保持与输入颜色像素级对齐
+    bool matchedGuides = false;
+    const bool needMatchGuides = reduced && workWidth < width && cfg.DlssNrMatchGuides.value_or_default() &&
+                                 (guideWidth != workWidth || guideHeight != workHeight ||
+                                  motionWidth != workWidth || motionHeight != workHeight ||
+                                  depthBaseX != 0 || depthBaseY != 0 || motionBaseX != 0 || motionBaseY != 0);
+    if (needMatchGuides && _guideDepthPipelineState != nullptr && _guideMotionPipelineState != nullptr)
+    {
+        const auto depthSourceDesc = depthIn->GetDesc();
+        const auto motionSourceDesc = motionIn->GetDesc();
+        const DXGI_FORMAT depthFormat = GuideUpscaleUavFormat(device, depthSourceDesc.Format, false, "depth");
+        const DXGI_FORMAT motionFormat = GuideUpscaleUavFormat(device, motionSourceDesc.Format, true, "motion");
+        if (depthFormat != DXGI_FORMAT_UNKNOWN && motionFormat != DXGI_FORMAT_UNKNOWN)
+        {
+            DlssNrGuideUpscaleConstants depthConstants {};
+            depthConstants.SourceWidth = static_cast<uint32_t>(depthSourceDesc.Width);
+            depthConstants.SourceHeight = static_cast<uint32_t>(depthSourceDesc.Height);
+            depthConstants.SourceBaseX = depthBaseX;
+            depthConstants.SourceBaseY = depthBaseY;
+            depthConstants.SourceActiveWidth = guideWidth;
+            depthConstants.SourceActiveHeight = guideHeight;
+            depthConstants.TargetWidth = workWidth;
+            depthConstants.TargetHeight = workHeight;
+            depthConstants.DepthInverted = g_nr.guideDepthInverted ? 1u : 0u;
+
+            DlssNrGuideUpscaleConstants motionConstants = depthConstants;
+            motionConstants.SourceWidth = static_cast<uint32_t>(motionSourceDesc.Width);
+            motionConstants.SourceHeight = static_cast<uint32_t>(motionSourceDesc.Height);
+            motionConstants.SourceBaseX = motionBaseX;
+            motionConstants.SourceBaseY = motionBaseY;
+            motionConstants.SourceActiveWidth = motionWidth;
+            motionConstants.SourceActiveHeight = motionHeight;
+
+            bool smallDepthUav = false;
+            bool smallMotionUav = false;
+            bool smallDepthReadable = false;
+            bool smallMotionReadable = false;
+            const bool depthOk = runGuideUpscale(g_nr.depthSmall, depthIn, depthFormat, depthConstants,
+                                                 _guideDepthPipelineState, smallDepthUav, smallDepthReadable,
+                                                 workWidth, workHeight);
+            const bool motionOk = depthOk &&
+                runGuideUpscale(g_nr.motionSmall, motionIn, motionFormat, motionConstants,
+                                _guideMotionPipelineState, smallMotionUav, smallMotionReadable,
+                                workWidth, workHeight);
+            if (depthOk && motionOk)
+            {
+                depthIn = g_nr.depthSmall;
+                motionIn = g_nr.motionSmall;
+                guideWidth = workWidth;
+                guideHeight = workHeight;
+                motionWidth = workWidth;
+                motionHeight = workHeight;
+                depthBaseX = 0;
+                depthBaseY = 0;
+                motionBaseX = 0;
+                motionBaseY = 0;
+                matchedGuides = true;
+            }
+        }
+
+        static unsigned int loggedMatchW = 0, loggedMatchH = 0, loggedSrcW = 0;
+        if (matchedGuides && (loggedMatchW != workWidth || loggedMatchH != workHeight || loggedSrcW != width))
+        {
+            loggedMatchW = workWidth;
+            loggedMatchH = workHeight;
+            loggedSrcW = width;
+            LOG_INFO("DLSS-NR guides matched to working size: depth and motion {}x{} for {}x{} model (frame {}x{})",
+                     workWidth, workHeight, workWidth, workHeight, width, height);
+        }
+    }
+
+    // 依据模型实际读取的运动纹理尺寸与游戏原始测量基准尺寸计算 MV 缩放（RenderMotionScale）
+    const bool renderMotionScale = cfg.DlssNrRenderMotionScale.value_or_default();
+    float effectiveMvScaleX = 1.0f;
+    float effectiveMvScaleY = 1.0f;
+    if (!renderMotionScale)
+    {
+        const float mvToWorkX = width != 0 ? (float) workWidth / (float) width : 1.0f;
+        const float mvToWorkY = height != 0 ? (float) workHeight / (float) height : 1.0f;
+        effectiveMvScaleX = g_nr.guideMvScaleX * mvToWorkX;
+        effectiveMvScaleY = g_nr.guideMvScaleY * mvToWorkY;
+    }
+    else
+    {
+        const unsigned int mvRefW = frame.MotionVectorsLowResolution
+                                        ? (frame.RenderSubrectWidth != 0 ? frame.RenderSubrectWidth : width)
+                                        : (frame.OutputWidth != 0 ? frame.OutputWidth : width);
+        const unsigned int mvRefH = frame.MotionVectorsLowResolution
+                                        ? (frame.RenderSubrectHeight != 0 ? frame.RenderSubrectHeight : height)
+                                        : (frame.OutputHeight != 0 ? frame.OutputHeight : height);
+        const float ratioX = mvRefW != 0 ? static_cast<float>(motionWidth) / static_cast<float>(mvRefW) : 1.0f;
+        const float ratioY = mvRefH != 0 ? static_cast<float>(motionHeight) / static_cast<float>(mvRefH) : 1.0f;
+        effectiveMvScaleX = frame.MvScaleX * ratioX;
+        effectiveMvScaleY = frame.MvScaleY * ratioY;
+
+        static unsigned int loggedRefW = 0, loggedGuideW = 0, loggedWorkW = 0;
+        if (loggedRefW != mvRefW || loggedGuideW != motionWidth || loggedWorkW != workWidth)
+        {
+            loggedRefW = mvRefW;
+            loggedGuideW = motionWidth;
+            loggedWorkW = workWidth;
+            LOG_INFO("DLSS-NR model motion scale {:.1f} x {:.1f}: game scale {} x {} measured against {}x{} ({}), "
+                     "motion texture {}x{} ({}), model {}x{}",
+                     effectiveMvScaleX, effectiveMvScaleY, frame.MvScaleX, frame.MvScaleY, mvRefW, mvRefH,
+                     frame.MotionVectorsLowResolution ? "render size, low-res vectors" : "output size",
+                     motionWidth, motionHeight, matchedGuides ? "matched to working size" : "active region",
+                     workWidth, workHeight);
+        }
+    }
 
     SetExtras(cfg, nullptr, nullptr, 0, 0, 0, 0);
 
@@ -5174,7 +5287,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             cmdList, device, modelInput, depthIn, motionIn, g_nr.output, workWidth, workHeight,
             guideWidth, guideHeight, motionWidth, motionHeight, depthBaseX, depthBaseY,
             motionBaseX, motionBaseY, g_nr.guideDepthInverted, g_nr.reset,
-            g_nr.guideMvScaleX * mvToWorkX, g_nr.guideMvScaleY * mvToWorkY);
+            effectiveMvScaleX, effectiveMvScaleY);
 
         g_nr.reset = false;
 
@@ -5290,8 +5403,8 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             passReset ? 1 : 0, tuning.intensity,
             (int) g_nr.builtStyle[pass], tuning.structure,
             tuning.tone, tuning.skin,
-            tuning.autoMask ? 1 : 0, g_nr.guideMvScaleX * mvToWorkX,
-            g_nr.guideMvScaleY * mvToWorkY);
+            tuning.autoMask ? 1 : 0, effectiveMvScaleX,
+            effectiveMvScaleY);
 
         if (result != NVSDK_NGX_Result_Success)
             break;
@@ -7185,6 +7298,16 @@ void ShutdownNrContext()
     {
         g_nr.colorSmall->Release();
         g_nr.colorSmall = nullptr;
+    }
+    if (g_nr.depthSmall != nullptr)
+    {
+        g_nr.depthSmall->Release();
+        g_nr.depthSmall = nullptr;
+    }
+    if (g_nr.motionSmall != nullptr)
+    {
+        g_nr.motionSmall->Release();
+        g_nr.motionSmall = nullptr;
     }
 
     if (g_nr.superUp != nullptr)

@@ -250,6 +250,9 @@ struct VkState
     std::unique_ptr<DlssNr_Guide_Vk> guidePass;
     OwnedImage depthUpscaled;
     OwnedImage motionUpscaled;
+    // 亚原生工作尺寸下与输入颜色像素对齐的引导图缓存（MatchGuides）
+    OwnedImage depthSmall;
+    OwnedImage motionSmall;
     // Depth-aspect-only views of the game's depth image, one per guide upscale, destroyed when their
     // ring slot comes round again. Not cached by VkImage: a destroyed image's handle can be reused.
     std::array<VkImageView, 16> depthReadViews {};
@@ -1893,6 +1896,8 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
         DestroyImage(g_vk.preUpscale);
         DestroyImage(g_vk.depthUpscaled);
         DestroyImage(g_vk.motionUpscaled);
+        DestroyImage(g_vk.depthSmall);
+        DestroyImage(g_vk.motionSmall);
         g_vk.guideStrategyValid = false;
         g_vk.preUpscaleReadPending = false;
 
@@ -2627,6 +2632,113 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     // The model
     // -----------------------------------------------------------------------------------------
 
+    bool matchedGuides = false;
+    const uint32_t matchDiag = cfg.DlssNrGuideUpscaleDiag.value_or_default();
+    const bool needMatchGuides = reduced && workWidth < width && cfg.DlssNrMatchGuides.value_or_default() &&
+                                 matchDiag == 0 &&
+                                 (guideWidth != workWidth || guideHeight != workHeight ||
+                                  motionWidth != workWidth || motionHeight != workHeight ||
+                                  depthBaseX != 0 || depthBaseY != 0 || motionBaseX != 0 || motionBaseY != 0);
+    if (needMatchGuides)
+    {
+        const bool formatsSupported = (depthForEvaluate != depth && motionForEvaluate != motion) ||
+                                      GuideUpscaleFormatsSupported(physicalDevice, depth, motion);
+        if (formatsSupported)
+        {
+            if (g_vk.guidePass == nullptr)
+            {
+                auto candidate = std::make_unique<DlssNr_Guide_Vk>(
+                    "DLSS-NR Vulkan guide", device, physicalDevice);
+                if (candidate->IsInit())
+                    g_vk.guidePass = std::move(candidate);
+            }
+
+            const auto ensureSmallGuide = [&](OwnedImage& image, VkFormat format) -> bool
+            {
+                if (image.Valid() && image.width == workWidth && image.height == workHeight &&
+                    image.format == format)
+                    return true;
+                if (image.Valid())
+                    vkDeviceWaitIdle(device);
+                return CreateImage(image, workWidth, workHeight, format, false);
+            };
+
+            if (g_vk.guidePass != nullptr &&
+                ensureSmallGuide(g_vk.depthSmall, VK_FORMAT_R32_SFLOAT) &&
+                ensureSmallGuide(g_vk.motionSmall, VK_FORMAT_R32G32_SFLOAT))
+            {
+                const bool depthFromUpscaled = (depthForEvaluate == &g_vk.depthUpscaled.ngx);
+                const bool motionFromUpscaled = (motionForEvaluate == &g_vk.motionUpscaled.ngx);
+                const VkImageView srcDepthView =
+                    depthFromUpscaled ? g_vk.depthUpscaled.view : DepthReadView(device, depth);
+                const VkImageLayout srcDepthLayout =
+                    depthFromUpscaled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                      : GuideSourceLayout(depth->Resource.ImageViewInfo.Format);
+                const VkImageView srcMotionView =
+                    motionFromUpscaled ? g_vk.motionUpscaled.view : motion->Resource.ImageViewInfo.ImageView;
+                const VkImageLayout srcMotionLayout =
+                    motionFromUpscaled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                       : GuideSourceLayout(motion->Resource.ImageViewInfo.Format);
+
+                DlssNrGuideUpscaleConstants depthConstants {};
+                depthConstants.SourceWidth = depthForEvaluate->Resource.ImageViewInfo.Width;
+                depthConstants.SourceHeight = depthForEvaluate->Resource.ImageViewInfo.Height;
+                depthConstants.SourceBaseX = depthBaseX;
+                depthConstants.SourceBaseY = depthBaseY;
+                depthConstants.SourceActiveWidth = guideWidth;
+                depthConstants.SourceActiveHeight = guideHeight;
+                depthConstants.TargetWidth = workWidth;
+                depthConstants.TargetHeight = workHeight;
+                depthConstants.DepthInverted = depthInverted ? 1u : 0u;
+
+                DlssNrGuideUpscaleConstants motionConstants = depthConstants;
+                motionConstants.SourceWidth = motionForEvaluate->Resource.ImageViewInfo.Width;
+                motionConstants.SourceHeight = motionForEvaluate->Resource.ImageViewInfo.Height;
+                motionConstants.SourceBaseX = motionBaseX;
+                motionConstants.SourceBaseY = motionBaseY;
+                motionConstants.SourceActiveWidth = motionWidth;
+                motionConstants.SourceActiveHeight = motionHeight;
+
+                Transition(cmdBuffer, g_vk.depthSmall, VK_IMAGE_LAYOUT_GENERAL);
+                Transition(cmdBuffer, g_vk.motionSmall, VK_IMAGE_LAYOUT_GENERAL);
+
+                const bool depthOk = g_vk.guidePass->DispatchDepth(
+                    cmdBuffer, depthConstants, srcDepthView, g_vk.depthSmall.view, srcDepthLayout);
+                const bool motionOk = depthOk && g_vk.guidePass->DispatchMotion(
+                    cmdBuffer, motionConstants, srcMotionView, g_vk.motionSmall.view, srcMotionLayout);
+
+                Transition(cmdBuffer, g_vk.depthSmall, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                Transition(cmdBuffer, g_vk.motionSmall, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+                if (depthOk && motionOk)
+                {
+                    depthForEvaluate = &g_vk.depthSmall.ngx;
+                    motionForEvaluate = &g_vk.motionSmall.ngx;
+                    guideWidth = workWidth;
+                    guideHeight = workHeight;
+                    motionWidth = workWidth;
+                    motionHeight = workHeight;
+                    depthBaseX = 0;
+                    depthBaseY = 0;
+                    motionBaseX = 0;
+                    motionBaseY = 0;
+                    matchedGuides = true;
+                }
+            }
+        }
+
+        static uint32_t loggedVkMatchW = 0, loggedVkMatchH = 0, loggedVkSrcW = 0;
+        if (matchedGuides && (loggedVkMatchW != workWidth || loggedVkMatchH != workHeight || loggedVkSrcW != width))
+        {
+            loggedVkMatchW = workWidth;
+            loggedVkMatchH = workHeight;
+            loggedVkSrcW = width;
+            LOG_INFO("DLSS-NR Vulkan guides matched to working size: depth and motion {}x{} for {}x{} model "
+                     "(frame {}x{})",
+                     workWidth, workHeight, workWidth, workHeight, width, height);
+        }
+    }
+
     float mvX = 1.0f;
     float mvY = 1.0f;
     params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &mvX);
@@ -2639,27 +2751,46 @@ static void EvaluateVk(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params, V
     if (!std::isfinite(mvY) || mvY == 0.0f)
         mvY = 1.0f;
 
-    // The game's scale turns its vectors into pixels of ITS motion grid. Strategy B resamples the values
-    // unchanged onto the output grid, where the same motion spans output/source times as many pixels,
-    // so the scale grows by that ratio. It was multiplied by source/output, leaving vectors 2.25x short
-    // at a 66% render scale.
-    if (guideWasUpscaled)
+    const float rawMvX = mvX;
+    const float rawMvY = mvY;
+    const bool renderMotionScale = cfg.DlssNrRenderMotionScale.value_or_default();
+    uint32_t mvRefW = width;
+    uint32_t mvRefH = height;
+
+    if (!renderMotionScale)
     {
-        mvX *= sourceMotionWidth != 0 ? (float) outputWidth / sourceMotionWidth : 1.0f;
-        mvY *= sourceMotionHeight != 0 ? (float) outputHeight / sourceMotionHeight : 1.0f;
+        if (guideWasUpscaled)
+        {
+            mvX *= sourceMotionWidth != 0 ? (float) outputWidth / sourceMotionWidth : 1.0f;
+            mvY *= sourceMotionHeight != 0 ? (float) outputHeight / sourceMotionHeight : 1.0f;
+        }
+        mvX *= (float) workWidth / width;
+        mvY *= (float) workHeight / height;
     }
-    mvX *= (float) workWidth / width;
-    mvY *= (float) workHeight / height;
-
-    static bool reportedMetadata = false;
-
-    if (!reportedMetadata)
+    else
     {
-        reportedMetadata = true;
-        LOG_INFO("DLSS-NR Vulkan metadata: depth {}x{} at {},{}; motion {}x{} at {},{}; MV scale {}x{}; low-res {}",
+        mvRefW = mvLowRes ? (renderWidth != 0 ? renderWidth : width) : (outputWidth != 0 ? outputWidth : width);
+        mvRefH = mvLowRes ? (renderHeight != 0 ? renderHeight : height) : (outputHeight != 0 ? outputHeight : height);
+        mvX = rawMvX * (mvRefW != 0 ? (float) motionWidth / (float) mvRefW : 1.0f);
+        mvY = rawMvY * (mvRefH != 0 ? (float) motionHeight / (float) mvRefH : 1.0f);
+    }
+
+    static uint32_t loggedVkRefW = 0, loggedVkGuideW = 0, loggedVkWorkW = 0;
+    static float loggedVkMvX = 0.0f;
+    if (loggedVkRefW != mvRefW || loggedVkGuideW != motionWidth || loggedVkWorkW != workWidth ||
+        loggedVkMvX != mvX)
+    {
+        loggedVkRefW = mvRefW;
+        loggedVkGuideW = motionWidth;
+        loggedVkWorkW = workWidth;
+        loggedVkMvX = mvX;
+        LOG_INFO("DLSS-NR Vulkan metadata: depth {}x{} at {},{}; motion {}x{} at {},{}; "
+                 "MV scale {:.2f}x{:.2f} (raw {}x{}, ref {}x{}, {}); low-res {}",
                  guideWidth, guideHeight, depthBaseX, depthBaseY, motionWidth, motionHeight, motionBaseX,
-                 motionBaseY, mvX, mvY,
-                 (createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) != 0 ? "yes" : "no");
+                 motionBaseY, mvX, mvY, rawMvX, rawMvY, mvRefW, mvRefH,
+                 !renderMotionScale ? "RenderMotionScale=false"
+                                    : (matchedGuides ? "matched to working size" : "active region"),
+                 mvLowRes ? "yes" : "no");
     }
 
     unsigned int effectivePasses = 0;
@@ -2897,6 +3028,8 @@ void ShutdownVkContext(bool deviceAlive)
         g_vk.superDown.release();
         g_vk.depthUpscaled = OwnedImage {};
         g_vk.motionUpscaled = OwnedImage {};
+        g_vk.depthSmall = OwnedImage {};
+        g_vk.motionSmall = OwnedImage {};
         g_vk.depthReadViews.fill(VK_NULL_HANDLE);
         g_vk.guideStrategy = DlssNrPostSrGuideMode::Auto;
         g_vk.guideStrategyValid = false;
@@ -2990,6 +3123,8 @@ void ShutdownVkContext(bool deviceAlive)
     DestroyImage(g_vk.preUpscale);
     DestroyImage(g_vk.depthUpscaled);
     DestroyImage(g_vk.motionUpscaled);
+    DestroyImage(g_vk.depthSmall);
+    DestroyImage(g_vk.motionSmall);
     for (VkImageView& view : g_vk.depthReadViews)
     {
         if (view != VK_NULL_HANDLE)

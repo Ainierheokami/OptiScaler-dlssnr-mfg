@@ -368,6 +368,10 @@ class Config
     CustomOptional<float> DlssNrEnvironmentDetail { 1.0f };
     CustomOptional<float> DlssNrEnvironmentColour { 1.0f };
     CustomOptional<bool> DlssNrShowSkinMask { false };
+    // 亚原生 WorkingScale 时将深度和运动引导图重采样至模型工作尺寸，保持像素对齐
+    CustomOptional<bool> DlssNrMatchGuides { true };
+    // 依据模型实际读取的运动纹理尺寸与原始矢量测量尺寸换算 MV 缩放比例
+    CustomOptional<bool> DlssNrRenderMotionScale { true };
     CustomOptional<float, NoDefault> DlssNrPass2Intensity;
     CustomOptional<float, NoDefault> DlssNrPass2LocalStructure;
     CustomOptional<float, NoDefault> DlssNrPass2LocalTone;
