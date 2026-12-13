@@ -10,6 +10,9 @@
 #include <scanner/scanner.h>
 #include <misc/IdentifyGpu.h>
 #include <limits>
+#include <mutex>
+#include <vector>
+#include <algorithm>
 
 namespace
 {
@@ -39,6 +42,8 @@ constexpr std::string_view kAdvertisePattern309 = "81 FD B0 01 00 00 0F 8C ? ? ?
 constexpr std::string_view kValidatePattern309 = "3D B0 01 00 00 0F 93 C0";
 
 MfgUnlock::Status g_status {};
+std::mutex g_mutex;
+std::vector<HMODULE> g_snippetsTried;
 
 uintptr_t UniqueAddress(HMODULE module, std::string_view pattern)
 {
@@ -1428,31 +1433,55 @@ void MfgUnlock::TryApply(HMODULE requestedModule)
     if (!IsSupportedGpu())
         return;
 
-    // Only patch the provider registered from the game's nvngx_dlssg load. Calls
-    // from OTA model loads, the SM86 sidecar, or OptiScaler's private bootstrap
-    // must never be allowed to select an arbitrary module.
-    static HMODULE snippetModule = nullptr;
+    std::lock_guard lock(g_mutex);
+
+    // 仅处理已登记的原生 nvngx_dlssg 模块，同时兼容卸载探针后在相同/新地址重载的 provider
     auto module = requestedModule ? requestedModule : State::Instance().nativeDlssgModule;
     if (module == nullptr || State::Instance().nativeDlssgModule != module)
         return;
 
-    if (snippetModule == module)
+    wchar_t verifyPath[MAX_PATH] {};
+    if (GetModuleFileNameW(module, verifyPath, MAX_PATH) == 0)
         return;
 
-    snippetModule = module;
-    g_status.ModuleFound = true;
-    g_status.SnippetVersion = ModuleVersion(module);
+    const bool seen = std::find(g_snippetsTried.begin(), g_snippetsTried.end(), module) != g_snippetsTried.end();
+    if (seen && !requestedModule)
+        return;
 
     // Validate both gates before touching either. Ambiguous/unknown versions remain unmodified.
     const bool knownGates =
         (UniqueAddress(module, kAdvertisePattern309) && UniqueAddress(module, kValidatePattern309)) ||
         (UniqueAddress(module, kAdvertisePattern) && UniqueAddress(module, kValidatePattern));
+
+    if (seen && !knownGates)
+        return;
+
+    if (!seen)
+        g_snippetsTried.push_back(module);
+
+    const bool alreadyUnlocked = g_status.AdvertiseMatched && g_status.ValidateMatched;
     if (!knownGates)
     {
+        if (!alreadyUnlocked)
+        {
+            g_status.ModuleFound = true;
+            g_status.SnippetVersion = ModuleVersion(module);
+        }
         LOG_WARN("MFG unlock: unsupported or ambiguous DLSSG {} signatures; left unchanged",
-                 g_status.SnippetVersion);
+                 ModuleVersion(module));
         return;
     }
+
+    g_status.ModuleFound = true;
+    g_status.AdvertiseMatched = false;
+    g_status.ValidateMatched = false;
+    g_status.KernelsRewritten = 0;
+    g_status.TemporalFixPatches = 0;
+    g_status.TemporalFixDetail.clear();
+    g_status.BoundaryMitigationPatches = 0;
+    g_status.BoundaryMitigationMode = 0;
+    g_status.BoundaryMitigationDetail.clear();
+    g_status.SnippetVersion = ModuleVersion(module);
 
     if (Config::Instance()->FGDLSSGAdaBlackwellKernels.value_or(true))
     {

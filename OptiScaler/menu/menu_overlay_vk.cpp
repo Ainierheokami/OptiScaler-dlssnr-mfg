@@ -9,6 +9,7 @@
 #include <imgui/imgui_impl_vulkan.h>
 #include <imgui/imgui_impl_win32.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -46,6 +47,33 @@ static void SetVkObjectName(VkDevice device, VkInstance instance, VkObjectType o
     info.pObjectName = name;
 
     vkSetDebugUtilsObjectNameEXT(device, &info);
+}
+
+// 获取完整的 SwapChain 图像列表（不允许部分读取，且 ImGui 至少需要 2 张图像）
+static bool GetMenuSwapchainImages(VkDevice device, VkSwapchainKHR swapchain, std::vector<VkImage>& images)
+{
+    images.clear();
+    for (unsigned attempt = 0; attempt < 3; ++attempt)
+    {
+        uint32_t count = 0;
+        auto result = vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr);
+        if (result != VK_SUCCESS || count < 2)
+            return false;
+
+        images.resize(count);
+        result = vkGetSwapchainImagesKHR(device, swapchain, &count, images.data());
+        if (result == VK_SUCCESS && count >= 2 && count <= images.size())
+        {
+            images.resize(count);
+            return true;
+        }
+
+        images.clear();
+        if (result != VK_INCOMPLETE)
+            return false;
+    }
+
+    return false;
 }
 
 static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance instance, HWND hwnd,
@@ -89,23 +117,14 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
 
     VkResult result;
 
-    // Get swapchain image count.
-    result = vkGetSwapchainImagesKHR(device, *pSwapchain, &_scImageCount, NULL);
-    if (result != VK_SUCCESS)
+    std::vector<VkImage> images;
+    _scImageCount = 0;
+    if (!GetMenuSwapchainImages(device, *pSwapchain, images))
     {
-        LOG_ERROR("vkGetSwapchainImagesKHR error: {0:X}", (UINT) result);
+        LOG_ERROR("GetMenuSwapchainImages failed for swapchain");
         return;
     }
-
-    // Sized from the driver's count. A fixed [8] overflowed the stack for a swap chain with more
-    // images than that, which some present modes and frame generation setups request.
-    std::vector<VkImage> images(_scImageCount);
-    result = vkGetSwapchainImagesKHR(device, *pSwapchain, &_scImageCount, images.data());
-    if (result != VK_SUCCESS)
-    {
-        LOG_ERROR("vkGetSwapchainImagesKHR error: {0:X}", (UINT) result);
-        return;
-    }
+    _scImageCount = static_cast<uint32_t>(images.size());
 
     // Alloc ImGui frame structure/semaphores for every image.
     // For convenience, I am using ImGui_ImplVulkanH_Frame in imgui_impl_vulkan.h
@@ -378,7 +397,7 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
         _ImVulkan_Info.Queue = queue;
         _ImVulkan_Info.DescriptorPool = pool;
         _ImVulkan_Info.Subpass = 0;
-        _ImVulkan_Info.MinImageCount = pCreateInfo->minImageCount;
+        _ImVulkan_Info.MinImageCount = std::clamp(pCreateInfo->minImageCount, 2u, _scImageCount);
         _ImVulkan_Info.ImageCount = _scImageCount;
         _ImVulkan_Info.Allocator = NULL;
         _ImVulkan_Info.RenderPass = _vkRenderPass;
@@ -510,6 +529,12 @@ void MenuOverlayVk::DestroyVulkanObjects(bool shutdown)
         }
     }
 
+    IM_FREE(_ImVulkan_Frames);
+    IM_FREE(_ImVulkan_Semaphores);
+    _ImVulkan_Frames = nullptr;
+    _ImVulkan_Semaphores = nullptr;
+    _scImageCount = 0;
+    _vulkanObjectsCreated = false;
     _ImVulkan_Info = {};
 
     _vkCleanMutex.unlock();
@@ -527,6 +552,9 @@ bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
 
     if (pPresentInfo->swapchainCount == 0)
         return false;
+
+    if (_scImageCount < 2 || pPresentInfo->pImageIndices == nullptr || pPresentInfo->pImageIndices[0] >= _scImageCount)
+        return true;
 
     // std::lock_guard<std::mutex> lock(_vkPresentMutex);
     LOG_DEBUG("rendering menu, swapchain count: {0}", pPresentInfo->swapchainCount);

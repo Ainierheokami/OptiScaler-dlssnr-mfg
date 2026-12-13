@@ -28,7 +28,8 @@
 #include <ankerl/unordered_dense.h>
 #include <misc/IdentifyGpu.h>
 
-static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>> Dx12Contexts;
+// 显式关闭负责清理，避免 CRT detach 阶段在 loader lock 下析构残留 GPU 上下文
+static auto& Dx12Contexts = *new ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>>;
 static NgxFeatureRegistry& HandleToFeature = NgxFeatureRegistry::Dx12();
 
 static ID3D12Device* D3D12Device = nullptr;
@@ -773,6 +774,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
 {
+    if (State::Instance().isShuttingDown)
+        return NVSDK_NGX_Result_Success;
+
     LOG_FUNC();
 
     if (!InHandle)

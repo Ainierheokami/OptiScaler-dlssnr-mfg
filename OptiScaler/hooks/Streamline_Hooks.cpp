@@ -115,6 +115,10 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
 
     sl::Preferences localPref = pref;
 
+    // 防止同时加载游戏本地与 NVIDIA OTA 下载的双份 Streamline 插件导致卸载 Hook 时崩溃
+    if (Config::Instance()->DisableOTA.value_or_default())
+        localPref.flags &= ~(sl::PreferenceFlags::eAllowOTA | sl::PreferenceFlags::eLoadDownloadedPlugins);
+
     if (localPref.logMessageCallback != &streamlineLogCallback)
         o_logCallback = localPref.logMessageCallback;
     localPref.logLevel = sl::LogLevel::eCount;
@@ -1045,6 +1049,26 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
     return 1;
 }
 
+static void RefreshDlssgMfgLimit()
+{
+    auto& state = State::Instance();
+    const auto maximum = static_cast<int>(GetEffectiveDlssgUnlockedMax());
+    if (maximum <= 1 || maximum <= state.dlssgMfgMax.value_or(0))
+        return;
+
+    state.dlssgMfgMax = maximum;
+    LOG_TRACE("Updated effective numFramesToGenerateMax: {}", state.dlssgMfgMax.value());
+
+    auto& overrideCount = Config::Instance()->FGDLSSGOverrideInterpolationCount;
+    const auto requested = overrideCount.value_for_config();
+    // 初期探针或未解锁阶段可能临时将倍率钳低；延迟解锁成功后恢复配置请求值并约束在上限内
+    if (overrideCount.has_value() && requested.has_value() && overrideCount.value() != 0 &&
+        (requested.value() > overrideCount.value() || overrideCount.value() > maximum))
+    {
+        overrideCount.set_volatile_value(std::min(requested.value(), maximum));
+    }
+}
+
 sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions& options)
 {
     lastDlssgViewport = viewport;
@@ -1171,11 +1195,10 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
     if (dlssgPotentiallyActive)
     {
         MfgUnlock::TryApply();
+        RefreshDlssgMfgLimit();
 
-        const bool unlockPending = MfgUnlock::Pending();
-
-        // Populate dlssgMfgMax once
-        if (!state.dlssgMfgMax.has_value() && !unlockPending)
+        // Populate dlssgMfgMax once; subsequent delayed unlocks refresh it via RefreshDlssgMfgLimit
+        if (!state.dlssgMfgMax.has_value())
         {
             sl::DLSSGState localState {};
             sl::DLSSGOptions localOptions {};
@@ -1273,9 +1296,9 @@ sl::Result StreamlineHooks::hkslDLSSGGetState(const sl::ViewportHandle& viewport
     }
 
     auto& optiState = State::Instance();
+    RefreshDlssgMfgLimit();
 
-    const bool unlockPending = MfgUnlock::Pending();
-    if (!optiState.dlssgMfgMax.has_value() && !unlockPending)
+    if (!optiState.dlssgMfgMax.has_value())
     {
         sl::DLSSGState localState {};
         sl::DLSSGOptions localOptions {};
@@ -1863,13 +1886,14 @@ void StreamlineHooks::hookInterposer(HMODULE slInterposer)
         unhookInterposer();
 
     {
-        char dllPath[MAX_PATH];
-        GetModuleFileNameA(slInterposer, dllPath, MAX_PATH);
-
-        LOG_TRACE("slInterposer path: {}", dllPath);
-
-        version_t sl_version;
-        Util::GetFileVersion(string_to_wstring(dllPath), &sl_version);
+        // 使用 UTF-16 获取完整路径以兼容长路径与中文等非 ASCII 游戏目录
+        wchar_t dllPath[32768] {};
+        const DWORD pathLength = GetModuleFileNameW(slInterposer, dllPath, ARRAYSIZE(dllPath));
+        version_t sl_version {};
+        if (pathLength == 0 || pathLength >= ARRAYSIZE(dllPath) || !Util::GetFileVersion(dllPath, &sl_version))
+            LOG_WARN("Could not read sl.interposer.dll's version");
+        else
+            LOG_TRACE("slInterposer path: {}", wstring_to_string(dllPath));
 
         State::Instance().streamlineVersion.major = sl_version.major;
         State::Instance().streamlineVersion.minor = sl_version.minor;
@@ -2422,7 +2446,11 @@ bool StreamlineHooks::registerNativeDlssgModule(HMODULE module)
 
     auto& nativeModule = State::Instance().nativeDlssgModule;
     if (nativeModule != nullptr && nativeModule != module)
-        return false;
+    {
+        wchar_t existingPath[MAX_PATH] {};
+        if (GetModuleFileNameW(nativeModule, existingPath, MAX_PATH) != 0)
+            return false;
+    }
 
     nativeModule = module;
     return true;

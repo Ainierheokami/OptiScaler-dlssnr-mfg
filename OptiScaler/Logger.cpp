@@ -11,6 +11,22 @@
 
 #include "Util.h"
 
+namespace
+{
+// 在进程 CRT detach 期间保持 logger 与异步线程池存活，避免因工作线程被提前终止而在锁上死锁
+struct LoggerLifetime
+{
+    std::shared_ptr<spdlog::logger> logger;
+    std::shared_ptr<spdlog::details::thread_pool> pool;
+};
+
+LoggerLifetime& ProcessLogger()
+{
+    static auto* lifetime = new LoggerLifetime;
+    return *lifetime;
+}
+} // namespace
+
 static bool InitializeConsole()
 {
     // Allocate a console for this app
@@ -130,6 +146,8 @@ void PrepareLogger()
             auto callback_sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
                 [](const spdlog::details::log_msg& msg)
                 {
+                    if (State::Instance().isShuttingDown)
+                        return;
                     if (Config::Instance()->LogToNGX.value_or_default() &&
                         State::Instance().NVNGX_Logger.LoggingCallback != nullptr &&
                         State::Instance().NVNGX_Logger.MinimumLoggingLevel != NVSDK_NGX_LOGGING_LEVEL_OFF &&
@@ -174,10 +192,15 @@ void PrepareLogger()
         logger->set_level((spdlog::level::level_enum) 2);
         spdlog::set_default_logger(logger);
     }
+
+    auto& lifetime = ProcessLogger();
+    lifetime.logger = spdlog::default_logger();
+    lifetime.pool = spdlog::thread_pool();
 }
 
 void CloseLogger()
 {
     spdlog::default_logger()->flush();
     spdlog::shutdown();
+    ProcessLogger() = {};
 }

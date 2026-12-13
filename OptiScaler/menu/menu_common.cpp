@@ -1924,7 +1924,8 @@ void MenuCommon::RenderNrCompareTags()
 
 void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
 {
-    RenderNrCompareTags();
+    if (ctx.newFrame)
+        RenderNrCompareTags();
 
 
     auto& state = ctx.state;

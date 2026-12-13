@@ -26,7 +26,8 @@ VkDevice vkDevice;
 PFN_vkGetInstanceProcAddr vkGIPA;
 PFN_vkGetDeviceProcAddr vkGDPA;
 
-static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Vk>> VkContexts;
+// 显式关闭负责清理，避免 CRT detach 阶段在 loader lock 下析构残留 GPU 上下文
+static auto& VkContexts = *new ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Vk>>;
 static int evalCounter = 0;
 static bool shutdown = false;
 static bool _skipInit = false;
@@ -948,6 +949,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature(VkCommandBuffer In
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
 {
+    if (State::Instance().isShuttingDown)
+        return NVSDK_NGX_Result_Success;
+
     if (!InHandle)
         return NVSDK_NGX_Result_Success;
 
@@ -1137,6 +1141,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Shutdown(void)
 {
+    if (State::Instance().isShuttingDown)
+        return NVSDK_NGX_Result_Success;
+
     shutdown = true;
 
     // for (auto const& [key, val] : VkContexts) {
@@ -1171,6 +1178,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Shutdown(void)
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Shutdown1(VkDevice InDevice)
 {
+    if (State::Instance().isShuttingDown)
+        return NVSDK_NGX_Result_Success;
+
     shutdown = true;
 
     if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::IsVulkanInited() &&
