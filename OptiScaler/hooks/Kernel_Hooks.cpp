@@ -396,6 +396,12 @@ HMODULE KernelHooks::hk_K32_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, 
     if (lpLibFileName == nullptr)
         return NULL;
 
+    // 仅读取资源/数据文件时（例如 GetFileVersionInfoSizeExW）跳过加载拦截，避免误触发代码加载与重入
+    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
+                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    if ((dwFlags & kDataOnly) != 0)
+        return o_K32_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
+
     std::wstring name(lpLibFileName);
 
 #ifdef _DEBUG
@@ -408,9 +414,7 @@ HMODULE KernelHooks::hk_K32_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, 
         return result;
 
     result = o_K32_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
-                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
-    if (result != nullptr && (dwFlags & kDataOnly) == 0 && !State::Instance().isShuttingDown)
+    if (result != nullptr && !State::Instance().isShuttingDown)
     {
         CheckMfgModuleLoad(result, lpLibFileName);
     }
@@ -422,6 +426,12 @@ HMODULE KernelHooks::hk_K32_LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, D
 {
     if (lpLibFileName == nullptr)
         return NULL;
+
+    // 仅读取资源/数据文件时跳过加载拦截，避免误触发代码加载与重入
+    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
+                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    if ((dwFlags & kDataOnly) != 0)
+        return o_K32_LoadLibraryExA(lpLibFileName, hFile, dwFlags);
 
     std::string nameA(lpLibFileName);
     std::wstring name = string_to_wstring(nameA);
@@ -436,9 +446,7 @@ HMODULE KernelHooks::hk_K32_LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, D
         return result;
 
     result = o_K32_LoadLibraryExA(lpLibFileName, hFile, dwFlags);
-    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
-                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
-    if (result != nullptr && (dwFlags & kDataOnly) == 0 && !State::Instance().isShuttingDown)
+    if (result != nullptr && !State::Instance().isShuttingDown)
     {
         CheckMfgModuleLoad(result, name);
     }
@@ -450,6 +458,12 @@ HMODULE KernelHooks::hk_KB_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
 {
     if (lpLibFileName == nullptr)
         return NULL;
+
+    // 仅读取资源/数据文件时跳过加载拦截，避免误触发代码加载与重入
+    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
+                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    if ((dwFlags & kDataOnly) != 0)
+        return o_KB_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
 
     std::wstring name(lpLibFileName);
 
@@ -463,9 +477,7 @@ HMODULE KernelHooks::hk_KB_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
         return result;
 
     result = o_KB_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    constexpr DWORD kDataOnly = LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
-                                LOAD_LIBRARY_AS_IMAGE_RESOURCE;
-    if (result != nullptr && (dwFlags & kDataOnly) == 0 && !State::Instance().isShuttingDown)
+    if (result != nullptr && !State::Instance().isShuttingDown)
     {
         CheckMfgModuleLoad(result, lpLibFileName);
     }

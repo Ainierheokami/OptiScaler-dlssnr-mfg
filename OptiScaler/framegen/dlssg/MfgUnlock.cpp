@@ -1423,6 +1423,18 @@ bool MfgUnlock::IsSupportedGpu()
 
 void MfgUnlock::TryApply(HMODULE requestedModule)
 {
+    // 防止同线程内因版本查询（GetFileVersionInfoSizeExW -> LoadLibraryExW Hook）等重入导致非递归互斥锁自死锁崩溃
+    thread_local bool g_inTryApply = false;
+    if (g_inTryApply)
+        return;
+
+    struct ReentrancyGuard
+    {
+        bool& flag;
+        explicit ReentrancyGuard(bool& f) : flag(f) { flag = true; }
+        ~ReentrancyGuard() { flag = false; }
+    } reentrancyGuard(g_inTryApply);
+
     if (!MfgUnlockPolicy::IsAdaMfgEnabled(
             Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),
             Config::Instance()->FGDLSSGUnlockAdaMFG.value_or_default(),
