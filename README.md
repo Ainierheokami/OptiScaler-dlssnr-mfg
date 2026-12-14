@@ -98,7 +98,7 @@ documented in [`docs/EXTERNAL-STEAM-PACKAGE.md`](docs/EXTERNAL-STEAM-PACKAGE.md)
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-052`**. Future delivered integration
+The current integration package is **`heokami-053`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -152,6 +152,8 @@ are kept so a future maintainer can inspect the exact local merge or port with
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
 
 ### Recent Heokami milestones
+
+- `heokami-053`（本地集成更新，2026-12-14）：移植上游 `DisableOTA`、Unicode 长路径与接口所有权/菜单越界修复、RTX40 MFG 多 Provider 恢复、退出死锁防护及 `MatchGuides` / `RenderMotionScale` 亚原生 NR 修复；同步升级 `DLSS5Manager v1.1.0`（无边框重构、SHA-256 去重备份池、Core 与 `nvngx_dlssnr.dll` 版本库管理及 GitHub 自动发布/自更新支持）。
 
 - `heokami-052` (local integration work, 2026-12-02): hardened the OptiScaler core startup paths and DLSS5 Manager deployment flow. The manager now resolves launcher directories to UE/Unity/WinGDK executables, validates package manifests and INI files, stages deployments before replacement, records rollback failures, blocks success on settings persistence failure, and reports third-party proxy conflicts. No new third-party source or algorithm was added.
 

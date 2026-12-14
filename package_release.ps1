@@ -15,7 +15,8 @@ param(
     [switch]$SkipBuild,
     [switch]$Force,
     [switch]$IncludeConfig,
-    [switch]$IncludeCoreModules
+    [switch]$IncludeCoreModules,
+    [switch]$KeepStage
 )
 
 $ErrorActionPreference = "Stop"
@@ -239,6 +240,9 @@ function New-CorePackage {
     }
 
     Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $Zip -CompressionLevel Optimal
+    if (-not $KeepStage -and (Test-Path -LiteralPath $Stage)) {
+        Remove-Item -LiteralPath $Stage -Recurse -Force
+    }
     $size = (Get-Item -LiteralPath $Zip).Length / 1MB
     Write-Host ("Core package: {0} ({1:N1} MB)" -f $Zip, $size) -ForegroundColor Green
 }
