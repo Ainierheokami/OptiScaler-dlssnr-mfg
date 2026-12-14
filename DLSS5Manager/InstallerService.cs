@@ -36,24 +36,124 @@ public static class InstallerService
             .FirstOrDefault(name => IsOptiScalerProxy(Path.Combine(profile.InstallDirectory, name)));
     }
 
-    // Backing up and copying a package is tens of megabytes of blocking file I/O. It runs on a
-    // worker thread so the window keeps painting and the log keeps scrolling; progress is marshalled
-    // back to the UI thread by Progress<T>.
+    public static (string? FileVersion, string? Sha256) DetectInstalledDlssNr(GameProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.InstallDirectory))
+            return (null, null);
+
+        var path = Path.Combine(profile.InstallDirectory, "nvngx_dlssnr.dll");
+        if (!File.Exists(path))
+            return (null, null);
+
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            var ver = !string.IsNullOrWhiteSpace(info.FileVersion) ? info.FileVersion : info.ProductVersion;
+            var normalized = string.IsNullOrWhiteSpace(ver)
+                ? "未知版本"
+                : ver.Trim().Replace(',', '.').Replace(" ", "");
+            var sha = AppStore.ComputeFileSha256(path);
+            return (normalized, sha);
+        }
+        catch
+        {
+            return ("未知版本", null);
+        }
+    }
+
+    public static BackupStats GetBackupStats(GameProfile profile, AppStore store)
+    {
+        var stats = new BackupStats();
+        var candidates = LoadBackupManifests(profile, store);
+        stats.SnapshotCount = candidates.Count;
+
+        var uniqueBlobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates)
+        {
+            foreach (var entry in candidate.Manifest.Entries)
+            {
+                if (!entry.ExistedBefore)
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(entry.Sha256))
+                {
+                    var blobPath = store.GetBlobPath(entry.Sha256);
+                    var size = entry.FileSize ?? (File.Exists(blobPath) ? new FileInfo(blobPath).Length : 0);
+                    stats.LogicalBytes += size;
+                    if (uniqueBlobs.Add(entry.Sha256) && File.Exists(blobPath))
+                        stats.PhysicalBytes += new FileInfo(blobPath).Length;
+                }
+                else if (!string.IsNullOrWhiteSpace(entry.BackupFile) && File.Exists(entry.BackupFile))
+                {
+                    var size = new FileInfo(entry.BackupFile).Length;
+                    stats.LogicalBytes += size;
+                    stats.PhysicalBytes += size;
+                }
+            }
+        }
+
+        stats.UniqueBlobCount = uniqueBlobs.Count;
+        return stats;
+    }
+
     public static Task<InstallationResult> InstallAsync(
         PackageInfo package,
         GameProfile profile,
         AppStore store,
+        DlssNrEntry? dlssNr = null,
         IProgress<string>? progress = null,
         Func<ProxyConflict, ProxyConflictAction>? conflictResolver = null,
         CancellationToken cancellationToken = default)
     {
-        return Task.Run(() => Install(package, profile, store, progress, conflictResolver, cancellationToken), cancellationToken);
+        return Task.Run(
+            () => Install(package, profile, store, dlssNr, progress, conflictResolver, cancellationToken),
+            cancellationToken);
+    }
+
+    public static Task<InstallationResult> DeployDlssNrOnlyAsync(
+        DlssNrEntry dlssNr,
+        GameProfile profile,
+        AppStore store,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            ValidateProfile(profile);
+            var gameDirectory = Path.GetFullPath(profile.InstallDirectory);
+            if (!Directory.Exists(gameDirectory))
+                throw new DirectoryNotFoundException($"游戏目录不存在：{gameDirectory}");
+            if (!File.Exists(dlssNr.StoredPath))
+                throw new FileNotFoundException("找不到托管的 nvngx_dlssnr.dll 文件。", dlssNr.StoredPath);
+
+            var deploymentFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["nvngx_dlssnr.dll"] = dlssNr.StoredPath
+            };
+            var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nvngx_dlssnr.dll" };
+            var versionLabel = $"dlssnr-{dlssNr.FileVersion}";
+            var proxyName = NormalizeProxyName(profile.ManagedProxyName ?? profile.ProxyName);
+
+            return ExecuteAtomicDeploy(
+                gameDirectory,
+                profile,
+                store,
+                versionLabel,
+                dlssNr.FileVersion,
+                proxyName,
+                deploymentFiles,
+                touched,
+                [],
+                progress,
+                cancellationToken);
+        }, cancellationToken);
     }
 
     private static InstallationResult Install(
         PackageInfo package,
         GameProfile profile,
         AppStore store,
+        DlssNrEntry? dlssNr,
         IProgress<string>? progress,
         Func<ProxyConflict, ProxyConflictAction>? conflictResolver,
         CancellationToken cancellationToken)
@@ -102,50 +202,140 @@ public static class InstallerService
         }
         deploymentFiles[proxyName] = package.OptiScalerPath;
 
-        var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            proxyName
-        };
+        if (dlssNr is not null && File.Exists(dlssNr.StoredPath))
+            deploymentFiles["nvngx_dlssnr.dll"] = dlssNr.StoredPath;
+
+        var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { proxyName };
         foreach (var relative in deploymentFiles.Keys)
             touched.Add(relative);
         foreach (var managedProxyName in managedProxyNames)
             touched.Add(managedProxyName);
 
-        var backupDirectory = store.CreateBackupDirectory(profile.Id, package.Version);
+        var staleProxyNames = managedProxyNames
+            .Where(name => !name.Equals(proxyName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return ExecuteAtomicDeploy(
+            gameDirectory,
+            profile,
+            store,
+            package.Version,
+            dlssNr?.FileVersion,
+            proxyName,
+            deploymentFiles,
+            touched,
+            staleProxyNames,
+            progress,
+            cancellationToken);
+    }
+
+    private static InstallationResult ExecuteAtomicDeploy(
+        string gameDirectory,
+        GameProfile profile,
+        AppStore store,
+        string versionLabel,
+        string? dlssNrVersion,
+        string proxyName,
+        Dictionary<string, string> deploymentFiles,
+        HashSet<string> touched,
+        List<string> staleProxyNames,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        var backupDirectory = store.CreateBackupDirectory(profile.Id, versionLabel);
         var manifest = new BackupManifest
         {
             GameDirectory = gameDirectory,
-            PackageVersion = package.Version,
+            PackageVersion = versionLabel,
+            DlssNrVersion = dlssNrVersion,
             ProxyName = proxyName,
-            CreatedAt = DateTimeOffset.Now
+            CreatedAt = DateTimeOffset.Now,
+            Deduplicated = true
         };
         var stagingDirectory = Path.Combine(gameDirectory, $".DLSS5Manager-staging-{Guid.NewGuid():N}");
+        var prevDeployed = profile.DeployedFiles ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        int backedUpNew = 0;
+        int dedupHits = 0;
+        int skippedManaged = 0;
 
         try
         {
-            progress?.Report($"正在备份 {touched.Count} 个目标文件...");
+            progress?.Report($"正在校验并去重备份 {touched.Count} 个目标项...");
             foreach (var relative in touched.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var destination = Path.Combine(gameDirectory, relative);
+                var exists = File.Exists(destination);
                 var entry = new BackupEntry
                 {
                     RelativePath = relative,
-                    ExistedBefore = File.Exists(destination)
+                    ExistedBefore = exists
                 };
-                if (entry.ExistedBefore)
+
+                if (exists)
                 {
-                    var backupFile = Path.Combine(backupDirectory, "files", relative);
-                    Directory.CreateDirectory(Path.GetDirectoryName(backupFile)!);
-                    File.Copy(destination, backupFile, true);
-                    entry.BackupFile = backupFile;
+                    var sha256 = AppStore.ComputeFileSha256(destination);
+                    var fileSize = new FileInfo(destination).Length;
+                    entry.Sha256 = sha256;
+                    entry.FileSize = fileSize;
+
+                    var isIni = relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase);
+                    var isPreviousManaged = prevDeployed.TryGetValue(relative, out var lastSha) &&
+                        string.Equals(lastSha, sha256, StringComparison.OrdinalIgnoreCase);
+                    entry.Kind = isIni ? "config" : (isPreviousManaged ? "managed" : "original");
+
+                    var blobPath = store.GetBlobPath(sha256);
+                    var blobAlreadyExisted = File.Exists(blobPath) && new FileInfo(blobPath).Length == fileSize;
+                    if (!blobAlreadyExisted)
+                    {
+                        store.StoreBlob(destination, sha256);
+                        backedUpNew++;
+                    }
+                    else
+                    {
+                        dedupHits++;
+                    }
+
+                    if (isPreviousManaged)
+                        skippedManaged++;
                 }
+
                 manifest.Entries.Add(entry);
             }
+
+            // 如果用户手动改过 OptiScaler.ini（它未在 deploymentFiles 中），单独检查是否需要记一份配置快照
+            var iniRelative = "OptiScaler.ini";
+            var iniPath = Path.Combine(gameDirectory, iniRelative);
+            if (!touched.Contains(iniRelative) && File.Exists(iniPath))
+            {
+                var iniSha = AppStore.ComputeFileSha256(iniPath);
+                var iniSize = new FileInfo(iniPath).Length;
+                var blobExisted = File.Exists(store.GetBlobPath(iniSha));
+                if (!blobExisted)
+                {
+                    store.StoreBlob(iniPath, iniSha);
+                    backedUpNew++;
+                }
+                else
+                {
+                    dedupHits++;
+                }
+                manifest.Entries.Add(new BackupEntry
+                {
+                    RelativePath = iniRelative,
+                    ExistedBefore = true,
+                    Sha256 = iniSha,
+                    FileSize = iniSize,
+                    Kind = "config"
+                });
+            }
+
             WriteManifest(backupDirectory, manifest);
 
-            progress?.Report("正在暂存并校验 OptiScaler 文件...");
+            progress?.Report("正在暂存并校验部署文件...");
             Directory.CreateDirectory(stagingDirectory);
+            var newDeployed = new Dictionary<string, string>(prevDeployed, StringComparer.OrdinalIgnoreCase);
             foreach (var deployment in deploymentFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -154,9 +344,10 @@ public static class InstallerService
                 File.Copy(deployment.Value, stagedPath, true);
                 if (!File.Exists(stagedPath) || new FileInfo(stagedPath).Length != new FileInfo(deployment.Value).Length)
                     throw new IOException($"暂存文件校验失败：{deployment.Key}");
+                newDeployed[deployment.Key] = AppStore.ComputeFileSha256(stagedPath);
             }
 
-            progress?.Report("正在原子替换 OptiScaler 文件...");
+            progress?.Report("正在原子写入目标目录...");
             foreach (var deployment in deploymentFiles)
             {
                 var stagedPath = Path.Combine(stagingDirectory, deployment.Key);
@@ -165,32 +356,38 @@ public static class InstallerService
                 File.Move(stagedPath, destination, true);
             }
 
-            var copied = deploymentFiles.Count;
-
-            foreach (var staleProxyName in managedProxyNames.Where(name => !name.Equals(proxyName, StringComparison.OrdinalIgnoreCase)))
+            foreach (var staleProxyName in staleProxyNames)
             {
                 var staleProxyPath = Path.Combine(gameDirectory, staleProxyName);
                 if (!File.Exists(staleProxyPath))
                     continue;
 
                 File.Delete(staleProxyPath);
+                newDeployed.Remove(staleProxyName);
                 progress?.Report($"已清理旧代理文件：{staleProxyName}");
             }
 
-            progress?.Report($"已安装 {package.DisplayName}，代理文件：{proxyName}");
+            progress?.Report(
+                $"完成（写入 {deploymentFiles.Count} 项，新存实体 {backedUpNew} 个，Hash 复用跳过复制 {dedupHits} 个）。");
+
             return new InstallationResult
             {
-                InstalledVersion = package.Version,
+                InstalledVersion = profile.InstalledVersion ?? versionLabel,
+                InstalledDlssNrVersion = dlssNrVersion,
                 InstalledProxyName = proxyName,
                 BackupPath = backupDirectory,
-                FilesCopied = copied
+                FilesCopied = deploymentFiles.Count,
+                BackedUpNewFiles = backedUpNew,
+                DeduplicatedHits = dedupHits,
+                SkippedManagedFiles = skippedManaged,
+                DeployedFiles = newDeployed
             };
         }
         catch
         {
             try
             {
-                RestoreManifest(manifest);
+                RestoreManifest(manifest, store);
             }
             catch (Exception rollbackException)
             {
@@ -201,7 +398,7 @@ public static class InstallerService
                 }
                 catch
                 {
-                    // The original rollback exception remains the actionable failure.
+                    // Preserve original rollback failure.
                 }
                 throw new InvalidOperationException(
                     $"安装失败且自动回滚失败。请使用备份清单手动恢复：{AppStore.ManifestPath(backupDirectory)}",
@@ -225,13 +422,13 @@ public static class InstallerService
         }
     }
 
-    public static Task RestoreAsync(GameProfile profile, IProgress<string>? progress = null)
+    public static Task RestoreAsync(GameProfile profile, AppStore store, IProgress<string>? progress = null)
     {
         return Task.Run(() =>
         {
             var manifest = LoadLatestManifest(profile);
             progress?.Report("正在恢复最近一次安装前的文件...");
-            RestoreManifest(manifest);
+            RestoreManifest(manifest, store);
             progress?.Report("恢复完成。");
         });
     }
@@ -261,8 +458,8 @@ public static class InstallerService
                 Entries = originalEntries.Values.ToList()
             };
 
-            progress?.Report($"正在卸载 OptiScaler，并恢复 {uninstallManifest.Entries.Count} 个文件...");
-            RestoreManifest(uninstallManifest);
+            progress?.Report($"正在卸载 OptiScaler，并恢复 {uninstallManifest.Entries.Count} 个初始记录...");
+            RestoreManifest(uninstallManifest, store);
 
             var restoredPaths = new HashSet<string>(originalEntries.Keys, StringComparer.OrdinalIgnoreCase);
             foreach (var proxyName in DetectManagedProxyNames(profile))
@@ -275,8 +472,101 @@ public static class InstallerService
                     File.Delete(proxyPath);
             }
 
+            // 清理已记录为管理器自行部署、但在初始基线之前不存在的残留文件
+            if (profile.DeployedFiles is not null)
+            {
+                foreach (var relative in profile.DeployedFiles.Keys)
+                {
+                    if (restoredPaths.Contains(relative) || relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var path = Path.Combine(profile.InstallDirectory, relative);
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+            }
+
             progress?.Report("卸载完成，游戏记录和管理器备份仍会保留。");
         });
+    }
+
+    public static Task<(int RemovedSnapshots, int RemovedBlobs, long FreedBytes)> PruneBackupsAsync(
+        GameProfile profile,
+        AppStore store,
+        IEnumerable<GameProfile> allGames,
+        IProgress<string>? progress = null)
+    {
+        return Task.Run(() =>
+        {
+            var candidates = LoadBackupManifests(profile, store);
+            int removedSnapshots = 0;
+            if (candidates.Count > 2)
+            {
+                // 保留第 1 份（初始基线，供安全卸载）和最后 1 份（供恢复最近一次操作）
+                var keepSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    candidates[0].ManifestPath,
+                    candidates[^1].ManifestPath
+                };
+
+                foreach (var candidate in candidates)
+                {
+                    if (keepSet.Contains(candidate.ManifestPath))
+                        continue;
+
+                    var dir = Path.GetDirectoryName(candidate.ManifestPath);
+                    if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                    {
+                        Directory.Delete(dir, true);
+                        removedSnapshots++;
+                    }
+                }
+            }
+
+            var (removedBlobs, freedBytes) = GarbageCollectBlobs(store, allGames);
+            progress?.Report($"备份整理完成：清理 {removedSnapshots} 个中间快照，回收 {removedBlobs} 个孤立文件（释放 {freedBytes / 1048576.0:F2} MB）。");
+            return (removedSnapshots, removedBlobs, freedBytes);
+        });
+    }
+
+    public static (int RemovedBlobs, long FreedBytes) GarbageCollectBlobs(AppStore store, IEnumerable<GameProfile> allGames)
+    {
+        if (!Directory.Exists(store.BackupBlobsDirectory))
+            return (0, 0);
+
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in allGames)
+        {
+            foreach (var candidate in LoadBackupManifests(game, store))
+            {
+                foreach (var entry in candidate.Manifest.Entries)
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.Sha256))
+                        referenced.Add(entry.Sha256);
+                }
+            }
+        }
+
+        int removed = 0;
+        long freed = 0;
+        foreach (var blob in Directory.EnumerateFiles(store.BackupBlobsDirectory, "*", SearchOption.AllDirectories))
+        {
+            var hash = Path.GetFileName(blob);
+            if (referenced.Contains(hash))
+                continue;
+
+            try
+            {
+                freed += new FileInfo(blob).Length;
+                File.Delete(blob);
+                removed++;
+            }
+            catch
+            {
+                // Ignore transient file locks.
+            }
+        }
+
+        return (removed, freed);
     }
 
     public static string NormalizeProxyName(string? proxyName)
@@ -388,7 +678,7 @@ public static class InstallerService
             }
             catch
             {
-                // Ignore an incomplete backup and continue with the valid manifests.
+                // Ignore incomplete backups.
             }
         }
 
@@ -409,15 +699,30 @@ public static class InstallerService
         File.WriteAllText(AppStore.ManifestPath(backupDirectory), JsonSerializer.Serialize(manifest, JsonOptions));
     }
 
-    private static void RestoreManifest(BackupManifest manifest)
+    private static void RestoreManifest(BackupManifest manifest, AppStore store)
     {
         foreach (var entry in manifest.Entries.OrderByDescending(x => x.RelativePath.Length))
         {
             var destination = Path.Combine(manifest.GameDirectory, entry.RelativePath);
-            if (entry.ExistedBefore && entry.BackupFile is not null && File.Exists(entry.BackupFile))
+            if (entry.ExistedBefore)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(entry.BackupFile, destination, true);
+                string? sourceFile = null;
+                if (!string.IsNullOrWhiteSpace(entry.Sha256))
+                {
+                    var blob = store.GetBlobPath(entry.Sha256);
+                    if (File.Exists(blob))
+                        sourceFile = blob;
+                }
+                if (sourceFile is null && !string.IsNullOrWhiteSpace(entry.BackupFile) && File.Exists(entry.BackupFile))
+                {
+                    sourceFile = entry.BackupFile;
+                }
+
+                if (sourceFile is not null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Copy(sourceFile, destination, true);
+                }
             }
             else if (File.Exists(destination))
             {

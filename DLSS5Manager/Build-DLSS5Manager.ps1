@@ -3,7 +3,8 @@ param(
     [string]$Configuration = 'Release',
     [string]$OutputRoot = 'artifacts',
     [switch]$IncludeOfflinePackage,
-    [string]$OfflinePackagePath = ''
+    [string]$OfflinePackagePath = '',
+    [switch]$KeepStage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,14 +31,16 @@ if (-not [string]::IsNullOrWhiteSpace($OfflinePackagePath)) {
 
 $packageSource = $null
 if ($IncludeOfflinePackage) {
-    $packageSource = if ([string]::IsNullOrWhiteSpace($OfflinePackagePath)) {
-        Join-Path $root ('release\core\' + $version)
+    if ([string]::IsNullOrWhiteSpace($OfflinePackagePath)) {
+        $zipCandidate = Join-Path $root ('release\OptiScaler-core-' + $version + '.zip')
+        $dirCandidate = Join-Path $root ('release\core\' + $version)
+        $packageSource = if (Test-Path -LiteralPath $zipCandidate -PathType Leaf) { $zipCandidate } else { $dirCandidate }
     }
     elseif ([IO.Path]::IsPathRooted($OfflinePackagePath)) {
-        [IO.Path]::GetFullPath($OfflinePackagePath)
+        $packageSource = [IO.Path]::GetFullPath($OfflinePackagePath)
     }
     else {
-        [IO.Path]::GetFullPath((Join-Path $root $OfflinePackagePath))
+        $packageSource = [IO.Path]::GetFullPath((Join-Path $root $OfflinePackagePath))
     }
 
     if (-not (Test-Path -LiteralPath $packageSource)) {
@@ -62,9 +65,13 @@ finally {
     Pop-Location
 }
 
+$csprojXml = [xml](Get-Content -LiteralPath $project)
+$managerVersion = ($csprojXml.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($managerVersion)) { $managerVersion = '1.1.0' }
+
 $publishRoot = Join-Path $root ('DLSS5Manager\bin\' + $Configuration + '\net8.0-windows\win-x64\publish')
-$stage = Join-Path $outputRootPath ('DLSS5Manager-' + $version)
-$archive = Join-Path $outputRootPath ('DLSS5Manager-' + $version + '.zip')
+$stage = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + '-' + $version)
+$archive = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + '-' + $version + '.zip')
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -85,7 +92,7 @@ Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (
 $packageMode = 'download-or-local'
 if ($IncludeOfflinePackage) { $packageMode = 'offline-core' }
 $sourceConfig = [ordered]@{
-    managerVersion = '1.0.0'
+    managerVersion = $managerVersion
     integration = $version
     defaultGitHubApi = 'https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest'
     packageMode = $packageMode
@@ -117,4 +124,9 @@ $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'DLSS5Man
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
 Write-Host ('Created: ' + $archive)
-Write-Host ('Stage: ' + $stage)
+if (-not $KeepStage -and (Test-Path -LiteralPath $stage)) {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}
+else {
+    Write-Host ('Stage: ' + $stage)
+}

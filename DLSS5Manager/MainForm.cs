@@ -8,26 +8,25 @@ namespace DLSS5Manager;
 
 public sealed class MainForm : Form
 {
-    private const int WmNcHitTest = 0x0084;
-    private const int WmNcCalcSize = 0x0083;
     private const int WmNcLButtonDown = 0x00A1;
-    private const int HtClient = 1;
+    private const int WmNcActivate = 0x0086;
     private const int HtCaption = 2;
-    private const int HtLeft = 10;
-    private const int HtRight = 11;
-    private const int HtTop = 12;
-    private const int HtTopLeft = 13;
-    private const int HtTopRight = 14;
-    private const int HtBottom = 15;
-    private const int HtBottomLeft = 16;
-    private const int HtBottomRight = 17;
-    private const int ResizeBorder = 8;
-    private const int WsThickFrame = 0x00040000;
+    private const int ResizeEdge = 5;
     private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpRound = 2;
     private const int DwmwaBorderColor = 34;
     private const int DwmwaCaptionColor = 35;
-    private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
     private const string WebHostName = "dlss5.local";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -38,11 +37,8 @@ public sealed class MainForm : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int valueSize);
 
-    private static readonly string[] ProxyNames =
-    [
-        "dxgi.dll", "winmm.dll", "version.dll", "d3d12.dll", "dbghelp.dll",
-        "wininet.dll", "winhttp.dll", "nvapi64.dll", "nvngx.dll"
-    ];
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
 
     private readonly AppStore _store = new();
     private readonly ManagerSettings _settings;
@@ -51,7 +47,12 @@ public sealed class MainForm : Form
     private readonly WebView2 _webView = new();
     private readonly List<ResizeGrip> _resizeGrips = [];
     private PackageInfo? _package;
+    private List<CorePackageEntry> _cores = [];
+    private List<DlssNrEntry> _dlssNrs = [];
+    private List<DiscoveredDlssNrFile> _scannedDlssNrs = [];
+    private ReleaseUpdateInfo? _latestRelease;
     private string? _selectedGameId;
+    private string? _localWorkspaceCoreRoot;
     private bool _busy;
     private bool _webReady;
     private bool _startupLoaded;
@@ -69,22 +70,21 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        Text = "DLSS 5 Manager · OptiScaler 多游戏管理器";
+        Text = $"DLSS 5 Manager v{ManagerVersionInfo.Current}";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        MinimumSize = new Size(900, 640);
-        ClientSize = new Size(1280, 840);
-        BackColor = Color.FromArgb(11, 16, 32);
+        MinimumSize = new Size(960, 680);
+        ClientSize = new Size(1320, 860);
+        BackColor = Color.FromArgb(12, 14, 20);
         FormBorderStyle = FormBorderStyle.None;
         try
         {
-            // The taskbar and Alt+Tab use the form icon; reuse the one compiled into the executable.
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? Icon;
         }
         catch
         {
-            // A missing icon must not stop the manager from starting.
+            // Ignore missing icon.
         }
         MaximizeBox = true;
         MinimizeBox = true;
@@ -116,50 +116,40 @@ public sealed class MainForm : Form
         try
         {
             var darkMode = 1;
-            var borderColor = DwmwaColorNone;
-            var captionColor = ToColorRef(Color.FromArgb(11, 16, 32));
+            var corner = DwmwcpRound;
+            var bgColor = ToColorRef(Color.FromArgb(12, 14, 20));
+            var margins = new Margins { Left = 0, Right = 0, Top = 1, Bottom = 0 };
 
             DwmSetWindowAttribute(Handle, DwmwaUseImmersiveDarkMode, ref darkMode, sizeof(int));
-            DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref borderColor, sizeof(int));
-            DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref captionColor, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref bgColor, sizeof(int));
+            DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref bgColor, sizeof(int));
+            DwmExtendFrameIntoClientArea(Handle, ref margins);
         }
-        catch (DllNotFoundException)
+        catch
         {
-            // DWM is present on supported Windows versions; keep the window usable on older systems.
+            // Older Windows versions do not expose all DWM attributes.
         }
     }
 
-    private static int ToColorRef(Color color)
-    {
-        return color.R | (color.G << 8) | (color.B << 16);
-    }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var parameters = base.CreateParams;
-            parameters.Style |= WsThickFrame;
-            return parameters;
-        }
-    }
+    private static int ToColorRef(Color color) => color.R | (color.G << 8) | (color.B << 16);
 
     private void CreateResizeGrips()
     {
-        AddResizeGrip(HtTop, Cursors.SizeNS);
-        AddResizeGrip(HtBottom, Cursors.SizeNS);
-        AddResizeGrip(HtLeft, Cursors.SizeWE);
-        AddResizeGrip(HtRight, Cursors.SizeWE);
-        AddResizeGrip(HtTopLeft, Cursors.SizeNWSE);
-        AddResizeGrip(HtTopRight, Cursors.SizeNESW);
-        AddResizeGrip(HtBottomLeft, Cursors.SizeNESW);
-        AddResizeGrip(HtBottomRight, Cursors.SizeNWSE);
+        AddResizeGrip(ResizeDirection.Top, Cursors.SizeNS);
+        AddResizeGrip(ResizeDirection.Bottom, Cursors.SizeNS);
+        AddResizeGrip(ResizeDirection.Left, Cursors.SizeWE);
+        AddResizeGrip(ResizeDirection.Right, Cursors.SizeWE);
+        AddResizeGrip(ResizeDirection.TopLeft, Cursors.SizeNWSE);
+        AddResizeGrip(ResizeDirection.TopRight, Cursors.SizeNESW);
+        AddResizeGrip(ResizeDirection.BottomLeft, Cursors.SizeNESW);
+        AddResizeGrip(ResizeDirection.BottomRight, Cursors.SizeNWSE);
         LayoutResizeGrips();
     }
 
-    private void AddResizeGrip(int hitTest, Cursor cursor)
+    private void AddResizeGrip(ResizeDirection direction, Cursor cursor)
     {
-        var grip = new ResizeGrip(hitTest, cursor);
+        var grip = new ResizeGrip(direction, cursor, BackColor);
         _resizeGrips.Add(grip);
         Controls.Add(grip);
         grip.BringToFront();
@@ -167,25 +157,27 @@ public sealed class MainForm : Form
 
     private void LayoutResizeGrips()
     {
-        if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
-            return;
-
+        var isNormal = WindowState == FormWindowState.Normal;
         var width = ClientSize.Width;
         var height = ClientSize.Height;
-        var size = ResizeBorder;
+        var size = ResizeEdge;
 
         foreach (var grip in _resizeGrips)
         {
-            grip.Bounds = grip.HitTest switch
+            grip.Visible = isNormal && width > 0 && height > 0;
+            if (!grip.Visible)
+                continue;
+
+            grip.Bounds = grip.Direction switch
             {
-                HtTop => new Rectangle(size, 0, Math.Max(0, width - size * 2), size),
-                HtBottom => new Rectangle(size, Math.Max(0, height - size), Math.Max(0, width - size * 2), size),
-                HtLeft => new Rectangle(0, size, size, Math.Max(0, height - size * 2)),
-                HtRight => new Rectangle(Math.Max(0, width - size), size, size, Math.Max(0, height - size * 2)),
-                HtTopLeft => new Rectangle(0, 0, size, size),
-                HtTopRight => new Rectangle(Math.Max(0, width - size), 0, size, size),
-                HtBottomLeft => new Rectangle(0, Math.Max(0, height - size), size, size),
-                HtBottomRight => new Rectangle(Math.Max(0, width - size), Math.Max(0, height - size), size, size),
+                ResizeDirection.Top => new Rectangle(size, 0, Math.Max(0, width - size * 2), size),
+                ResizeDirection.Bottom => new Rectangle(size, Math.Max(0, height - size), Math.Max(0, width - size * 2), size),
+                ResizeDirection.Left => new Rectangle(0, size, size, Math.Max(0, height - size * 2)),
+                ResizeDirection.Right => new Rectangle(Math.Max(0, width - size), size, size, Math.Max(0, height - size * 2)),
+                ResizeDirection.TopLeft => new Rectangle(0, 0, size, size),
+                ResizeDirection.TopRight => new Rectangle(Math.Max(0, width - size), 0, size, size),
+                ResizeDirection.BottomLeft => new Rectangle(0, Math.Max(0, height - size), size, size),
+                ResizeDirection.BottomRight => new Rectangle(Math.Max(0, width - size), Math.Max(0, height - size), size, size),
                 _ => Rectangle.Empty
             };
         }
@@ -236,7 +228,7 @@ public sealed class MainForm : Form
         _webReady = true;
         _startupLoaded = true;
         PushState();
-        await LoadRememberedPackageAsync();
+        await LoadLibrariesAndStartupAsync();
     }
 
     private void WebView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -254,12 +246,14 @@ public sealed class MainForm : Form
                 ? typeElement.GetString()
                 : null;
 
-            // The page disables these while busy, but a queued click can still arrive. Two file
-            // operations must never overlap on the same game directory.
-            var changesFiles = type is "selectPackage" or "selectPackageFolder" or "downloadLatest"
-                or "installCurrent" or "installAll" or "restore" or "uninstall" or "removeGame" or "setProxy"
-                or "collectDiagnostics";
-            if (_busy && changesFiles)
+            var mutatesFiles = type is "selectPackage" or "selectPackageFolder" or "importLocalCore"
+                or "downloadLatest" or "checkUpdates" or "selfUpdateManager"
+                or "switchCore" or "deleteCore"
+                or "importDlssNr" or "scanSystemDlssNr" or "importScannedDlssNr" or "selectDlssNr" or "deleteDlssNr"
+                or "deployDlssNrOnly"
+                or "installCurrent" or "installAll" or "restore" or "uninstall" or "pruneBackups"
+                or "removeGame" or "setProxy" or "collectDiagnostics";
+            if (_busy && mutatesFiles)
             {
                 PostToast("info", "正在处理上一个操作，请稍候。");
                 return;
@@ -286,8 +280,41 @@ public sealed class MainForm : Form
                 case "selectPackageFolder":
                     await SelectPackageAsync(true);
                     break;
+                case "importLocalCore":
+                    await ImportLocalWorkspaceCoreAsync();
+                    break;
+                case "switchCore":
+                    SwitchCore(ReadString(root, "coreId"));
+                    break;
+                case "deleteCore":
+                    DeleteCore(ReadString(root, "coreId"));
+                    break;
                 case "downloadLatest":
                     await DownloadLatestAsync();
+                    break;
+                case "checkUpdates":
+                    await CheckUpdatesAsync();
+                    break;
+                case "selfUpdateManager":
+                    await SelfUpdateManagerAsync();
+                    break;
+                case "importDlssNr":
+                    await ImportDlssNrFileAsync();
+                    break;
+                case "scanSystemDlssNr":
+                    await ScanSystemDlssNrAsync();
+                    break;
+                case "importScannedDlssNr":
+                    await ImportScannedDlssNrAsync(ReadString(root, "path"), ReadString(root, "sourceKind"));
+                    break;
+                case "selectDlssNr":
+                    SelectDlssNr(ReadString(root, "dlssNrId"));
+                    break;
+                case "deleteDlssNr":
+                    DeleteDlssNr(ReadString(root, "dlssNrId"));
+                    break;
+                case "deployDlssNrOnly":
+                    await DeployDlssNrOnlyAsync(ReadString(root, "gameId"));
                     break;
                 case "setProxy":
                     SetProxy(ReadString(root, "gameId"), ReadString(root, "proxyName"));
@@ -306,6 +333,9 @@ public sealed class MainForm : Form
                     break;
                 case "uninstall":
                     await UninstallAsync(ReadString(root, "gameId"));
+                    break;
+                case "pruneBackups":
+                    await PruneBackupsAsync(ReadString(root, "gameId"));
                     break;
                 case "collectDiagnostics":
                     await CollectDiagnosticsAsync(
@@ -348,37 +378,90 @@ public sealed class MainForm : Form
         return root ?? throw new DirectoryNotFoundException("找不到 Element Plus 界面文件。请重新构建 DLSS5 Manager。");
     }
 
-    private async Task LoadRememberedPackageAsync()
+    private async Task LoadLibrariesAndStartupAsync()
     {
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(_settings.LastPackagePath))
-            candidates.Add(_settings.LastPackagePath!);
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "packages"));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "..", "packages"));
+        _localWorkspaceCoreRoot = LibraryService.FindLocalWorkspaceCoreRoot();
+        _cores = LibraryService.GetCores(_store);
+        _dlssNrs = LibraryService.GetDlssNrs(_store);
 
-        foreach (var candidate in candidates.Where(Path.Exists))
+        // 1. 若管理器同级随包附带离线 Core（packages/），优先扫描入库并记录是否有新随包加入
+        CorePackageEntry? bundledImported = null;
+        var bundledDirectories = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "packages"),
+            Path.Combine(AppContext.BaseDirectory, "..", "packages")
+        };
+        foreach (var bundledRoot in bundledDirectories.Where(Directory.Exists))
         {
             try
             {
-                _package = await PackageService.LoadFromPathAsync(candidate);
-                _settings.LastPackagePath = _package.RootDirectory;
-                ReportPackageWarnings(_package);
-                RefreshGameList();
-                AppendLog($"已载入更新包：{_package.DisplayName}");
-                return;
+                var loaded = await PackageService.LoadFromPathAsync(bundledRoot);
+                var hadCoreBefore = _cores.Any(x => string.Equals(x.Id, loaded.Id, StringComparison.OrdinalIgnoreCase));
+                var entry = await LibraryService.ImportCoreAsync(_store, loaded, "随包离线 Core");
+                _cores = LibraryService.GetCores(_store);
+                if (!hadCoreBefore)
+                {
+                    bundledImported = entry;
+                    AppendLog($"已自动导入随包离线 Core：{loaded.DisplayName}");
+                }
             }
             catch
             {
-                // A stale remembered path should not prevent the UI from opening.
+                // Ignore empty or non-core packages folder.
             }
         }
 
+        // 2. 若库仍为空且存在旧版记住的路径，迁移入库（标注为历史迁移）
+        if (_cores.Count == 0 && !string.IsNullOrWhiteSpace(_settings.LastPackagePath) && Path.Exists(_settings.LastPackagePath))
+        {
+            try
+            {
+                var loaded = await PackageService.LoadFromPathAsync(_settings.LastPackagePath);
+                await LibraryService.ImportCoreAsync(_store, loaded, "历史迁移");
+                _cores = LibraryService.GetCores(_store);
+                AppendLog($"已从历史路径迁移 Core：{loaded.DisplayName}");
+            }
+            catch
+            {
+                // Skip invalid historical paths.
+            }
+        }
+
+        // 3. 若本次新发现了随包离线 Core，优先切换为它；否则延续上次选中的版本
+        CorePackageEntry? selectedCore = bundledImported;
+        if (selectedCore is null && !string.IsNullOrWhiteSpace(_settings.SelectedCoreId))
+            selectedCore = _cores.FirstOrDefault(x => string.Equals(x.Id, _settings.SelectedCoreId, StringComparison.OrdinalIgnoreCase));
+        selectedCore ??= _cores.FirstOrDefault();
+
+        if (selectedCore is not null)
+        {
+            try
+            {
+                _package = LibraryService.ToPackageInfo(selectedCore);
+                _settings.SelectedCoreId = selectedCore.Id;
+                _settings.LastPackagePath = _package.RootDirectory;
+                SaveSettings();
+                ReportPackageWarnings(_package);
+                AppendLog($"当前 Core：{_package.DisplayName}（{selectedCore.SourceLabel}）");
+            }
+            catch
+            {
+                _package = null;
+            }
+        }
+
+        if (_settings.SelectedDlssNrId is not null &&
+            _dlssNrs.All(x => !string.Equals(x.Id, _settings.SelectedDlssNrId, StringComparison.OrdinalIgnoreCase)))
+        {
+            _settings.SelectedDlssNrId = null;
+            SaveSettings();
+        }
+
         RefreshGameList();
-        AppendLog("尚未载入更新包。请完成第 1 步：选择本地包或下载最新 Release。");
+        if (_package is null)
+            AppendLog("尚未载入 Core 核心包。可导入本地 ZIP/目录、工作区构建产物或从 GitHub 下载。");
     }
 
-    // ZIP and folder are separate buttons. Chaining the folder dialog behind a cancelled file dialog
-    // made "cancel" open a second dialog instead of cancelling.
     private async Task SelectPackageAsync(bool folder)
     {
         string? selectedPath = null;
@@ -409,30 +492,90 @@ public sealed class MainForm : Form
         if (selectedPath is null)
             return;
 
-        await LoadPackageAsync(selectedPath);
+        await LoadAndImportPackageAsync(selectedPath, folder ? "本地目录" : "本地 ZIP");
     }
 
-    private async Task LoadPackageAsync(string path)
+    private async Task ImportLocalWorkspaceCoreAsync()
+    {
+        _localWorkspaceCoreRoot = LibraryService.FindLocalWorkspaceCoreRoot();
+        if (string.IsNullOrWhiteSpace(_localWorkspaceCoreRoot))
+        {
+            PostToast("warning", "未在当前目录上级找到已编译的 x64\\Release\\a 或 release\\core 产物。");
+            return;
+        }
+        await LoadAndImportPackageAsync(_localWorkspaceCoreRoot, "本地构建产物");
+    }
+
+    private async Task LoadAndImportPackageAsync(string path, string sourceLabel)
     {
         SetBusy(true);
         try
         {
-            _package = await PackageService.LoadFromPathAsync(path);
+            var loaded = await PackageService.LoadFromPathAsync(path);
+            var entry = await LibraryService.ImportCoreAsync(_store, loaded, sourceLabel);
+            _cores = LibraryService.GetCores(_store);
+            _package = LibraryService.ToPackageInfo(entry);
+            _settings.SelectedCoreId = entry.Id;
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
             ReportPackageWarnings(_package);
             RefreshGameList();
-            AppendLog($"已载入：{_package.DisplayName}");
-            PostToast("success", $"已准备 {_package.DisplayName}");
+            AppendLog($"已入库并启用 Core：{_package.DisplayName}（SHA256: {entry.OptiScalerSha256[..8]}）");
+            PostToast("success", $"已切换到 Core {_package.Version}");
         }
         catch (Exception ex)
         {
-            ReportError("载入 OptiScaler 包失败", ex);
+            ReportError("导入 OptiScaler Core 失败", ex);
         }
         finally
         {
             SetBusy(false);
         }
+    }
+
+    private void SwitchCore(string? coreId)
+    {
+        if (string.IsNullOrWhiteSpace(coreId))
+            return;
+        var entry = _cores.FirstOrDefault(x => string.Equals(x.Id, coreId, StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+            return;
+
+        try
+        {
+            _package = LibraryService.ToPackageInfo(entry);
+            _settings.SelectedCoreId = entry.Id;
+            _settings.LastPackagePath = _package.RootDirectory;
+            SaveSettings();
+            ReportPackageWarnings(_package);
+            RefreshGameList();
+            AppendLog($"已切换当前 Core：{_package.DisplayName}（{entry.SourceLabel}）");
+            PostToast("success", $"当前 Core：{_package.Version}");
+        }
+        catch (Exception ex)
+        {
+            ReportError("切换 Core 失败", ex);
+        }
+    }
+
+    private void DeleteCore(string? coreId)
+    {
+        if (string.IsNullOrWhiteSpace(coreId))
+            return;
+
+        LibraryService.DeleteCore(_store, coreId);
+        _cores = LibraryService.GetCores(_store);
+        if (string.Equals(_settings.SelectedCoreId, coreId, StringComparison.OrdinalIgnoreCase))
+        {
+            var next = _cores.FirstOrDefault();
+            _settings.SelectedCoreId = next?.Id;
+            _package = next is not null ? LibraryService.ToPackageInfo(next) : null;
+            _settings.LastPackagePath = _package?.RootDirectory;
+            SaveSettings();
+        }
+        RefreshGameList();
+        AppendLog($"已从核心库移除：{coreId}");
+        PostToast("success", "已删除指定的 Core 版本");
     }
 
     private async Task DownloadLatestAsync()
@@ -441,22 +584,230 @@ public sealed class MainForm : Form
         try
         {
             var progress = new Progress<string>(AppendLog);
-            _package = await PackageService.DownloadLatestAsync(_settings.GitHubApiUrl, progress);
+            var loaded = await PackageService.DownloadLatestAsync(_settings.GitHubApiUrl, progress);
+            var entry = await LibraryService.ImportCoreAsync(_store, loaded, "GitHub Release");
+            _cores = LibraryService.GetCores(_store);
+            _package = LibraryService.ToPackageInfo(entry);
+            _settings.SelectedCoreId = entry.Id;
             _settings.LastPackagePath = _package.RootDirectory;
             SaveSettings();
             ReportPackageWarnings(_package);
             RefreshGameList();
-            AppendLog($"已准备更新包：{_package.DisplayName}");
+            AppendLog($"已下载并入库 Core：{_package.DisplayName}");
             PostToast("success", $"已准备 {_package.DisplayName}");
         }
         catch (Exception ex)
         {
-            ReportError("下载最新包失败", ex);
+            ReportError("下载最新 Core 失败", ex);
         }
         finally
         {
             SetBusy(false);
         }
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            AppendLog("正在检查 GitHub 最新 Release（Core 与 DLSS5Manager）...");
+            _latestRelease = await PackageService.CheckLatestReleaseAsync(_settings.GitHubApiUrl);
+            var remoteMgr = _latestRelease.RemoteManagerVersion ?? "未标注";
+            var remoteCore = _latestRelease.RemoteCoreVersion ?? _latestRelease.TagName;
+            AppendLog($"远端 Release：{_latestRelease.TagName} | Core：{remoteCore} | Manager：{remoteMgr}（本机 v{ManagerVersionInfo.Current}）");
+            PushState();
+            PostToast(
+                _latestRelease.HasManagerUpdate ? "warning" : "info",
+                _latestRelease.HasManagerUpdate
+                    ? $"发现新版 DLSS5Manager v{remoteMgr}（远端 Core：{remoteCore}）"
+                    : $"已拉取 Release {_latestRelease.TagName}（远端 Core：{remoteCore}）");
+        }
+        catch (Exception ex)
+        {
+            ReportError("检查更新失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task SelfUpdateManagerAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            _latestRelease ??= await PackageService.CheckLatestReleaseAsync(_settings.GitHubApiUrl);
+            if (string.IsNullOrWhiteSpace(_latestRelease.ManagerDownloadUrl))
+                throw new InvalidOperationException("当前 GitHub Release 中没有找到 DLSS5Manager 更新包（DLSS5Manager-*.zip）。");
+
+            var progress = new Progress<string>(AppendLog);
+            await LibraryService.LaunchSelfUpdateAsync(_latestRelease, progress);
+            PostToast("success", "更新已下载，管理器即将自动重启升级...");
+            await Task.Delay(350);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ReportError("管理器自更新失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ImportDlssNrFileAsync()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "NVIDIA DLSS-NR (nvngx_dlssnr.dll)|nvngx_dlssnr.dll|DLL 文件 (*.dll)|*.dll",
+            Title = "导入 nvngx_dlssnr.dll",
+            CheckFileExists = true,
+            Multiselect = false,
+            RestoreDirectory = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var entry = await LibraryService.ImportDlssNrAsync(_store, dialog.FileName, "手动导入");
+            _dlssNrs = LibraryService.GetDlssNrs(_store);
+            _settings.SelectedDlssNrId = entry.Id;
+            SaveSettings();
+            RefreshGameList();
+            AppendLog($"已导入 nvngx_dlssnr.dll v{entry.FileVersion}（SHA256: {entry.Sha256[..8]}）");
+            PostToast("success", $"已启用 nvngx_dlssnr.dll v{entry.FileVersion}");
+        }
+        catch (Exception ex)
+        {
+            ReportError("导入 nvngx_dlssnr.dll 失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ScanSystemDlssNrAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            AppendLog("正在扫描本机 NVIDIA DriverStore 与 NGX 缓存中的 nvngx_dlssnr.dll...");
+            _scannedDlssNrs = await LibraryService.ScanSystemDlssNrAsync(_store);
+            PushState();
+            AppendLog(_scannedDlssNrs.Count > 0
+                ? $"扫描到 {_scannedDlssNrs.Count} 个不同的 nvngx_dlssnr.dll 文件。"
+                : "本机驱动与 NGX 缓存中未找到 nvngx_dlssnr.dll。");
+            PostToast(_scannedDlssNrs.Count > 0 ? "success" : "info",
+                _scannedDlssNrs.Count > 0 ? $"发现 {_scannedDlssNrs.Count} 个 nvngx_dlssnr.dll" : "未扫描到 nvngx_dlssnr.dll");
+        }
+        catch (Exception ex)
+        {
+            ReportError("扫描 nvngx_dlssnr.dll 失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ImportScannedDlssNrAsync(string? path, string? sourceKind)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var entry = await LibraryService.ImportDlssNrAsync(_store, path, sourceKind ?? "本机扫描");
+            _dlssNrs = LibraryService.GetDlssNrs(_store);
+            _settings.SelectedDlssNrId = entry.Id;
+            _scannedDlssNrs = await LibraryService.ScanSystemDlssNrAsync(_store);
+            SaveSettings();
+            RefreshGameList();
+            AppendLog($"已导入并激活 nvngx_dlssnr.dll v{entry.FileVersion}（来自 {entry.SourceLabel}）");
+            PostToast("success", $"已导入 nvngx_dlssnr.dll v{entry.FileVersion}");
+        }
+        catch (Exception ex)
+        {
+            ReportError("导入扫描到的 DLL 失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void SelectDlssNr(string? dlssNrId)
+    {
+        _settings.SelectedDlssNrId = string.IsNullOrWhiteSpace(dlssNrId) ? null : dlssNrId;
+        SaveSettings();
+        PushState();
+        var active = ActiveDlssNr();
+        AppendLog(active is null
+            ? "已切换 DLSS-NR 部署策略：安装 Core 时不覆盖游戏目录中的 nvngx_dlssnr.dll。"
+            : $"已选择默认部署的 nvngx_dlssnr.dll：v{active.FileVersion}");
+    }
+
+    private void DeleteDlssNr(string? dlssNrId)
+    {
+        if (string.IsNullOrWhiteSpace(dlssNrId))
+            return;
+
+        LibraryService.DeleteDlssNr(_store, dlssNrId);
+        _dlssNrs = LibraryService.GetDlssNrs(_store);
+        if (string.Equals(_settings.SelectedDlssNrId, dlssNrId, StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.SelectedDlssNrId = _dlssNrs.FirstOrDefault()?.Id;
+            SaveSettings();
+        }
+        PushState();
+        AppendLog($"已从运行库移除：{dlssNrId}");
+        PostToast("success", "已删除指定的 nvngx_dlssnr.dll 版本");
+    }
+
+    private async Task DeployDlssNrOnlyAsync(string? gameId)
+    {
+        var profile = FindProfile(gameId);
+        var activeNr = ActiveDlssNr();
+        if (profile is null || activeNr is null)
+        {
+            PostToast("info", activeNr is null ? "请先选择或导入一个 nvngx_dlssnr.dll 版本。" : "请先选择游戏。");
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
+            var result = await InstallerService.DeployDlssNrOnlyAsync(activeNr, profile, _store, progress);
+            profile.LastBackupPath = result.BackupPath;
+            profile.LastUpdatedUtc = DateTimeOffset.UtcNow;
+            profile.DeployedFiles = result.DeployedFiles;
+            SaveSettings();
+            RefreshGameList(profile.Id);
+            PostToast("success", $"已为 {profile.Name} 部署 nvngx_dlssnr.dll v{activeNr.FileVersion}");
+        }
+        catch (Exception ex)
+        {
+            ReportError("部署 nvngx_dlssnr.dll 失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private DlssNrEntry? ActiveDlssNr()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.SelectedDlssNrId))
+            return null;
+        return _dlssNrs.FirstOrDefault(x => string.Equals(x.Id, _settings.SelectedDlssNrId, StringComparison.OrdinalIgnoreCase));
     }
 
     private void AddGame()
@@ -587,11 +938,9 @@ public sealed class MainForm : Form
         }
         catch (UnauthorizedAccessException)
         {
-            // The caller will show the unresolved-directory warning when no candidate is found.
         }
         catch (DirectoryNotFoundException)
         {
-            // The selected directory may disappear while the picker is open.
         }
 
         return candidates.Values.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -718,12 +1067,10 @@ public sealed class MainForm : Form
         }
     }
 
-    // Selects the latest bundle in Explorer, or opens the diagnostics folder when there is none yet.
     private void RevealDiagnostics()
     {
         if (!string.IsNullOrWhiteSpace(_lastDiagnosticsPath) && Path.Exists(_lastDiagnosticsPath))
         {
-            // Explorer wants the quotes around the path only, not around the whole switch.
             Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
@@ -753,7 +1100,7 @@ public sealed class MainForm : Form
     {
         if (_package is null)
         {
-            PostToast("info", "请先选择或下载一个 OptiScaler 更新包。");
+            PostToast("info", "请先选择或下载一个 OptiScaler Core 包。");
             return;
         }
 
@@ -796,7 +1143,7 @@ public sealed class MainForm : Form
     {
         if (_package is null)
         {
-            PostToast("info", "请先选择或下载一个 OptiScaler 更新包。");
+            PostToast("info", "请先选择或下载一个 OptiScaler Core 包。");
             return;
         }
 
@@ -820,32 +1167,39 @@ public sealed class MainForm : Form
     private async Task InstallProfileCoreAsync(GameProfile profile)
     {
         if (_package is null)
-            throw new InvalidOperationException("没有载入更新包。");
+            throw new InvalidOperationException("没有载入 Core 更新包。");
 
+        var activeNr = ActiveDlssNr();
         var previousInstalledVersion = profile.InstalledVersion;
         var previousManagedProxyName = profile.ManagedProxyName;
         var previousBackupPath = profile.LastBackupPath;
         var previousUpdatedUtc = profile.LastUpdatedUtc;
+        var previousDeployedFiles = new Dictionary<string, string>(profile.DeployedFiles, StringComparer.OrdinalIgnoreCase);
+
         var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
         var result = await InstallerService.InstallAsync(
             _package,
             profile,
             _store,
+            activeNr,
             progress,
             conflict => ShowProxyConflict(conflict, profile));
-        profile.InstalledVersion = result.InstalledVersion;
+
+        profile.InstalledVersion = _package.Version;
         profile.ManagedProxyName = result.InstalledProxyName;
         profile.LastBackupPath = result.BackupPath;
         profile.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        profile.DeployedFiles = result.DeployedFiles;
         if (!SaveSettings())
         {
             profile.InstalledVersion = previousInstalledVersion;
             profile.ManagedProxyName = previousManagedProxyName;
             profile.LastBackupPath = previousBackupPath;
             profile.LastUpdatedUtc = previousUpdatedUtc;
+            profile.DeployedFiles = previousDeployedFiles;
             throw new InvalidOperationException($"安装文件已复制，但 settings.json 保存失败。备份仍保留在 {result.BackupPath}。");
         }
-        AppendLog($"{profile.Name}：完成，共复制 {result.FilesCopied} 个文件。");
+        AppendLog($"{profile.Name}：安装完成（{result.FilesCopied} 个文件，Hash 复用 {result.DeduplicatedHits} 个）。");
     }
 
     private async Task RestoreAsync(string? gameId)
@@ -863,9 +1217,9 @@ public sealed class MainForm : Form
         try
         {
             var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
-            await InstallerService.RestoreAsync(profile, progress);
-            profile.InstalledVersion = null;
-            profile.ManagedProxyName = null;
+            await InstallerService.RestoreAsync(profile, _store, progress);
+            profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
+            profile.ManagedProxyName = InstallerService.DetectManagedProxyName(profile);
             profile.LastBackupPath = null;
             SaveSettings();
             RefreshGameList(profile.Id);
@@ -902,6 +1256,7 @@ public sealed class MainForm : Form
             profile.InstalledVersion = null;
             profile.ManagedProxyName = null;
             profile.LastBackupPath = null;
+            profile.DeployedFiles.Clear();
             SaveSettings();
             RefreshGameList(profile.Id);
             PostToast("success", $"已卸载 {profile.Name} 的 OptiScaler。");
@@ -909,6 +1264,31 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             ReportError("卸载失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task PruneBackupsAsync(string? gameId)
+    {
+        var profile = FindProfile(gameId);
+        if (profile is null)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
+            var (removedSnapshots, removedBlobs, freedBytes) =
+                await InstallerService.PruneBackupsAsync(profile, _store, _settings.Games, progress);
+            RefreshGameList(profile.Id);
+            PostToast("success", $"已整理备份：清理 {removedSnapshots} 个中间快照，释放 {freedBytes / 1048576.0:F2} MB。");
+        }
+        catch (Exception ex)
+        {
+            ReportError("整理备份失败", ex);
         }
         finally
         {
@@ -938,6 +1318,10 @@ public sealed class MainForm : Form
                 settingsChanged = true;
             }
             profile.InstalledVersion = InstallerService.DetectInstalledVersion(profile);
+            var (nrVersion, nrSha) = InstallerService.DetectInstalledDlssNr(profile);
+            profile.InstalledDlssNrVersion = nrVersion;
+            profile.InstalledDlssNrSha256 = nrSha;
+            profile.BackupStats = InstallerService.GetBackupStats(profile, _store);
         }
 
         if (settingsChanged)
@@ -952,6 +1336,7 @@ public sealed class MainForm : Form
     private object BuildState()
     {
         var profile = SelectedProfile();
+        var activeNr = ActiveDlssNr();
         var hasPackage = _package is not null;
         var hasGame = profile is not null;
         var hasValidGame = _settings.Games.Any(x => Directory.Exists(x.InstallDirectory));
@@ -965,7 +1350,7 @@ public sealed class MainForm : Form
         var guidance = _busy
             ? "正在处理，请不要关闭管理器或启动相关游戏。"
             : !hasPackage
-                ? "下一步：先选择一个 OptiScaler 更新包。"
+                ? "下一步：先载入或下载一个 OptiScaler Core 包。"
                 : !hasGame
                     ? "下一步：从左侧添加并选择一个游戏。"
                     : !Directory.Exists(profile!.InstallDirectory)
@@ -974,8 +1359,10 @@ public sealed class MainForm : Form
 
         return new
         {
+            managerVersion = ManagerVersionInfo.Current,
             busy = _busy,
             maximized = WindowState == FormWindowState.Maximized,
+            localWorkspaceCoreRoot = _localWorkspaceCoreRoot,
             games = _settings.Games.Select(BuildGameView).ToArray(),
             selectedGameId = _selectedGameId,
             selectedGame = profile is null ? null : BuildGameView(profile),
@@ -983,9 +1370,71 @@ public sealed class MainForm : Form
                 ? null
                 : new
                 {
+                    id = _package.Id,
                     version = _package.Version,
+                    sha256Short = _package.OptiScalerSha256.Length >= 8 ? _package.OptiScalerSha256[..8] : "",
                     displayName = _package.DisplayName,
-                    source = _package.Source
+                    source = _package.Source,
+                    includesOptiScalerIni = _package.IncludesOptiScalerIni,
+                    includesD3D12Core = _package.IncludesD3D12Core
+                },
+            cores = _cores.Select(c => new
+            {
+                id = c.Id,
+                version = c.Version,
+                sha256Short = c.OptiScalerSha256.Length >= 8 ? c.OptiScalerSha256[..8] : "",
+                sourceLabel = c.SourceLabel,
+                importedAt = c.ImportedAtUtc,
+                sizeMb = Math.Round(c.TotalSizeBytes / 1048576.0, 2),
+                includesOptiScalerIni = c.IncludesOptiScalerIni,
+                includesD3D12Core = c.IncludesD3D12Core
+            }).ToArray(),
+            selectedCoreId = _settings.SelectedCoreId,
+            dlssNrs = _dlssNrs.Select(n => new
+            {
+                id = n.Id,
+                fileVersion = n.FileVersion,
+                productVersion = n.ProductVersion,
+                sha256Short = n.Sha256.Length >= 8 ? n.Sha256[..8] : "",
+                sourceLabel = n.SourceLabel,
+                sizeMb = Math.Round(n.FileSize / 1048576.0, 2),
+                importedAt = n.ImportedAtUtc
+            }).ToArray(),
+            selectedDlssNrId = _settings.SelectedDlssNrId,
+            activeDlssNr = activeNr is null
+                ? null
+                : new
+                {
+                    id = activeNr.Id,
+                    fileVersion = activeNr.FileVersion,
+                    sha256Short = activeNr.Sha256.Length >= 8 ? activeNr.Sha256[..8] : "",
+                    sourceLabel = activeNr.SourceLabel
+                },
+            scannedDlssNrs = _scannedDlssNrs.Select(s => new
+            {
+                path = s.Path,
+                fileVersion = s.FileVersion,
+                sha256Short = s.Sha256.Length >= 8 ? s.Sha256[..8] : "",
+                sizeMb = Math.Round(s.FileSize / 1048576.0, 2),
+                sourceKind = s.SourceKind,
+                alreadyImported = s.AlreadyImported,
+                lastWriteTime = s.LastWriteTimeUtc
+            }).ToArray(),
+            latestRelease = _latestRelease is null
+                ? null
+                : new
+                {
+                    tagName = _latestRelease.TagName,
+                    releaseName = _latestRelease.ReleaseName,
+                    releaseNotes = _latestRelease.ReleaseNotes,
+                    publishedAt = _latestRelease.PublishedAt,
+                    coreAssetName = _latestRelease.CoreAssetName,
+                    remoteCoreVersion = _latestRelease.RemoteCoreVersion,
+                    hasCoreDownload = !string.IsNullOrWhiteSpace(_latestRelease.CoreDownloadUrl),
+                    managerAssetName = _latestRelease.ManagerAssetName,
+                    remoteManagerVersion = _latestRelease.RemoteManagerVersion,
+                    hasManagerDownload = !string.IsNullOrWhiteSpace(_latestRelease.ManagerDownloadUrl),
+                    hasManagerUpdate = _latestRelease.HasManagerUpdate
                 },
             guidance,
             diagnostics = new
@@ -998,7 +1447,9 @@ public sealed class MainForm : Form
             {
                 installCurrent = canInstallCurrent,
                 installAll = canInstallAll,
+                deployDlssNr = hasGame && activeNr is not null && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 restore = hasGame && !string.IsNullOrWhiteSpace(profile?.LastBackupPath) && !_busy,
+                pruneBackups = hasGame && (profile?.BackupStats?.SnapshotCount ?? 0) > 2 && !_busy,
                 proxy = hasGame && !_busy,
                 openFolder = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 uninstall = canUninstall,
@@ -1010,6 +1461,7 @@ public sealed class MainForm : Form
 
     private static object BuildGameView(GameProfile profile)
     {
+        var stats = profile.BackupStats ?? new BackupStats();
         return new
         {
             id = profile.Id,
@@ -1017,9 +1469,15 @@ public sealed class MainForm : Form
             path = profile.DisplayPath,
             exists = Directory.Exists(profile.InstallDirectory),
             installedVersion = profile.InstalledVersion,
+            installedDlssNrVersion = profile.InstalledDlssNrVersion,
+            installedDlssNrShaShort = profile.InstalledDlssNrSha256 is { Length: >= 8 } s ? s[..8] : null,
             proxyName = profile.ProxyName,
             managedProxyName = profile.ManagedProxyName,
-            hasBackup = !string.IsNullOrWhiteSpace(profile.LastBackupPath),
+            hasBackup = !string.IsNullOrWhiteSpace(profile.LastBackupPath) || stats.SnapshotCount > 0,
+            backupSnapshots = stats.SnapshotCount,
+            backupUniqueBlobs = stats.UniqueBlobCount,
+            backupPhysicalMb = Math.Round(stats.PhysicalBytes / 1048576.0, 2),
+            backupLogicalMb = Math.Round(stats.LogicalBytes / 1048576.0, 2),
             lastUpdated = profile.LastUpdatedUtc
         };
     }
@@ -1182,68 +1640,101 @@ public sealed class MainForm : Form
         SendMessage(Handle, WmNcLButtonDown, (nint)HtCaption, 0);
     }
 
-    private void BeginWindowResize(int hitTest)
-    {
-        if (WindowState == FormWindowState.Maximized)
-            return;
-
-        ReleaseCapture();
-        SendMessage(Handle, WmNcLButtonDown, (nint)hitTest, 0);
-    }
-
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == WmNcCalcSize)
+        // 阻止系统在窗口失去/重获焦点时绘制传统非客户区边框
+        if (message.Msg == WmNcActivate)
         {
-            // Keep the client area flush with the window while WS_THICKFRAME supplies resize hit testing.
-            message.Result = 0;
-            return;
-        }
-
-        if (message.Msg == WmNcHitTest && WindowState == FormWindowState.Normal)
-        {
-            var point = PointToClient(Cursor.Position);
-            var left = point.X <= ResizeBorder;
-            var right = point.X >= ClientSize.Width - ResizeBorder;
-            var top = point.Y <= ResizeBorder;
-            var bottom = point.Y >= ClientSize.Height - ResizeBorder;
-
-            message.Result = (left, right, top, bottom) switch
-            {
-                (true, false, true, false) => (nint)HtTopLeft,
-                (false, true, true, false) => (nint)HtTopRight,
-                (true, false, false, true) => (nint)HtBottomLeft,
-                (false, true, false, true) => (nint)HtBottomRight,
-                (false, false, true, false) => (nint)HtTop,
-                (false, false, false, true) => (nint)HtBottom,
-                (true, false, false, false) => (nint)HtLeft,
-                (false, true, false, false) => (nint)HtRight,
-                _ => (nint)HtClient
-            };
+            message.Result = 1;
             return;
         }
 
         base.WndProc(ref message);
     }
 
-    private sealed class ResizeGrip : Panel
+    private void ApplyManualResize(ResizeDirection direction, Point startMouseScreen, Rectangle startBounds)
     {
-        public ResizeGrip(int hitTest, Cursor cursor)
+        var current = Cursor.Position;
+        var dx = current.X - startMouseScreen.X;
+        var dy = current.Y - startMouseScreen.Y;
+
+        var left = startBounds.Left;
+        var top = startBounds.Top;
+        var right = startBounds.Right;
+        var bottom = startBounds.Bottom;
+
+        if (direction is ResizeDirection.Left or ResizeDirection.TopLeft or ResizeDirection.BottomLeft)
+            left = Math.Min(startBounds.Left + dx, right - MinimumSize.Width);
+        if (direction is ResizeDirection.Right or ResizeDirection.TopRight or ResizeDirection.BottomRight)
+            right = Math.Max(startBounds.Right + dx, left + MinimumSize.Width);
+        if (direction is ResizeDirection.Top or ResizeDirection.TopLeft or ResizeDirection.TopRight)
+            top = Math.Min(startBounds.Top + dy, bottom - MinimumSize.Height);
+        if (direction is ResizeDirection.Bottom or ResizeDirection.BottomLeft or ResizeDirection.BottomRight)
+            bottom = Math.Max(startBounds.Bottom + dy, top + MinimumSize.Height);
+
+        var next = Rectangle.FromLTRB(left, top, right, bottom);
+        if (next != Bounds)
+            Bounds = next;
+    }
+
+    private enum ResizeDirection
+    {
+        Top,
+        Bottom,
+        Left,
+        Right,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight
+    }
+
+    private sealed class ResizeGrip : Control
+    {
+        private bool _dragging;
+        private Point _startMouse;
+        private Rectangle _startBounds;
+
+        public ResizeGrip(ResizeDirection direction, Cursor cursor, Color edgeColor)
         {
-            HitTest = hitTest;
+            Direction = direction;
             Cursor = cursor;
-            BackColor = Color.Transparent;
+            BackColor = edgeColor;
             TabStop = false;
             SetStyle(ControlStyles.Selectable, false);
         }
 
-        public int HitTest { get; }
+        public ResizeDirection Direction { get; }
 
-        protected override void OnMouseDown(MouseEventArgs eventArgs)
+        protected override void OnMouseDown(MouseEventArgs e)
         {
-            base.OnMouseDown(eventArgs);
-            if (eventArgs.Button == MouseButtons.Left && Parent is MainForm form)
-                form.BeginWindowResize(HitTest);
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || Parent is not MainForm form || form.WindowState != FormWindowState.Normal)
+                return;
+
+            _dragging = true;
+            _startMouse = Cursor.Position;
+            _startBounds = form.Bounds;
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_dragging || Parent is not MainForm form)
+                return;
+
+            form.ApplyManualResize(Direction, _startMouse, _startBounds);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!_dragging)
+                return;
+
+            _dragging = false;
+            Capture = false;
         }
     }
 }

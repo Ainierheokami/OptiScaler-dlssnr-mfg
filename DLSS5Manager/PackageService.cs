@@ -9,7 +9,7 @@ namespace DLSS5Manager;
 
 public static class PackageService
 {
-    private static readonly HttpClient Http = CreateHttpClient();
+    public static readonly HttpClient Http = CreateHttpClient();
 
     public static Task<PackageInfo> LoadFromPathAsync(string path)
     {
@@ -36,74 +36,141 @@ public static class PackageService
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var release = await CheckLatestReleaseAsync(apiUrl, cancellationToken);
+        if (string.IsNullOrWhiteSpace(release.CoreDownloadUrl))
+            throw new InvalidOperationException("最新 Release 中没有找到 OptiScaler Core ZIP 包。文件名应包含 OptiScaler-core。");
+
+        var zipPath = await DownloadAssetToDownloadsAsync(
+            release.CoreAssetName ?? "OptiScaler-latest.zip",
+            release.CoreDownloadUrl,
+            progress,
+            cancellationToken);
+
+        progress?.Report("下载完成，正在检查包内容...");
+        return await LoadFromPathAsync(zipPath);
+    }
+
+    public static async Task<ReleaseUpdateInfo> CheckLatestReleaseAsync(
+        string apiUrl,
+        CancellationToken cancellationToken = default)
+    {
         if (!Uri.TryCreate(apiUrl, UriKind.Absolute, out var apiUri))
             throw new InvalidOperationException("更新源地址无效。请检查 GitHub API 地址。");
 
-        progress?.Report("正在查询最新 Release...");
         using var response = await Http.GetAsync(apiUri, cancellationToken);
         response.EnsureSuccessStatusCode();
         await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
+        var root = document.RootElement;
 
-        if (!document.RootElement.TryGetProperty("assets", out var assets))
-            throw new InvalidOperationException("该 Release 没有可下载的资源。");
+        var tagName = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+        var releaseName = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? tagName : tagName;
+        var body = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() : null;
+        var htmlUrl = root.TryGetProperty("html_url", out var htmlEl) ? htmlEl.GetString() : null;
+        DateTimeOffset? publishedAt = root.TryGetProperty("published_at", out var pubEl) &&
+            DateTimeOffset.TryParse(pubEl.GetString(), out var parsedDate)
+            ? parsedDate
+            : null;
 
-        JsonElement selected = default;
-        JsonElement fallback = default;
-        foreach (var asset in assets.EnumerateArray())
+        string? coreAssetName = null;
+        string? coreUrl = null;
+        long coreSize = 0;
+        string? fallbackCoreName = null;
+        string? fallbackCoreUrl = null;
+        long fallbackCoreSize = 0;
+
+        string? managerAssetName = null;
+        string? managerUrl = null;
+        long managerSize = 0;
+
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
-            if (!asset.TryGetProperty("name", out var nameElement) ||
-                !asset.TryGetProperty("browser_download_url", out var urlElement))
-                continue;
-
-            var name = nameElement.GetString() ?? string.Empty;
-            if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            // Core is the manager's update payload. A release may also contain a
-            // separately supplied Steam/runtime archive, which must never be selected
-            // because it does not contain the project DLLs.
-            if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
+            foreach (var asset in assets.EnumerateArray())
             {
-                selected = asset;
-                break;
-            }
+                if (!asset.TryGetProperty("name", out var assetNameEl) ||
+                    !asset.TryGetProperty("browser_download_url", out var urlEl))
+                    continue;
 
-            if (fallback.ValueKind == JsonValueKind.Undefined &&
-                name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
-                !name.Contains("steam", StringComparison.OrdinalIgnoreCase) &&
-                !name.Contains("manager", StringComparison.OrdinalIgnoreCase))
-            {
-                fallback = asset;
+                var name = assetNameEl.GetString() ?? string.Empty;
+                var url = urlEl.GetString();
+                var size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var s) ? s : 0;
+                if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(url))
+                    continue;
+
+                if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
+                {
+                    coreAssetName = name;
+                    coreUrl = url;
+                    coreSize = size;
+                }
+                else if (name.StartsWith("DLSS5Manager-", StringComparison.OrdinalIgnoreCase))
+                {
+                    managerAssetName = name;
+                    managerUrl = url;
+                    managerSize = size;
+                }
+                else if (fallbackCoreUrl is null &&
+                         name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
+                         !name.Contains("steam", StringComparison.OrdinalIgnoreCase) &&
+                         !name.Contains("manager", StringComparison.OrdinalIgnoreCase))
+                {
+                    fallbackCoreName = name;
+                    fallbackCoreUrl = url;
+                    fallbackCoreSize = size;
+                }
             }
         }
 
-        if (selected.ValueKind == JsonValueKind.Undefined)
-            selected = fallback;
+        if (coreUrl is null && fallbackCoreUrl is not null)
+        {
+            coreAssetName = fallbackCoreName;
+            coreUrl = fallbackCoreUrl;
+            coreSize = fallbackCoreSize;
+        }
 
-        if (selected.ValueKind == JsonValueKind.Undefined)
-            throw new InvalidOperationException("最新 Release 中没有找到 OptiScaler Core ZIP 包。文件名应包含 OptiScaler-core。");
+        var remoteCoreVersion = ExtractCoreVersion(coreAssetName, tagName);
+        var remoteManagerVersion = ExtractManagerVersion(managerAssetName, body);
+        var hasManagerUpdate = CompareSemVer(remoteManagerVersion, ManagerVersionInfo.Current) > 0;
 
-        var assetName = selected.GetProperty("name").GetString() ?? "OptiScaler-latest.zip";
-        var downloadUrl = selected.GetProperty("browser_download_url").GetString()
-            ?? throw new InvalidOperationException("Release 资源缺少下载地址。");
+        return new ReleaseUpdateInfo
+        {
+            TagName = tagName,
+            ReleaseName = releaseName,
+            ReleaseNotes = body,
+            PublishedAt = publishedAt,
+            HtmlUrl = htmlUrl,
+            CoreAssetName = coreAssetName,
+            CoreDownloadUrl = coreUrl,
+            CoreAssetSize = coreSize,
+            RemoteCoreVersion = remoteCoreVersion,
+            ManagerAssetName = managerAssetName,
+            ManagerDownloadUrl = managerUrl,
+            ManagerAssetSize = managerSize,
+            RemoteManagerVersion = remoteManagerVersion,
+            HasManagerUpdate = hasManagerUpdate
+        };
+    }
+
+    public static async Task<string> DownloadAssetToDownloadsAsync(
+        string fileName,
+        string downloadUrl,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
         var downloadDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "DLSS5Manager", "downloads");
         Directory.CreateDirectory(downloadDirectory);
-        var zipPath = Path.Combine(downloadDirectory, SanitizeFileName(assetName));
+        var zipPath = Path.Combine(downloadDirectory, SanitizeFileName(fileName));
 
-        progress?.Report($"正在下载 {assetName}...");
+        progress?.Report($"正在下载 {fileName}...");
         using (var downloadResponse = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
         {
             downloadResponse.EnsureSuccessStatusCode();
             var totalBytes = downloadResponse.Content.Headers.ContentLength ?? 0;
             await using var input = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken);
-
-            // The file must be closed before the ZIP is opened for extraction below: File.Create
-            // holds it exclusively, so loading the package inside this scope fails with a sharing
-            // violation and can read a partially flushed archive.
             await using var output = File.Create(zipPath);
+
             var buffer = new byte[81920];
             long receivedBytes = 0;
             var lastStep = -1;
@@ -115,7 +182,6 @@ public static class PackageService
                 if (totalBytes <= 0)
                     continue;
 
-                // One line per 10 % keeps the activity log readable.
                 var step = (int)(receivedBytes * 10 / totalBytes);
                 if (step == lastStep)
                     continue;
@@ -125,8 +191,7 @@ public static class PackageService
             }
         }
 
-        progress?.Report("下载完成，正在检查包内容...");
-        return await LoadFromPathAsync(zipPath);
+        return zipPath;
     }
 
     public static PackageInfo LoadFromDirectory(string directory, string source)
@@ -143,6 +208,7 @@ public static class PackageService
         if (string.IsNullOrWhiteSpace(version))
             version = new DirectoryInfo(root).Name;
 
+        var optiScalerSha256 = AppStore.ComputeFileSha256(optiScalerPath);
         var warnings = packageRoot.Warnings.ToList();
         var runtime = packageRoot.Runtime;
         if (runtime.IncludesOptiScalerIni && !File.Exists(Path.Combine(root, "OptiScaler.ini")))
@@ -160,9 +226,11 @@ public static class PackageService
 
         return new PackageInfo
         {
+            Id = $"{AppStore.SanitizeName(version)}_{optiScalerSha256[..8]}",
             RootDirectory = root,
             OptiScalerPath = optiScalerPath,
             Version = version,
+            OptiScalerSha256 = optiScalerSha256,
             Source = source,
             HasManifest = packageRoot.HasManifest,
             IncludesOptiScalerIni = runtime.IncludesOptiScalerIni,
@@ -223,6 +291,64 @@ public static class PackageService
         }
 
         return warnings;
+    }
+
+    private static string? ExtractCoreVersion(string? assetName, string? tagName)
+    {
+        if (!string.IsNullOrWhiteSpace(assetName))
+        {
+            var stem = Path.GetFileNameWithoutExtension(assetName);
+            const string prefix = "OptiScaler-core-";
+            if (stem.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return stem[prefix.Length..];
+        }
+
+        return string.IsNullOrWhiteSpace(tagName) ? null : tagName.TrimStart('v', 'V');
+    }
+
+    private static string? ExtractManagerVersion(string? assetName, string? releaseBody)
+    {
+        if (!string.IsNullOrWhiteSpace(releaseBody))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(
+                releaseBody,
+                @"(?:DLSS5Manager|ManagerVersion)\s*[:=]?\s*v?(\d+\.\d+\.\d+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (match.Success)
+                return match.Groups[1].Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(assetName))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(
+                assetName,
+                @"DLSS5Manager-v?(\d+\.\d+\.\d+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (match.Success)
+                return match.Groups[1].Value;
+        }
+
+        return null;
+    }
+
+    public static int CompareSemVer(string? left, string? right)
+    {
+        if (!TryParseSemVer(left, out var lv) || !TryParseSemVer(right, out var rv))
+            return 0;
+        return lv.CompareTo(rv);
+    }
+
+    private static bool TryParseSemVer(string? text, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var clean = text.Trim().TrimStart('v', 'V');
+        var dash = clean.IndexOf('-');
+        if (dash > 0)
+            clean = clean[..dash];
+        return Version.TryParse(clean, out version!);
     }
 
     private static PackageRootInfo FindPackageRoot(string directory)
@@ -313,7 +439,7 @@ public static class PackageService
         var fullPath = Path.GetFullPath(zipPath);
         var stamp = File.GetLastWriteTimeUtc(fullPath).Ticks.ToString();
         using var sha = SHA256.Create();
-        var keyBytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(fullPath + stamp));
+        var keyBytes = sha.ComputeHash(Encoding.UTF8.GetBytes(fullPath + stamp));
         var key = Convert.ToHexString(keyBytes)[..16].ToLowerInvariant();
         var root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -334,7 +460,7 @@ public static class PackageService
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("DLSS5Manager", "1.0"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("DLSS5Manager", ManagerVersionInfo.Current));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }
