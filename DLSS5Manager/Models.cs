@@ -31,7 +31,7 @@ public sealed class ManagerSettings
     public string? LastPackagePath { get; set; }
     public string? SelectedCoreId { get; set; }
     public string? SelectedDlssNrId { get; set; }
-    public string GitHubApiUrl { get; set; } = "https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest";
+    public string GitHubApiUrl { get; set; } = "https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases?per_page=20";
 }
 
 public sealed class GameProfile
@@ -242,7 +242,7 @@ public sealed class AppStore
             foreach (var game in result.Games)
                 game.DeployedFiles ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             result.GitHubApiUrl = string.IsNullOrWhiteSpace(result.GitHubApiUrl)
-                ? "https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest"
+                ? "https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases?per_page=20"
                 : result.GitHubApiUrl;
             return result;
         }

@@ -611,17 +611,17 @@ public sealed class MainForm : Form
         SetBusy(true);
         try
         {
-            AppendLog("正在检查 GitHub 最新 Release（Core 与 DLSS5Manager）...");
+            AppendLog("正在检查 GitHub 最新 Release（Core 与 DLSS5Manager 各自最新版本）...");
             _latestRelease = await PackageService.CheckLatestReleaseAsync(_settings.GitHubApiUrl);
-            var remoteMgr = _latestRelease.RemoteManagerVersion ?? "未标注";
-            var remoteCore = _latestRelease.RemoteCoreVersion ?? _latestRelease.TagName;
-            AppendLog($"远端 Release：{_latestRelease.TagName} | Core：{remoteCore} | Manager：{remoteMgr}（本机 v{ManagerVersionInfo.Current}）");
+            var remoteMgr = _latestRelease.RemoteManagerVersion ?? "未发布";
+            var remoteCore = _latestRelease.RemoteCoreVersion ?? "未发布";
+            AppendLog($"远端版本（{_latestRelease.TagName}）| Core：{remoteCore} | Manager：{remoteMgr}（本机 v{ManagerVersionInfo.Current}）");
             PushState();
             PostToast(
                 _latestRelease.HasManagerUpdate ? "warning" : "info",
                 _latestRelease.HasManagerUpdate
                     ? $"发现新版 DLSS5Manager v{remoteMgr}（远端 Core：{remoteCore}）"
-                    : $"已拉取 Release {_latestRelease.TagName}（远端 Core：{remoteCore}）");
+                    : $"已同步远端版本 | Core：{remoteCore} | Manager：{remoteMgr}");
         }
         catch (Exception ex)
         {

@@ -70,8 +70,9 @@ $managerVersion = ($csprojXml.Project.PropertyGroup.Version | Where-Object { -no
 if ([string]::IsNullOrWhiteSpace($managerVersion)) { $managerVersion = '1.1.0' }
 
 $publishRoot = Join-Path $root ('DLSS5Manager\bin\' + $Configuration + '\net8.0-windows\win-x64\publish')
-$stage = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + '-' + $version)
-$archive = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + '-' + $version + '.zip')
+$packageSuffix = if ($IncludeOfflinePackage) { '-offline-' + $version } else { '' }
+$stage = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + $packageSuffix)
+$archive = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + $packageSuffix + '.zip')
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -89,12 +90,11 @@ Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.ps1')
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.bat') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (Join-Path $stage 'README.md')
 
-$packageMode = 'download-or-local'
+$packageMode = 'independent-core'
 if ($IncludeOfflinePackage) { $packageMode = 'offline-core' }
 $sourceConfig = [ordered]@{
     managerVersion = $managerVersion
-    integration = $version
-    defaultGitHubApi = 'https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases/latest'
+    defaultGitHubApi = 'https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases?per_page=20'
     packageMode = $packageMode
     offlinePackage = if ($IncludeOfflinePackage) { 'packages/' + $version } else { $null }
 } | ConvertTo-Json

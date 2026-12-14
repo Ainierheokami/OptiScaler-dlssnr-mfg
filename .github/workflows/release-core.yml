@@ -1,0 +1,72 @@
+name: Manual Release - OptiScaler Core
+
+# 仅手动触发，独立构建与发布 OptiScaler 核心（不包含管理器或第三方运行库）
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：自定义 Core Release Tag（留空则读取 HEOKAMI_VERSION_STR）'
+        required: false
+        default: ''
+      publish_release:
+        description: '是否创建/更新 GitHub Release'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-core:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Read Core version
+        id: ver
+        shell: pwsh
+        run: |
+          $res = Get-Content -LiteralPath 'OptiScaler\resource.h'
+          $line = $res | Where-Object { $_ -match 'HEOKAMI_VERSION_STR' } | Select-Object -First 1
+          if ($line -notmatch '"([^"]+)"') { throw 'Failed to parse HEOKAMI_VERSION_STR' }
+          $coreVer = $Matches[1]
+
+          $tag = '${{ github.event.inputs.release_tag }}'
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = $coreVer
+          }
+
+          "core=$coreVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build & Package Core
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .\package_release.ps1 -PackageSet Core -IncludeConfig -IncludeCoreModules -Force
+
+      - name: Run headless smoke tests
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 /EHsc /Fe:nr_guides_smoke.exe tests\nr_guides_smoke.cpp && nr_guides_smoke.exe
+          cl /nologo /std:c++20 /EHsc /Fe:mfg_unlock_policy_test.exe tests\mfg_unlock_policy_test.cpp && mfg_unlock_policy_test.exe
+          cl /nologo /std:c++20 /EHsc /Fe:nr_guide_spirv_bindings_smoke.exe tests\nr_guide_spirv_bindings_smoke.cpp && nr_guide_spirv_bindings_smoke.exe
+
+      - name: Publish Core GitHub Release
+        if: ${{ inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: OptiScaler Core ${{ steps.ver.outputs.core }}
+          body: |
+            - CoreVersion: ${{ steps.ver.outputs.core }}
+            - Commit: ${{ github.sha }}
+
+            独立 OptiScaler 核心包（不含 DLSS5Manager 及第三方外挂运行库），可通过 DLSS5Manager 一键拉取更新。
+          files: |
+            release/OptiScaler-core-${{ steps.ver.outputs.core }}.zip

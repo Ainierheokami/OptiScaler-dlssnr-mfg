@@ -57,86 +57,213 @@ public static class PackageService
         if (!Uri.TryCreate(apiUrl, UriKind.Absolute, out var apiUri))
             throw new InvalidOperationException("更新源地址无效。请检查 GitHub API 地址。");
 
-        using var response = await Http.GetAsync(apiUri, cancellationToken);
+        // 兼容旧配置中的 /releases/latest，自动转换为 /releases?per_page=20，
+        // 以便分别匹配独立发布的最新 Core Release 与最新 DLSS5Manager Release。
+        var queryUri = NormalizeReleasesQueryUri(apiUri);
+        JsonDocument document;
+        try
+        {
+            document = await FetchJsonDocumentAsync(queryUri, cancellationToken);
+        }
+        catch when (!string.Equals(queryUri.AbsoluteUri, apiUri.AbsoluteUri, StringComparison.OrdinalIgnoreCase))
+        {
+            document = await FetchJsonDocumentAsync(apiUri, cancellationToken);
+        }
+
+        using (document)
+        {
+            var releases = ExtractReleaseElements(document.RootElement);
+            if (releases.Count == 0)
+                throw new InvalidOperationException("远端仓库暂无可用的 Release 记录。");
+
+            return BuildReleaseUpdateInfo(releases);
+        }
+    }
+
+    private static Uri NormalizeReleasesQueryUri(Uri apiUri)
+    {
+        var path = apiUri.AbsolutePath.TrimEnd('/');
+        if (path.EndsWith("/releases/latest", StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new UriBuilder(apiUri)
+            {
+                Path = path[..^"/latest".Length],
+                Query = "per_page=20"
+            };
+            return builder.Uri;
+        }
+
+        if (path.EndsWith("/releases", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(apiUri.Query))
+        {
+            var builder = new UriBuilder(apiUri) { Query = "per_page=20" };
+            return builder.Uri;
+        }
+
+        return apiUri;
+    }
+
+    private static async Task<JsonDocument> FetchJsonDocumentAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        using var response = await Http.GetAsync(uri, cancellationToken);
         response.EnsureSuccessStatusCode();
         await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
-        var root = document.RootElement;
+        return await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
+    }
 
-        var tagName = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
-        var releaseName = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? tagName : tagName;
-        var body = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() : null;
-        var htmlUrl = root.TryGetProperty("html_url", out var htmlEl) ? htmlEl.GetString() : null;
-        DateTimeOffset? publishedAt = root.TryGetProperty("published_at", out var pubEl) &&
+    private static List<JsonElement> ExtractReleaseElements(JsonElement root)
+    {
+        var list = new List<JsonElement>();
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in root.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                    continue;
+                if (item.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True)
+                    continue;
+                list.Add(item);
+            }
+
+            // 优先返回正式版列表；若只有 prerelease 才回退包含它们
+            var stable = list.Where(item =>
+                !(item.TryGetProperty("prerelease", out var preEl) && preEl.ValueKind == JsonValueKind.True)).ToList();
+            return stable.Count > 0 ? stable : list;
+        }
+
+        if (root.ValueKind == JsonValueKind.Object)
+            list.Add(root);
+
+        return list;
+    }
+
+    private static ReleaseUpdateInfo BuildReleaseUpdateInfo(List<JsonElement> releases)
+    {
+        JsonElement? coreRelease = null;
+        string? coreTagName = null;
+        string? coreAssetName = null;
+        string? coreUrl = null;
+        long coreSize = 0;
+
+        JsonElement? managerRelease = null;
+        string? managerTagName = null;
+        string? managerAssetName = null;
+        string? managerUrl = null;
+        long managerSize = 0;
+        string? managerBody = null;
+
+        foreach (var rel in releases)
+        {
+            var tagName = rel.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+            var body = rel.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() : null;
+
+            string? relCoreName = null;
+            string? relCoreUrl = null;
+            long relCoreSize = 0;
+            string? relFallbackName = null;
+            string? relFallbackUrl = null;
+            long relFallbackSize = 0;
+
+            string? relManagerName = null;
+            string? relManagerUrl = null;
+            long relManagerSize = 0;
+
+            if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    if (!asset.TryGetProperty("name", out var assetNameEl) ||
+                        !asset.TryGetProperty("browser_download_url", out var urlEl))
+                        continue;
+
+                    var name = assetNameEl.GetString() ?? string.Empty;
+                    var url = urlEl.GetString();
+                    var size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var s) ? s : 0;
+                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(url))
+                        continue;
+
+                    if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        relCoreName ??= name;
+                        relCoreUrl ??= url;
+                        if (relCoreSize == 0) relCoreSize = size;
+                    }
+                    else if (name.StartsWith("DLSS5Manager-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 优先选用轻量独立包 DLSS5Manager-vX.Y.Z.zip（非 offline 打包版）
+                        var isOffline = name.Contains("-offline-", StringComparison.OrdinalIgnoreCase);
+                        if (relManagerUrl is null || (!isOffline && (relManagerName?.Contains("-offline-", StringComparison.OrdinalIgnoreCase) ?? false)))
+                        {
+                            relManagerName = name;
+                            relManagerUrl = url;
+                            relManagerSize = size;
+                        }
+                    }
+                    else if (relFallbackUrl is null &&
+                             name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
+                             !name.Contains("steam", StringComparison.OrdinalIgnoreCase) &&
+                             !name.Contains("manager", StringComparison.OrdinalIgnoreCase))
+                    {
+                        relFallbackName = name;
+                        relFallbackUrl = url;
+                        relFallbackSize = size;
+                    }
+                }
+            }
+
+            if (relCoreUrl is null && relFallbackUrl is not null)
+            {
+                relCoreName = relFallbackName;
+                relCoreUrl = relFallbackUrl;
+                relCoreSize = relFallbackSize;
+            }
+
+            if (coreRelease is null && !string.IsNullOrWhiteSpace(relCoreUrl))
+            {
+                coreRelease = rel;
+                coreTagName = tagName;
+                coreAssetName = relCoreName;
+                coreUrl = relCoreUrl;
+                coreSize = relCoreSize;
+            }
+
+            if (managerRelease is null && !string.IsNullOrWhiteSpace(relManagerUrl))
+            {
+                managerRelease = rel;
+                managerTagName = tagName;
+                managerAssetName = relManagerName;
+                managerUrl = relManagerUrl;
+                managerSize = relManagerSize;
+                managerBody = body;
+            }
+
+            if (coreRelease is not null && managerRelease is not null)
+                break;
+        }
+
+        var primary = coreRelease ?? managerRelease ?? releases[0];
+        var primaryTag = primary.TryGetProperty("tag_name", out var pTagEl) ? pTagEl.GetString() ?? string.Empty : string.Empty;
+        var releaseName = primary.TryGetProperty("name", out var pNameEl) ? pNameEl.GetString() ?? primaryTag : primaryTag;
+        var primaryBody = primary.TryGetProperty("body", out var pBodyEl) ? pBodyEl.GetString() : null;
+        var htmlUrl = primary.TryGetProperty("html_url", out var pHtmlEl) ? pHtmlEl.GetString() : null;
+        DateTimeOffset? publishedAt = primary.TryGetProperty("published_at", out var pubEl) &&
             DateTimeOffset.TryParse(pubEl.GetString(), out var parsedDate)
             ? parsedDate
             : null;
 
-        string? coreAssetName = null;
-        string? coreUrl = null;
-        long coreSize = 0;
-        string? fallbackCoreName = null;
-        string? fallbackCoreUrl = null;
-        long fallbackCoreSize = 0;
-
-        string? managerAssetName = null;
-        string? managerUrl = null;
-        long managerSize = 0;
-
-        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var asset in assets.EnumerateArray())
-            {
-                if (!asset.TryGetProperty("name", out var assetNameEl) ||
-                    !asset.TryGetProperty("browser_download_url", out var urlEl))
-                    continue;
-
-                var name = assetNameEl.GetString() ?? string.Empty;
-                var url = urlEl.GetString();
-                var size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var s) ? s : 0;
-                if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(url))
-                    continue;
-
-                if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
-                {
-                    coreAssetName = name;
-                    coreUrl = url;
-                    coreSize = size;
-                }
-                else if (name.StartsWith("DLSS5Manager-", StringComparison.OrdinalIgnoreCase))
-                {
-                    managerAssetName = name;
-                    managerUrl = url;
-                    managerSize = size;
-                }
-                else if (fallbackCoreUrl is null &&
-                         name.Contains("OptiScaler", StringComparison.OrdinalIgnoreCase) &&
-                         !name.Contains("steam", StringComparison.OrdinalIgnoreCase) &&
-                         !name.Contains("manager", StringComparison.OrdinalIgnoreCase))
-                {
-                    fallbackCoreName = name;
-                    fallbackCoreUrl = url;
-                    fallbackCoreSize = size;
-                }
-            }
-        }
-
-        if (coreUrl is null && fallbackCoreUrl is not null)
-        {
-            coreAssetName = fallbackCoreName;
-            coreUrl = fallbackCoreUrl;
-            coreSize = fallbackCoreSize;
-        }
-
-        var remoteCoreVersion = ExtractCoreVersion(coreAssetName, tagName);
-        var remoteManagerVersion = ExtractManagerVersion(managerAssetName, body);
+        var remoteCoreVersion = string.IsNullOrWhiteSpace(coreUrl) ? null : ExtractCoreVersion(coreAssetName, coreTagName);
+        var remoteManagerVersion = string.IsNullOrWhiteSpace(managerUrl) ? null : ExtractManagerVersion(managerAssetName, managerBody ?? primaryBody);
         var hasManagerUpdate = CompareSemVer(remoteManagerVersion, ManagerVersionInfo.Current) > 0;
+
+        var summaryTag = coreTagName is not null && managerTagName is not null &&
+                         !string.Equals(coreTagName, managerTagName, StringComparison.OrdinalIgnoreCase)
+            ? $"Core:{coreTagName} / Manager:{managerTagName}"
+            : primaryTag;
 
         return new ReleaseUpdateInfo
         {
-            TagName = tagName,
+            TagName = summaryTag,
             ReleaseName = releaseName,
-            ReleaseNotes = body,
+            ReleaseNotes = primaryBody ?? managerBody,
             PublishedAt = publishedAt,
             HtmlUrl = htmlUrl,
             CoreAssetName = coreAssetName,
@@ -303,7 +430,16 @@ public static class PackageService
                 return stem[prefix.Length..];
         }
 
-        return string.IsNullOrWhiteSpace(tagName) ? null : tagName.TrimStart('v', 'V');
+        if (string.IsNullOrWhiteSpace(tagName))
+            return null;
+
+        var cleanTag = tagName.Trim().TrimStart('v', 'V');
+        if (cleanTag.StartsWith("core-", StringComparison.OrdinalIgnoreCase))
+            cleanTag = cleanTag["core-".Length..];
+        if (cleanTag.StartsWith("manager-", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return cleanTag;
     }
 
     private static string? ExtractManagerVersion(string? assetName, string? releaseBody)
