@@ -40,7 +40,7 @@ const proxyOptions = [
 ]
 
 const emptyState = () => ({
-  managerVersion: '1.2.0',
+  managerVersion: '1.2.1',
   busy: false,
   maximized: false,
   localWorkspaceCoreRoot: null,
