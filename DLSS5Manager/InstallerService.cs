@@ -285,6 +285,7 @@ public static class InstallerService
         CancellationToken cancellationToken,
         IReadOnlyDictionary<string, string>? expectedHashes = null)
     {
+        RetireFinishedBackups(profile, store);
         var backupDirectory = store.CreateBackupDirectory(profile.Id, versionLabel);
         var manifest = new BackupManifest
         {
@@ -469,6 +470,24 @@ public static class InstallerService
         }
     }
 
+    /// <summary>
+    /// 目录里已经没有受管文件，说明上一轮安装已卸载或恢复，新安装要以现在的文件为基线。
+    /// 沿用旧快照的话，卸载会删掉用户在两次安装之间自己放进来的同名文件。
+    /// </summary>
+    private static void RetireFinishedBackups(GameProfile profile, AppStore store)
+    {
+        var hasDeployed = profile.DeployedFiles is not null &&
+            profile.DeployedFiles.Keys.Any(x => !x.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase));
+        if (hasDeployed || DetectManagedProxyNames(profile).Count > 0)
+            return;
+
+        foreach (var candidate in LoadBackupManifests(profile, store).Where(x => !x.Manifest.Retired))
+        {
+            candidate.Manifest.Retired = true;
+            WriteManifest(Path.GetDirectoryName(candidate.ManifestPath)!, candidate.Manifest);
+        }
+    }
+
     public static Task RestoreAsync(GameProfile profile, AppStore store, IProgress<string>? progress = null)
     {
         return Task.Run(() =>
@@ -497,7 +516,7 @@ public static class InstallerService
     {
         return Task.Run(() =>
         {
-            var candidates = LoadBackupManifests(profile, store);
+            var candidates = LoadBackupManifests(profile, store).Where(x => !x.Manifest.Retired).ToList();
             if (candidates.Count == 0)
                 throw new InvalidOperationException("没有找到由管理器创建的安装备份，无法安全卸载。");
 
@@ -569,7 +588,8 @@ public static class InstallerService
                 if (!string.IsNullOrWhiteSpace(profile.LastBackupPath))
                     keepSet.Add(AppStore.ManifestPath(profile.LastBackupPath));
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var candidate in candidates)
+                // 已结束的安装周期不再参与卸载，不能让它占掉当前周期的原始基线
+                foreach (var candidate in candidates.Where(x => !x.Manifest.Retired))
                 {
                     // 必须遍历全部条目，不能用会短路的 Any
                     if (candidate.Manifest.Entries.Count(entry => seenPaths.Add(entry.RelativePath)) > 0)

@@ -169,6 +169,9 @@ public sealed class BackupManifest
     public string ProxyName { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public bool RollbackRequired { get; set; }
+
+    // 这一轮安装已经卸载或恢复。快照保留备查，但不再作为卸载基线
+    public bool Retired { get; set; }
     public bool Deduplicated { get; set; }
     public List<BackupEntry> Entries { get; set; } = [];
 }
