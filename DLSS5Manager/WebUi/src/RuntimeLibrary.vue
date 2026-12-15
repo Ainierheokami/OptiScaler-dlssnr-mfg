@@ -62,7 +62,7 @@ function act(type, group) {
     <button class="runtime-toggle" :class="{ 'is-open': open }" type="button" :aria-expanded="open" aria-controls="runtime-list" @click="open = !open">
       <el-icon class="log-caret"><ArrowDown /></el-icon>
       <strong>其他运行库</strong>
-      <span>Streamline、DLSS、XeSS、FidelityFX、SM86</span>
+      <span>Streamline、DLSS、XeSS、FidelityFX、SM86、MFG-Unlocker</span>
       <span class="count">已下载 {{ readyCount }} / {{ versionCount }}</span>
     </button>
 

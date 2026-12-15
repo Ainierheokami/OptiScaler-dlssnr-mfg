@@ -52,9 +52,14 @@ public sealed partial class RuntimeService
 {
     public const string StandaloneGroup = "standalone";
     public const string SidecarGroup = "sidecar";
+    public const string MfgUnlockerGroup = "mfgunlocker";
     private const string ResourceName = "RuntimeCatalog.json";
     private const string IndexName = "verified.json";
     private const string StandaloneIni = "dlssg_sm86.ini";
+    private const string SidecarIni = "OptiScaler/dlssg_sm86/dlssg_sm86.ini";
+    private const string SidecarManifest = "OptiScaler/dlssg_sm86/dlssg_sm86.manifest";
+    private const string SidecarBackend = "OptiScaler/dlssg_sm86/dlssg_sm86/backend/sm86_backend.dll";
+    private const string SidecarLoader = "OptiScaler/dlssg_sm86/dlssg_sm86.dll";
     private const string StandaloneProxy = "version.dll";
     private const string StandaloneBackend = "dlssg_sm86/backend/sm86_backend.dll";
     private const long MaxFileBytes = 512L * 1024 * 1024;
@@ -352,7 +357,8 @@ public sealed partial class RuntimeService
 
             if (await HashFileAsync(destination, cancellationToken) != file.Sha256)
                 throw new InvalidDataException($"{DisplayName(source, file)} 的 SHA-256 与清单不符。");
-            if (file.Targets[0].EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !IsX64Dll(destination))
+            if ((file.Targets[0].EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                file.Targets[0].EndsWith(".asi", StringComparison.OrdinalIgnoreCase)) && !IsX64Dll(destination))
                 throw new InvalidDataException($"{DisplayName(source, file)} 不是有效的 x64 DLL。");
             index[file.Sha256] = new FileInfo(destination).Length;
         }
@@ -462,6 +468,14 @@ public sealed partial class RuntimeService
         !string.IsNullOrWhiteSpace(gameDirectory) &&
         File.Exists(Path.Combine(gameDirectory, ToLocal(StandaloneBackend)));
 
+    /// <summary>Core 目录内是否为 0.4.x 的分层布局，与 AmpereMfgLoader 的判定一致。</summary>
+    public static bool HasLayeredSidecar(string gameDirectory) =>
+        File.Exists(Path.Combine(gameDirectory, ToLocal(SidecarBackend))) &&
+        File.Exists(Path.Combine(gameDirectory, ToLocal(SidecarIni)));
+
+    public static bool IsSidecarIni(string relative) =>
+        relative.Equals(ToLocal(SidecarIni), StringComparison.OrdinalIgnoreCase);
+
     public async Task<Dictionary<string, RuntimeInstallState>> DetectAsync(
         string gameDirectory,
         CancellationToken cancellationToken = default)
@@ -540,32 +554,46 @@ public sealed partial class RuntimeService
         if (item.IsStandalone)
             await PlanStandaloneAsync(plan, directory, cancellationToken);
         else if (item.Group == SidecarGroup)
-            PlanSidecar(plan, directory);
+            await PlanSidecarAsync(plan, directory, cancellationToken);
+        else if (item.Group == MfgUnlockerGroup)
+            PlanMfgUnlocker(plan, directory);
         return plan;
+    }
+
+    private async Task<bool> IsKnownAsync(
+        string group, string directory, string target, CancellationToken cancellationToken)
+    {
+        var hash = await CachedHashAsync(Path.Combine(directory, ToLocal(target)), cancellationToken);
+        return Catalog.Where(x => x.Group == group).SelectMany(x => x.Files)
+            .Any(x => x.Targets.Contains(target) && x.Sha256 == hash);
     }
 
     private async Task PlanStandaloneAsync(RuntimeDeployPlan plan, string directory, CancellationToken cancellationToken)
     {
-        var standalone = Catalog.Where(x => x.IsStandalone).SelectMany(x => x.Files).ToList();
-        async Task<bool> IsKnownAsync(string target)
-        {
-            var hash = await CachedHashAsync(Path.Combine(directory, ToLocal(target)), cancellationToken);
-            return standalone.Any(x => x.Targets.Contains(target) && x.Sha256 == hash);
-        }
-
-        if (File.Exists(Path.Combine(directory, StandaloneProxy)) && !await IsKnownAsync(StandaloneProxy))
+        if (File.Exists(Path.Combine(directory, StandaloneProxy)) &&
+            !await IsKnownAsync(StandaloneGroup, directory, StandaloneProxy, cancellationToken))
         {
             plan.BlockReason = "游戏目录已有来源不明的 version.dll，可能属于游戏或其他工具。请先确认并自行移走，管理器不会覆盖它。";
             return;
         }
 
-        // 切换版本时，移除新版本不含的旧版配套文件
-        foreach (var target in standalone.SelectMany(x => x.Targets).Distinct(StringComparer.OrdinalIgnoreCase))
+        await PlanSwitchAsync(plan, directory, StandaloneIni, cancellationToken);
+        if (plan.BlockReason is null)
+            plan.Warnings.Add("独立代理是第三方自签名程序，仅支持 DX12，管理器未验证它与具体游戏的兼容性。");
+    }
+
+    /// <summary>同组切换版本：移除新版本不含的旧文件，保留用户改过的 INI。</summary>
+    private async Task PlanSwitchAsync(
+        RuntimeDeployPlan plan, string directory, string iniTarget, CancellationToken cancellationToken)
+    {
+        var group = plan.Item.Group;
+        foreach (var target in Catalog.Where(x => x.Group == group).SelectMany(x => x.Files).SelectMany(x => x.Targets)
+            .Where(x => x != iniTarget).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var relative = ToLocal(target);
             if (plan.Files.ContainsKey(relative) || !File.Exists(Path.Combine(directory, relative)))
                 continue;
-            if (!await IsKnownAsync(target))
+            if (!await IsKnownAsync(group, directory, target, cancellationToken))
             {
                 plan.BlockReason = $"发现无法识别的旧文件 {relative}，与目标版本不配套。请先恢复或手动处理后重试。";
                 return;
@@ -574,44 +602,74 @@ public sealed partial class RuntimeService
             plan.Remove.Add(relative);
         }
 
-        var iniPath = Path.Combine(directory, StandaloneIni);
-        if (File.Exists(iniPath) && !await IsKnownAsync(StandaloneIni))
+        var ini = ToLocal(iniTarget);
+        var iniPath = Path.Combine(directory, ini);
+        if (!plan.Files.ContainsKey(ini) || !File.Exists(iniPath) ||
+            await IsKnownAsync(group, directory, iniTarget, cancellationToken))
+            return;
+
+        if (IsCoreGeneratedIni(iniPath))
         {
-            if (IsCoreGeneratedIni(iniPath))
-            {
-                plan.Warnings.Add("现有 dlssg_sm86.ini 由 Core 自动生成，格式与独立代理不同，将备份后替换。");
-            }
-            else
-            {
-                plan.Files.Remove(StandaloneIni);
-                plan.ExpectedHashes.Remove(StandaloneIni);
-                plan.Keep.Add(StandaloneIni);
-                plan.Warnings.Add("已保留你修改过的 dlssg_sm86.ini，新版本增加的选项需要自行补充。");
-            }
+            plan.Warnings.Add("现有 dlssg_sm86.ini 由 Core 自动生成，格式与 0.4.x 不同，将备份后替换。");
         }
-        plan.Warnings.Add("独立代理是第三方自签名程序，仅支持 DX12，管理器未验证它与具体游戏的兼容性。");
+        else
+        {
+            plan.Files.Remove(ini);
+            plan.ExpectedHashes.Remove(ini);
+            plan.Keep.Add(ini);
+            plan.Warnings.Add("已保留你修改过的 dlssg_sm86.ini，新版本增加的选项需要自行补充。");
+        }
     }
 
-    private static void PlanSidecar(RuntimeDeployPlan plan, string directory)
+    private async Task PlanSidecarAsync(RuntimeDeployPlan plan, string directory, CancellationToken cancellationToken)
+    {
+        await PlanSwitchAsync(plan, directory, SidecarIni, cancellationToken);
+        if (plan.BlockReason is not null)
+            return;
+
+        await AddSidecarManifestAsync(plan, directory, cancellationToken);
+        plan.Warnings.Add("需要 heokami-054 或更新的 Core 才能加载，旧版 Core 会忽略它。");
+        if (!ReadSwitches(directory)("AmpereMfgUnlock"))
+            plan.Warnings.Add("需要在 OptiScaler.ini 的 [DLSSG] 中设置 AmpereMfgUnlock=true 才会加载。管理器不会自动修改配置。");
+        plan.Warnings.Add("仅支持 DX12 游戏和 RTX 20 / 30 系显卡。");
+    }
+
+    /// <summary>Core 凭这份记录识别它没有内置哈希的 0.4.x 版本，更新 SM86 时不必重新编译 Core。</summary>
+    private async Task AddSidecarManifestAsync(RuntimeDeployPlan plan, string directory, CancellationToken cancellationToken)
+    {
+        var loader = plan.Item.Files.Single(x => x.Targets.Contains(SidecarLoader));
+        var path = Path.Combine(EnsureItemDirectoryIsPlain(plan.Item), "dlssg_sm86.manifest");
+        await File.WriteAllTextAsync(
+            path, $"version={plan.Item.Version}\r\nsha256={loader.Sha256}\r\n", cancellationToken);
+
+        var relative = ToLocal(SidecarManifest);
+        EnsureNoReparsePoints(directory, relative);
+        plan.Files[relative] = path;
+        plan.ExpectedHashes[relative] = await HashFileAsync(path, cancellationToken);
+    }
+
+    private static void PlanMfgUnlocker(RuntimeDeployPlan plan, string directory)
+    {
+        var enabled = ReadSwitches(directory);
+        plan.Warnings.Add("需要 heokami-054 或更新的 Core。");
+        if (enabled("AmpereMfgUnlock"))
+            plan.Warnings.Add("当前启用了 AmpereMfgUnlock，Core 会优先使用 SM86 / SM75，不加载 MFG-Unlocker。两者只能选一个。");
+        if (!enabled("MfgUnlocker"))
+            plan.Warnings.Add("需要在游戏内菜单的“MFG 解锁方案”中选择它，或在 OptiScaler.ini 的 [DLSSG] 中设置 MfgUnlocker=true。管理器不会自动修改配置。");
+        plan.Warnings.Add("适用于 RTX 20 / 30 / 40 系显卡，其中 RTX 20 / 30 的支持由上游标注为实验性。");
+    }
+
+    private static Func<string, bool> ReadSwitches(string directory)
     {
         var iniPath = Path.Combine(directory, "OptiScaler.ini");
         var text = File.Exists(iniPath) ? File.ReadAllText(iniPath) : string.Empty;
-        bool Enabled(string key) => Regex.IsMatch(
+        return key => Regex.IsMatch(
             text, $@"^\s*{key}\s*=\s*true\s*(;.*)?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
-
-        if (!Enabled("AmpereMfgUnlock"))
-            plan.Warnings.Add("需要在 OptiScaler.ini 的 [DLSSG] 中设置 AmpereMfgUnlock=true 才会加载。管理器不会自动修改配置。");
-        var native = plan.Item.Version.StartsWith("0.3.", StringComparison.Ordinal);
-        if (native && !Enabled("AmpereNative6XRuntime"))
-            plan.Warnings.Add("0.3.x 还需要设置 AmpereNative6XRuntime=true。");
-        if (!native && Enabled("AmpereNative6XRuntime"))
-            plan.Warnings.Add("当前启用了 AmpereNative6XRuntime，它只适用于 0.3.x。使用 0.2.4 时建议关闭。");
-        plan.Warnings.Add("仅支持 DX12 游戏和 RTX 20 / 30 系显卡。");
     }
 
     private static bool IsCoreGeneratedIni(string path)
     {
-        // 与 AmpereMfgLoader.h 的 FormatIniContent / FormatNativeIniContent 首行保持一致
+        // heokami-053 及更早的 Core 会生成 0.2.4 / 0.3.x 格式的 INI，按首行识别
         var first = File.ReadLines(path).FirstOrDefault() ?? string.Empty;
         return first.StartsWith("; Native 0.2.4.", StringComparison.Ordinal) ||
             first.StartsWith("; sdli1995 0.3.x native runtime.", StringComparison.Ordinal);

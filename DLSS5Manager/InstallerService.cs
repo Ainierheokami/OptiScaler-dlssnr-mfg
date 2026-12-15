@@ -227,11 +227,15 @@ public static class InstallerService
         }
 
         var deploymentFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var keepSidecarIni = RuntimeService.HasLayeredSidecar(gameDirectory);
         foreach (var source in packageFiles)
         {
             var relative = Path.GetRelativePath(package.RootDirectory, source);
             if (relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase) &&
                 File.Exists(Path.Combine(gameDirectory, relative)))
+                continue;
+            // heokami-053 及更早的包带有 0.2.4 格式的 INI，不能覆盖正在使用的 0.4.x 配置
+            if (keepSidecarIni && RuntimeService.IsSidecarIni(relative))
                 continue;
             deploymentFiles[relative] = source;
         }

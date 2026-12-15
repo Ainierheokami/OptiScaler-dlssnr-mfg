@@ -306,19 +306,82 @@
   {
     "group": "sidecar",
     "name": "SM86 / SM75 · Core 扩展",
-    "version": "0.3.1",
+    "version": "0.4.3-bugfix2",
     "sources": [
       {
-        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.1/version.dll",
-        "bytes": 29676832,
-        "sha256": "3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d",
+        "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+        "bytes": 145644848,
+        "sha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860",
         "files": [
           {
-            "entry": "",
+            "entry": "dlssg_sm86.ini",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86.ini"
+            ],
+            "sha256": "db5b195d65e3ebd76401ee17789729b6e038818e68d198e32e083aca1d112830"
+          },
+          {
+            "entry": "version.dll",
             "targets": [
               "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
             ],
-            "sha256": "3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d"
+            "sha256": "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56"
+          },
+          {
+            "entry": "dlssg_sm86/backend/sm86_backend.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/backend/sm86_backend.dll"
+            ],
+            "sha256": "2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb"
+          },
+          {
+            "entry": "dlssg_sm86/kernels/fg_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/kernels/fg_kernels.dll"
+            ],
+            "sha256": "1b98a185873edefbfac0fbc2874b1da85289b84c963d340f87c7cc5e7eaff7b3"
+          },
+          {
+            "entry": "dlssg_sm86/rr/nvngx_dlssd.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/rr/nvngx_dlssd.dll"
+            ],
+            "sha256": "8be37e0da7a04852a84e45315f7d231ca59a3c3c71f6b4ea9680e883966b3cbf"
+          },
+          {
+            "entry": "dlssg_sm86/rr/rr_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/rr/rr_kernels.dll"
+            ],
+            "sha256": "66450c1e516c8341323adb95eb4b872b8165ee6bec0edc0c7919368c94d4cc7a"
+          },
+          {
+            "entry": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/runtime/nvngx_dlssg.dll"
+            ],
+            "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72"
+          },
+          {
+            "entry": "dlssg_sm86/sr/nvngx_dlss.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/sr/nvngx_dlss.dll"
+            ],
+            "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2"
+          },
+          {
+            "entry": "dlssg_sm86/sr/sr_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/sr/sr_kernels.dll"
+            ],
+            "sha256": "da77fb2ee39137145545511b68a179c85942b32615ddc615dcc4807a9c48801c"
+          },
+          {
+            "entry": "dlssg_sm86/xefg/xefg_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/xefg/xefg_kernels.dll"
+            ],
+            "sha256": "00bf4d9a07ba9e855c9af2cdf76037c55ed14ab42a19e7f78917413ca846e73f"
           }
         ]
       }
@@ -327,40 +390,89 @@
   {
     "group": "sidecar",
     "name": "SM86 / SM75 · Core 扩展",
-    "version": "0.3.0",
+    "version": "0.4.2",
     "sources": [
       {
-        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.0/version.dll",
-        "bytes": 17529120,
-        "sha256": "a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d",
+        "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.2/dlssg-release-0.4.2-x64.zip",
+        "bytes": 89769758,
+        "sha256": "492bbd0c8429af27cf74dabcd51f733c56993d0e2ccf176c503c19ef090b2133",
         "files": [
           {
-            "entry": "",
+            "entry": "version.dll",
             "targets": [
               "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
             ],
-            "sha256": "a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d"
+            "sha256": "8363e97250f1f4345cbf3e75344a5508262c9bbafea5ad7a7f0e2ed97742369a"
+          },
+          {
+            "entry": "dlssg_sm86.ini",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86.ini"
+            ],
+            "sha256": "f87c375e80f8992d5988f4fd3434b39e7bd09f1650fffc3e64be90c43812c191"
+          },
+          {
+            "entry": "dlssg_sm86/backend/sm86_backend.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/backend/sm86_backend.dll"
+            ],
+            "sha256": "93a1b4ac1ae0dd0853c45b59b16c3698035cc8e3a749e34c232eb579e602b8e2"
+          },
+          {
+            "entry": "dlssg_sm86/kernels/fg_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/kernels/fg_kernels.dll"
+            ],
+            "sha256": "9882a01f30dd65f36ea1fc6223827e6f86679b99eb09e108eacc51556eea4e18"
+          },
+          {
+            "entry": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/runtime/nvngx_dlssg.dll"
+            ],
+            "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72"
+          },
+          {
+            "entry": "dlssg_sm86/xefg/xefg_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/xefg/xefg_kernels.dll"
+            ],
+            "sha256": "1d9719d347e423b59400f5912fea87e6c801932810b79e74921b1a30ba7b5318"
+          },
+          {
+            "entry": "dlssg_sm86/sr/nvngx_dlss.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/sr/nvngx_dlss.dll"
+            ],
+            "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2"
+          },
+          {
+            "entry": "dlssg_sm86/sr/sr_kernels.dll",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86/sr/sr_kernels.dll"
+            ],
+            "sha256": "ea06f9e605b06f9e2644139100d38f86b976c8884c7ad05c76652f16021bb6ee"
           }
         ]
       }
     ]
   },
   {
-    "group": "sidecar",
-    "name": "SM86 / SM75 · Core 扩展",
-    "version": "0.2.4",
+    "group": "mfgunlocker",
+    "name": "MFG-Unlocker · Core 插件",
+    "version": "1.7.3",
     "sources": [
       {
-        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.1/archive/0.2.4/version.dll",
-        "bytes": 15667520,
-        "sha256": "c844646d835a7b88ed1382eea80403d38b433f8ac09cf92581c73698c44ae7c2",
+        "url": "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
+        "bytes": 5365303,
+        "sha256": "004a22747fd00aa0ea906b5d9a6f2f7ef35578631b7f3849da73cba811cd1222",
         "files": [
           {
-            "entry": "",
+            "entry": "MFGUnlocker.dll",
             "targets": [
-              "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
+              "OptiScaler/plugins/MFGUnlocker.asi"
             ],
-            "sha256": "c844646d835a7b88ed1382eea80403d38b433f8ac09cf92581c73698c44ae7c2"
+            "sha256": "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c"
           }
         ]
       }

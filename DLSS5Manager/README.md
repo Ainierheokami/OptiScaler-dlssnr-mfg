@@ -14,7 +14,7 @@
 - 更新前把将要覆盖的 DLL、运行库和脚本备份到 `%LOCALAPPDATA%\DLSS5Manager\backups`。
 - 更新时保留游戏已有的 `OptiScaler.ini`，避免覆盖每个游戏的独立配置。
 - 使用“恢复 / 卸载”回滚最近一次由管理器执行的安装。
-- 下载、导入、校验并按游戏部署 Streamline、DLSS、XeSS、FidelityFX 和 SM86 等外部运行库。
+- 下载、导入、校验并按游戏部署 Streamline、DLSS、XeSS、FidelityFX、SM86 和 MFG-Unlocker 等外部运行库。
 - 一键收集日志、配置、系统事件和崩溃转储，生成用于反馈问题的诊断包。
 
 ## 使用方式
@@ -38,12 +38,18 @@
 - “部署”先列出将写入、移除和保留的文件，确认后才写入当前游戏，并使用与 Core 相同的备份，可用“恢复备份”或“卸载”撤销。部署不会改变 Core 版本和代理 DLL 名。
 - 游戏正在运行时文件会被占用，部署会失败并回滚，请先退出游戏。
 
-SM86 / SM75 有两个互不相同的入口：
+SM86 / SM75 有以下入口，同一个游戏只能用一种：
 
 | 入口 | 版本 | 说明 |
 | --- | --- | --- |
-| Core 扩展 | 0.2.4、0.3.0、0.3.1 | 由 OptiScaler Core 加载，写入 `OptiScaler/dlssg_sm86/dlssg_sm86.dll`。需自行在 `OptiScaler.ini` 的 `[DLSSG]` 中设置 `AmpereMfgUnlock=true`，0.3.x 还需 `AmpereNative6XRuntime=true`。管理器只提示，不修改配置。 |
+| Core 扩展 | 0.4.2、0.4.3-bugfix2 | 由 OptiScaler Core 在 Streamline 初始化前加载，写入 `OptiScaler/dlssg_sm86/`，不占用代理名。需要 heokami-054 或更新的 Core，并自行设置 `AmpereMfgUnlock=true`。会保留用户改过的 INI，更新 Core 时也不会覆盖它。 |
 | 独立代理 | 0.4.2、0.4.3-bugfix2 | 自带 `version.dll`，不经过 Core，与 Core 双向互斥。切换版本时会清理新版本不含的旧文件，并保留用户改过的 `dlssg_sm86.ini`。 |
+
+部署 0.4.x 的 Core 扩展时，会同时写入记录版本和 SHA-256 的 `dlssg_sm86.manifest`。Core 凭它识别新版本，更新 SM86 时只需更新清单，不必重新编译 Core。
+
+SM86 0.2.4 / 0.3.x 已不再支持，新版 Core 不会加载它们。已安装的旧版可直接部署 0.4.x 替换，原文件会先备份。
+
+[MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) 是另一套第三方方案，部署到 `OptiScaler/plugins/MFGUnlocker.asi`，在游戏内菜单的“MFG 解锁方案”中选择后重启生效。它与 SM86 二选一，同时启用时 Core 只加载 SM86。
 
 SM86 的文件由第三方自签名，管理器未验证它与具体游戏的兼容性。`nvngx_dlssnr.dll` 没有公开直链，仍需扫描本机驱动或手动导入。
 
