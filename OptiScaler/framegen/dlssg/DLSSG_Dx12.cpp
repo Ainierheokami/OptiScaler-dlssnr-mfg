@@ -45,15 +45,7 @@ void UpdateVerifiedMfgCapabilities(int& maxInterpolationCount)
 
     if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
     {
-        if (ampereStatus.ApiSuppressed)
-        {
-            maxInterpolationCount = std::min(maxInterpolationCount, 1);
-            return;
-        }
-        int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
-        if (ampereMax < 1 || ampereMax > 3)
-            ampereMax = 3;
-        maxInterpolationCount = std::max(maxInterpolationCount, ampereMax);
+        maxInterpolationCount = std::max(maxInterpolationCount, AmpereMfgLoader::MaxGeneratedFrames());
         return;
     }
 
@@ -88,10 +80,7 @@ int DLSSG_Dx12::GetMaxInterpolationCount() const
 
     if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
     {
-        int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
-        if (ampereMax < 1 || ampereMax > 3)
-            ampereMax = 3;
-        return ampereMax;
+        return AmpereMfgLoader::MaxGeneratedFrames();
     }
 
     if (_maxInterpolationCount > 1)

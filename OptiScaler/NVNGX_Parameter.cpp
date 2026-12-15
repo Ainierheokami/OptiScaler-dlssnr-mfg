@@ -1,5 +1,6 @@
 #include "pch.h"
 
+#include <framegen/dlssg/AmpereMfgLoader.h>
 #include "NVNGX_Parameter.h"
 
 #include "SysUtils.h"
@@ -822,10 +823,7 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
         }
         else if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
         {
-            int ampereMax = Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
-            if (ampereMax < 1 || ampereMax > 3)
-                ampereMax = 3;
-            countMax = static_cast<uint32_t>(ampereMax);
+            countMax = static_cast<uint32_t>(AmpereMfgLoader::MaxGeneratedFrames());
         }
         InParams->Set("DLSSG.MultiFrameCountMax", countMax);
 

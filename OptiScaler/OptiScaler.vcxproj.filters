@@ -29,6 +29,15 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="framegen\dlssg\MfgUnlockerHost.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="plugins\PluginApi.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\plugin_sdk\optiscaler_plugin.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="fx\Fx.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1374,6 +1383,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="framegen\dlssg\MfgUnlock.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="framegen\dlssg\MfgUnlockerHost.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="plugins\PluginApi.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="framegen\dlssg\AmpereMfgLoader.cpp">

@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "framegen/dlssg/MfgUnlockerHost.h"
+#include "plugins/PluginApi.h"
 #include "dllmain.h"
 
 #include "Util.h"
@@ -230,6 +232,12 @@ static void LoadAsiPlugin(const std::filesystem::path& path, bool late)
     if (init != nullptr)
         init();
 
+    if (MfgUnlockerHost::IsPluginFile(path))
+        MfgUnlockerHost::NoteLoaded(path);
+
+    PluginApi::InitPlugin(hMod,
+                          (PFN_OptiPluginInit) KernelBaseProxy::GetProcAddress_()(hMod, OPTI_PLUGIN_INIT_NAME), path);
+
     if (patchResult != nullptr && patchResult())
     {
         LOG_INFO("Game patching is successful");
@@ -275,6 +283,13 @@ void LoadAsiPlugins()
         std::wstring fileName = entry.path().filename().wstring();
         std::transform(fileName.begin(), fileName.end(), fileName.begin(),
                        [](wchar_t c) { return std::towlower(c); });
+
+        // The built-in unlock or the SM86 sidecar is in charge, or the user turned this provider off.
+        if (MfgUnlockerHost::IsPluginFile(entry.path()) && !MfgUnlockerHost::Selected())
+        {
+            LOG_INFO(L"Skipping {}, MFG-Unlocker is not the selected MFG provider", fileName);
+            continue;
+        }
 
         if (fileName.rfind(L"-loadlate") != std::wstring::npos)
             latePlugins.push_back(entry.path());
@@ -1877,6 +1892,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         Config::Instance()->CheckForUpdate.set_volatile_value(false);
 #endif
 
+        MfgUnlockerHost::ResolveSelection();
+
         // Initial state of FG
         State::Instance().externalFrameGeneration = Config::Instance()->ExternalFrameGeneration.value_or_default() ||
                                                     Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
@@ -2114,6 +2131,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         {
             spdlog::info("");
             LoadAsiPlugins();
+        }
+        else if (MfgUnlockerHost::Selected())
+        {
+            // Only this one file, the rest of the plugins folder stays off.
+            if (const auto plugin = MfgUnlockerHost::FindPlugin(); plugin.has_value())
+                LoadAsiPlugin(*plugin, false);
         }
 
         if (!Config::Instance()->DxgiSpoofing.has_value() && !State::Instance().nvngxReplacement.has_value())

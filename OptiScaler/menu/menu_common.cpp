@@ -1,4 +1,6 @@
 #include "pch.h"
+#include <framegen/dlssg/MfgUnlockerHost.h>
+#include <plugins/PluginApi.h>
 #include "menu_common.h"
 #include "Localization.h"
 #include <dlssnr/DlssNr_ExposureScan.h>
@@ -304,48 +306,6 @@ void MenuCommon::ShowHelpMarker(const char* tip)
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     ShowTooltip(tip);
-}
-
-void MenuCommon::RenderAmpereKernelImageControl(Config* config, float menuResScale, const char* idSuffix,
-                                                bool* settingsChanged)
-{
-    const std::string resolvedAuto = AmpereMfgLoader::ResolveAutoKernelImage();
-    std::string autoLabel = MENU_AUTO("Auto");
-    if (resolvedAuto != "Auto")
-    {
-        autoLabel += " (";
-        autoLabel += resolvedAuto;
-        autoLabel += MENU_TEXT(" on this GPU", u8" \u5F53\u524D\u663E\u5361");
-        autoLabel += ")";
-    }
-
-    const char* kernelOptions[] = { autoLabel.c_str(), "PTX", "Cubin" };
-    const std::string current = config->FGDLSSGAmpereMfgKernelImage.value_or("Auto");
-    int kernelIndex = current == "PTX" ? 1 : current == "Cubin" ? 2 : 0;
-
-    const std::string label = std::string(MENU_AUTO("Kernel image")) + "##" + idSuffix;
-    ImGui::PushItemWidth(175.0f * menuResScale);
-    if (ImGui::BeginCombo(label.c_str(), kernelOptions[kernelIndex]))
-    {
-        for (int i = 0; i < 3; ++i)
-        {
-            if (ImGui::Selectable(kernelOptions[i], kernelIndex == i))
-            {
-                static constexpr const char* storedOptions[] = { "Auto", "PTX", "Cubin" };
-                config->FGDLSSGAmpereMfgKernelImage = std::string(storedOptions[i]);
-                AmpereMfgLoader::WriteIniFiles();
-                if (settingsChanged != nullptr)
-                    *settingsChanged = true;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::PopItemWidth();
-
-    ShowHelpMarker(MENU_TEXT(
-        "Auto selects the safest kernel image for this GPU and driver. PTX uses driver JIT and is the"
-        " portable choice; Cubin requires an exact SM match on Windows. Restart the game after changing it.",
-        u8"\u81EA\u52A8\u4F1A\u4E3A\u5F53\u524D\u663E\u5361\u548C\u9A71\u52A8\u9009\u62E9\u6700\u7A33\u59A5\u7684\u5185\u6838\u683C\u5F0F\u3002PTX \u4F7F\u7528\u9A71\u52A8 JIT\uFF0C\u517C\u5BB9\u6027\u6700\u597D\uFF1BCubin \u5728 Windows \u4E0A\u8981\u6C42\u7CBE\u786E\u5339\u914D SM \u67B6\u6784\u3002\u66F4\u6539\u540E\u8BF7\u91CD\u542F\u6E38\u620F\u3002"));
 }
 
 void MenuCommon::ShowResetButton(CustomOptional<bool, NoDefault>* initFlag, std::string buttonName)
@@ -3355,8 +3315,200 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
     }
 }
 
+// Tabs registered through the plugin API, either those of MFG-Unlocker or those of every other plugin.
+static bool IsMfgUnlockerTab(const PluginApi::TabInfo& tab)
+{
+    return MfgUnlockerHost::IsPluginFile(std::filesystem::path(string_to_wstring(tab.plugin) + L".asi"));
+}
+
+static void RenderPluginTabs(bool mfgUnlocker, float menuResScale)
+{
+    const auto tabs = PluginApi::GetTabs();
+    for (size_t i = 0; i < tabs.size(); ++i)
+    {
+        if (IsMfgUnlockerTab(tabs[i]) != mfgUnlocker)
+            continue;
+
+        ImGui::Spacing();
+        const std::string label = tabs[i].name + "##plugin-tab-" + std::to_string(i);
+        if (auto ch = ScopedCollapsingHeader(label.c_str()); ch.IsHeaderOpen())
+        {
+            ScopedIndent indent {};
+            if (!tabs[i].description.empty())
+                ImGui::TextDisabled("%s", tabs[i].description.c_str());
+            PluginApi::DrawTab(i, menuResScale, toneMapColor);
+        }
+    }
+}
+
+// One place to choose who unlocks MFG: the built-in unlock, MFG-Unlocker, or nobody.
+// Reading order: choice, what is happening now, settings of that choice.
+void MenuCommon::RenderMfgProviderSettings(RenderMenuContext& ctx)
+{
+    auto& state = ctx.state;
+    auto config = ctx.config;
+    const auto& gpu = *ctx.primaryGpu;
+    if (gpu.vendorId != VendorId::Nvidia)
+        return;
+
+    const uint32_t archId = static_cast<uint32_t>(gpu.nvidiaArchInfo.architecture_id);
+    const bool usesSidecar = AmpereMfgLoader::IsAmpereArch(archId) || AmpereMfgLoader::IsTuringArch(archId) ||
+                             gpu.name.find("RTX 30") != std::string::npos ||
+                             gpu.name.find("RTX 20") != std::string::npos ||
+                             gpu.name.find("GTX 16") != std::string::npos;
+    const ImVec4 good = toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f));
+    const ImVec4 info = toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f));
+    const ImVec4 bad = toneMapColor(ImVec4(1.0f, 0.4f, 0.2f, 1.0f));
+
+    enum Provider { BuiltIn, Unlocker, Off };
+    const bool ampereWanted = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
+    const bool adaWanted = MfgUnlockPolicy::IsAdaMfgEnabled(config->FGDLSSGAdaMfgUnlock.value_or_default(),
+                                                            config->FGDLSSGUnlockAdaMFG.value_or_default(),
+                                                            config->FGDLSSGAdaMfgOptIn.value_or_default());
+    const bool installed = MfgUnlockerHost::Installed();
+
+    const Provider wanted = !ampereWanted && MfgUnlockerHost::Requested() ? Unlocker
+                            : (usesSidecar ? ampereWanted : adaWanted)    ? BuiltIn
+                                                                          : Off;
+    const Provider active = MfgUnlockerHost::Selected() ? Unlocker
+                            : (usesSidecar ? state.activeUnlockAmpereMFG : state.activeUnlockAdaMFG) ? BuiltIn
+                                                                                                     : Off;
+
+    const char* names[] = {
+        usesSidecar ? MENU_TEXT("Built-in: SM86 / SM75 sidecar", u8"\u5185\u7F6E\uFF1ASM86 / SM75 \u4FA7\u8F7D") : MENU_TEXT("Built-in: RTX 40 in-memory unlock", u8"\u5185\u7F6E\uFF1ARTX 40 \u5185\u5B58\u89E3\u9501"),
+        MENU_TEXT("MFG-Unlocker plugin", u8"MFG-Unlocker \u63D2\u4EF6"),
+        MENU_TEXT("Off", u8"\u5173\u95ED"),
+    };
+
+    ImGui::PushItemWidth(240.0f * ctx.menuResScale);
+    if (ImGui::BeginCombo(MENU_TEXT("MFG unlock provider", u8"MFG \u89E3\u9501\u65B9\u6848"), names[wanted]))
+    {
+        for (int i = BuiltIn; i <= Off; ++i)
+        {
+            const bool unavailable = i == Unlocker && !installed;
+            if (ImGui::Selectable(names[i], wanted == i, unavailable ? ImGuiSelectableFlags_Disabled : 0) &&
+                i != wanted)
+            {
+                config->FGDLSSGMfgUnlocker = i == Unlocker;
+                if (usesSidecar)
+                {
+                    config->FGDLSSGAmpereMfgUnlock = i == BuiltIn;
+                    if (i == BuiltIn)
+                        config->ExternalFrameGeneration = true;
+                }
+                else if (i != Unlocker)
+                {
+                    config->FGDLSSGAdaMfgUnlock = i == BuiltIn;
+                    config->FGDLSSGAdaMfgOptIn = i == BuiltIn;
+                    config->FGDLSSGUnlockAdaMFG = i == BuiltIn;
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopItemWidth();
+    ShowHelpMarker(MENU_TEXT("Only one provider can unlock MFG at a time. Save Settings and restart after changing it.\nSM86 / SM75 needs its files in OptiScaler/dlssg_sm86.\nMFG-Unlocker needs MFGUnlocker.asi in OptiScaler/plugins. Neither is included.", u8"\u540C\u4E00\u65F6\u95F4\u53EA\u80FD\u6709\u4E00\u4E2A\u65B9\u6848\u89E3\u9501 MFG\uFF0C\u5207\u6362\u540E\u8BF7\u4FDD\u5B58\u8BBE\u7F6E\u5E76\u91CD\u542F\u6E38\u620F\u3002\nSM86 / SM75 \u7684\u6587\u4EF6\u653E\u5728 OptiScaler/dlssg_sm86\u3002\nMFG-Unlocker \u7684 MFGUnlocker.asi \u653E\u5728 OptiScaler/plugins\u3002\u4E24\u8005\u90FD\u4E0D\u968F\u5305\u9644\u5E26\u3002"));
+
+    if (wanted != active)
+        ImGui::TextColored(bad, "%s", MENU_TEXT("Save Settings and restart the game to switch the provider.", u8"\u4FDD\u5B58\u8BBE\u7F6E\u5E76\u91CD\u542F\u6E38\u620F\u540E\u5207\u6362\u751F\u6548\u3002"));
+
+    if (wanted == Unlocker)
+    {
+        const auto status = MfgUnlockerHost::LastStatus();
+        const auto tabs = PluginApi::GetTabs();
+        const bool accepted = std::ranges::any_of(tabs, IsMfgUnlockerTab);
+
+        if (!installed)
+            ImGui::TextColored(bad, "%s", MENU_TEXT("MFGUnlocker.asi is not in the plugins folder.", u8"plugins \u6587\u4EF6\u5939\u4E2D\u6CA1\u6709 MFGUnlocker.asi\u3002"));
+        else if (active == Unlocker && !status.Loaded)
+            ImGui::TextColored(bad, "%s", MENU_TEXT("MFGUnlocker.asi could not be loaded, see the log.", u8"MFGUnlocker.asi \u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7\u3002"));
+        else if (status.Loaded && !accepted)
+            ImGui::TextColored(bad, MENU_TEXT("MFG-Unlocker %s is loaded but did not connect to this menu.", u8"MFG-Unlocker %s \u5DF2\u52A0\u8F7D\uFF0C\u4F46\u6CA1\u6709\u63A5\u5165\u672C\u83DC\u5355\u3002"), status.Version.c_str());
+        else if (status.Loaded)
+            ImGui::TextColored(good, MENU_TEXT("MFG-Unlocker %s is loaded.", u8"MFG-Unlocker %s \u5DF2\u52A0\u8F7D\u3002"), status.Version.c_str());
+
+        // The plugin only raises the ceiling, the game or this override picks the multiplier.
+        const int maximum = std::min(state.dlssgMfgMax.value_or(0), 5);
+        if (status.Loaded && StreamlineHooks::isNativeDlssgAvailable() && maximum > 1)
+        {
+            const char* ratios[] = { MENU_AUTO("Default (Game)"), "2X", "3X", "4X", "5X", "6X" };
+            const int current = std::clamp(config->FGDLSSGOverrideInterpolationCount.has_value()
+                                               ? config->FGDLSSGOverrideInterpolationCount.value()
+                                               : 0,
+                                           0, maximum);
+            ImGui::PushItemWidth(175.0f * ctx.menuResScale);
+            if (ImGui::BeginCombo(MENU_AUTO("Multi-Frame Ratio"), ratios[current]))
+            {
+                for (int i = 0; i <= maximum; ++i)
+                {
+                    if (!ImGui::Selectable(ratios[i], current == i))
+                        continue;
+                    if (i == 0)
+                        config->FGDLSSGOverrideInterpolationCount.reset();
+                    else
+                        config->FGDLSSGOverrideInterpolationCount = i;
+                    StreamlineHooks::updateDlssgOptions();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::PopItemWidth();
+        }
+
+        if (status.Loaded && accepted)
+        {
+            ImGui::TextWrapped("%s", MENU_TEXT("Do not turn on DLSS 5 in the plugin together with the DLSS 5 (NR) section of this menu.", u8"\u8BF7\u52FF\u540C\u65F6\u5F00\u542F\u63D2\u4EF6\u91CC\u7684 DLSS 5 \u548C\u672C\u83DC\u5355\u7684 DLSS 5\uFF08NR\uFF09\u3002"));
+            RenderPluginTabs(true, ctx.menuResScale);
+        }
+    }
+    else if (wanted == BuiltIn && usesSidecar)
+    {
+        const auto status = AmpereMfgLoader::LastStatus();
+        static std::optional<AmpereMfgLoader::Install> layered;
+        static uint64_t layeredReadAt = 0;
+        if (const uint64_t now = GetTickCount64(); layeredReadAt == 0 || now - layeredReadAt > 2000)
+        {
+            layered = AmpereMfgLoader::FindInstall();
+            layeredReadAt = now;
+        }
+
+        if (!status.ErrorMessage.empty())
+            ImGui::TextColored(bad, MENU_AUTO("MFG Error: %s"), status.ErrorMessage.c_str());
+        else if (status.DllLoaded)
+            ImGui::TextColored(good, MENU_TEXT("SM86 %s is loaded, up to %dX. Choose the multiplier in the game.", u8"SM86 %s \u5DF2\u52A0\u8F7D\uFF0C\u6700\u9AD8 %dX\u3002\u8BF7\u5728\u6E38\u620F\u5185\u9009\u62E9\u500D\u7387\u3002"), status.Version.c_str(), status.MaxGeneratedFrames + 1);
+        else if (active == BuiltIn)
+            ImGui::TextColored(info, "%s", layered.has_value() ? MENU_TEXT("SM86 0.4.x was found and loads when the game starts Streamline.", u8"\u5DF2\u627E\u5230 SM86 0.4.x\uFF0C\u5C06\u5728\u6E38\u620F\u542F\u52A8 Streamline \u65F6\u52A0\u8F7D\u3002") : MENU_TEXT("The sidecar has not been loaded in this session.", u8"\u672C\u6B21\u8FD0\u884C\u5C1A\u672A\u52A0\u8F7D\u4FA7\u8F7D\u6587\u4EF6\u3002"));
+
+        if (layered.has_value())
+        {
+            const char* ratios[] = { "2X", "3X", "4X", "5X", "6X" };
+            const int limit = layered->XeSSEngine ? 3 : 5;
+            ImGui::PushItemWidth(120.0f * ctx.menuResScale);
+            if (ImGui::BeginCombo(MENU_TEXT("Maximum multiplier", u8"\u6700\u9AD8\u500D\u7387"), ratios[layered->MaxGeneratedFrames - 1]))
+            {
+                for (int i = 1; i <= limit; ++i)
+                {
+                    if (ImGui::Selectable(ratios[i - 1], layered->MaxGeneratedFrames == i) &&
+                        layered->MaxGeneratedFrames != i)
+                    {
+                        AmpereMfgLoader::SetMaxGeneratedFrames(i);
+                        layeredReadAt = 0;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::PopItemWidth();
+            ShowHelpMarker(MENU_TEXT("Writes only MaxGeneratedFrames in OptiScaler/dlssg_sm86/dlssg_sm86.ini, the other settings in that file are kept. Applies after restart. The XeSS engine tops out at 4X.", u8"\u53EA\u6539 OptiScaler/dlssg_sm86/dlssg_sm86.ini \u91CC\u7684 MaxGeneratedFrames\uFF0C\u6587\u4EF6\u4E2D\u7684\u5176\u4ED6\u8BBE\u7F6E\u4FDD\u6301\u4E0D\u53D8\uFF0C\u91CD\u542F\u6E38\u620F\u540E\u751F\u6548\u3002XeSS \u5F15\u64CE\u6700\u9AD8 4X\u3002"));
+            if (status.DllLoaded && status.MaxGeneratedFrames != layered->MaxGeneratedFrames)
+                ImGui::TextColored(bad, "%s", MENU_TEXT("Restart the game to apply the new maximum.", u8"\u91CD\u542F\u6E38\u620F\u540E\u65B0\u7684\u6700\u9AD8\u500D\u7387\u751F\u6548\u3002"));
+        }
+    }
+    ImGui::Separator();
+}
+
 void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 {
+    RenderMfgProviderSettings(ctx);
+
     auto& state = ctx.state;
     auto config = ctx.config;
     const bool ampereActive = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
@@ -3585,7 +3737,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::Spacing();
             ImGui::SeparatorText(MENU_AUTO("游戏原生 DLSS-G 插帧方案 (Native Game DLSS-G)"));
 
-            if (isAda)
+            if (MfgUnlockerHost::Selected())
+            {
+                // 此时内置的 Ada / SM86 引擎不工作，只显示显卡名
+                ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)), MENU_AUTO("Architecture: NVIDIA GPU (%s)"),
+                                   primaryGpu.name.c_str());
+            }
+            else if (isAda)
             {
                 ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ada Lovelace (RTX 40) - Native Ada Engine"));
             }
@@ -3614,8 +3772,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             }
 
             bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
-            if (ImGui::Checkbox(MENU_AUTO("Unlock MFG"), &unlockMfg))
+            ImGui::BeginDisabled(MfgUnlockerHost::Selected());
+            const bool unlockMfgClicked = ImGui::Checkbox(MENU_AUTO("Unlock MFG"), &unlockMfg);
+            ImGui::EndDisabled();
+            if (unlockMfgClicked)
             {
+                if (unlockMfg)
+                    config->FGDLSSGMfgUnlocker = false;
                 if (isAda)
                 {
                     config->FGDLSSGAdaMfgUnlock = unlockMfg;
@@ -3636,7 +3799,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             }
             ShowHelpMarker("Intelligent MFG unlock: automatically detects your GPU architecture.\n"
                            "- RTX 40 (Ada): Unlocks up to 6X on native Tensor Cores with Blackwell kernel retargeting.\n"
-                           "- RTX 30 / 20 (Ampere/Turing): Unlocks up to 4X via SM86/SM75 PTX JIT, or up to 6X with the verified native sidecar.");
+                           "- RTX 30 / 20 (Ampere/Turing): Uses SM86 0.4.x from OptiScaler/dlssg_sm86, its maximum multiplier is set above.");
 
             // Status / Restart message
             if (activeMfgVal != unlockMfg)
@@ -3670,33 +3833,6 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     else
                     {
                         ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),MENU_AUTO("MFG Ready: nvngx_dlssg.dll will be patched when Frame Generation initializes."));
-                    }
-                }
-                else
-                {
-                    const auto& ampereStatus = AmpereMfgLoader::LastStatus();
-                    if (ampereStatus.DllLoaded)
-                    {
-                        std::string router = AmpereMfgLoader::ResolveRouter();
-                        int maxDisplay = ampereStatus.Native6XActive
-                                              ? ampereStatus.Native6XMaxFrames + 1
-                                              : std::max(3, config->FGDLSSGAmpereMfgMaxFrames.value_or_default()) + 1;
-                        if (ampereStatus.Native6XActive)
-                            ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
-                                               MENU_AUTO("MFG Active: verified native sidecar loaded (%s router, up to %dX)."),
-                                               router.c_str(), maxDisplay);
-                        else
-                            ImGui::TextColored(toneMapColor(ImVec4(0.0f, 1.0f, 0.25f, 1.0f)),
-                                               MENU_AUTO("MFG Active: dlssg_sm86.dll loaded (%s router, PTX JIT, up to %dX)."),
-                                               router.c_str(), maxDisplay);
-                    }
-                    else if (!ampereStatus.ErrorMessage.empty())
-                    {
-                        ImGui::TextColored(toneMapColor(ImVec4(1.0f, 0.4f, 0.2f, 1.0f)),MENU_AUTO("MFG Error: %s"), ampereStatus.ErrorMessage.c_str());
-                    }
-                    else
-                    {
-                        ImGui::TextColored(toneMapColor(ImVec4(0.2f, 0.8f, 1.0f, 1.0f)),MENU_AUTO("MFG Ready: dlssg_sm86.dll will be initialized."));
                     }
                 }
                 ImGui::Spacing();
@@ -3794,98 +3930,6 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                             ImGui::TextDisabled(MENU_AUTO("Boundary mitigation unavailable for this runtime."));
                     }
                 }
-                else
-                {
-                    // The proven 0.2.x sidecar tops out at 4X. A hash-pinned sdli1995 0.3.1
-                    // runtime raises the native-game ceiling to 6X; expose those choices only
-                    // after the loader has confirmed that runtime is actually active.
-                    const auto ampereStatus = AmpereMfgLoader::LastStatus();
-                    const int maxAmpereExtraFrames =
-                        ampereStatus.Native6XActive ? std::clamp(ampereStatus.Native6XMaxFrames, 3, 5) : 3;
-                    const char* ampereRatioModes[] = {
-                        MENU_AUTO("Default (Game)"),
-                        MENU_AUTO("2X (1 extra frame)"),
-                        MENU_AUTO("3X (2 extra frames)"),
-                        MENU_AUTO("4X (3 extra frames)"),
-                        MENU_AUTO("5X (4 extra frames)"),
-                        MENU_AUTO("6X (5 extra frames)")
-                    };
-
-                    int currentAmpereRatio = 0; // Default
-                    if (config->FGDLSSGOverrideInterpolationCount.has_value())
-                    {
-                        currentAmpereRatio = config->FGDLSSGOverrideInterpolationCount.value();
-                    }
-                    else if (config->FGDLSSGInterpolationCount.has_value() && config->FGDLSSGInterpolationCount.value() >= 1)
-                    {
-                        currentAmpereRatio = config->FGDLSSGInterpolationCount.value();
-                    }
-
-                    if (currentAmpereRatio < 0 || currentAmpereRatio > maxAmpereExtraFrames)
-                        currentAmpereRatio = 0;
-
-                    ImGui::PushItemWidth(175.0f * menuResScale);
-                    if (ImGui::BeginCombo(MENU_AUTO("Multi-Frame Ratio"), ampereRatioModes[currentAmpereRatio]))
-                    {
-                        for (int i = 0; i <= maxAmpereExtraFrames; i++)
-                        {
-                            if (ImGui::Selectable(ampereRatioModes[i], currentAmpereRatio == i))
-                            {
-                                if (i == 0)
-                                {
-                                    config->FGDLSSGOverrideInterpolationCount.reset();
-                                    config->FGDLSSGInterpolationCount = 1;
-                                }
-                                else
-                                {
-                                    int extraFrames = i; // 1 -> 2X, ..., 5 -> 6X when native sidecar is active
-                                    config->FGDLSSGOverrideInterpolationCount = extraFrames;
-                                    config->FGDLSSGInterpolationCount = extraFrames;
-                                    if (extraFrames <= 3)
-                                        config->FGDLSSGAmpereMfgMaxFrames =
-                                            std::max(config->FGDLSSGAmpereMfgMaxFrames.value_or_default(), extraFrames);
-                                    AmpereMfgLoader::WriteIniFiles();
-                                    LOG_DEBUG("DLSSG (Ampere) Interpolation Count set to: {}", extraFrames);
-                                }
-                                StreamlineHooks::updateDlssgOptions();
-                                state.fgChanged = true;
-                            }
-                        }
-                        ImGui::EndCombo();
-                    }
-                    ImGui::PopItemWidth();
-                    ShowHelpMarker(MENU_AUTO("Select desired frame generation multiplier for RTX 20/30 (2X up to 4X, or up to 6X with the verified native sidecar). Overrides game setting in real-time."));
-
-                    bool qGuard = config->FGDLSSGQualityGuard.value_or_default();
-                    if (ImGui::Checkbox(MENU_AUTO("Quality Guard (Anti-Flicker)"), &qGuard))
-                    {
-                        config->FGDLSSGQualityGuard = qGuard;
-                    }
-                    ShowHelpMarker("Prevents flickering and ghosting in 3X/4X multi-frame modes by filtering incompatible HUD separation tags");
-
-                    bool hwBilinear = config->FGDLSSGAmpereMfgHardwareBilinear.value_or_default();
-                    if (ImGui::Checkbox(MENU_AUTO("Hardware Bilinear (SM86 Fast Sampling)"), &hwBilinear))
-                    {
-                        config->FGDLSSGAmpereMfgHardwareBilinear = hwBilinear;
-                        AmpereMfgLoader::WriteIniFiles();
-                    }
-                    ShowHelpMarker("Enables fast approximate hardware sampling on SM86 (RTX 30) for improved frametimes. Uncheck for exact output.");
-
-                    if (isAmpere || isTuring)
-                    {
-                        RenderAmpereKernelImageControl(config, menuResScale, "sm86-kernel", &state.fgSettingsChanged);
-
-                        bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
-                        if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X"), &native6x))
-                        {
-                            config->FGDLSSGAmpereNative6XRuntime = native6x;
-                            AmpereMfgLoader::WriteIniFiles();
-                            state.fgSettingsChanged = true;
-                        }
-                        ShowHelpMarker(MENU_AUTO("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
-                                                 "It is loaded as-is and falls back to the proven 0.2.x provider when absent."));
-                    }
-                }
 
                 if (config->FGOutput != FGOutput::DLSSG)
                 {
@@ -3936,7 +3980,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             else
             {
                 ImGui::Spacing();
-                ImGui::TextDisabled(MENU_AUTO("(! ) Enable Unlock MFG, save settings and restart the game."));
+                if (!MfgUnlockerHost::Selected())
+                    ImGui::TextDisabled(MENU_AUTO("(! ) Enable Unlock MFG, save settings and restart the game."));
                 ImGui::Spacing();
             }
 
@@ -4671,7 +4716,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         const bool isAmpere = AmpereMfgLoader::IsAmpereArch(archId) || (primaryGpu.name.find("RTX 30") != std::string::npos);
         const bool isTuring = AmpereMfgLoader::IsTuringArch(archId) || (primaryGpu.name.find("RTX 20") != std::string::npos || primaryGpu.name.find("GTX 16") != std::string::npos);
 
-        if (isAda)
+        if (MfgUnlockerHost::Selected())
+        {
+            // 此时内置的 Ada / SM86 引擎不工作，只显示显卡名
+            ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)), MENU_AUTO("Architecture: NVIDIA GPU (%s)"),
+                               primaryGpu.name.c_str());
+        }
+        else if (isAda)
         {
             ImGui::TextColored(toneMapColor(ImVec4(0.4f, 0.8f, 1.0f, 1.f)),MENU_AUTO("Architecture: Ada Lovelace (RTX 40) - Native Ada Engine"));
         }
@@ -4723,8 +4774,13 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             config->FGDLSSGAdaMfgOptIn.value_or_default());
         const bool mfgAmpereVal = config->FGDLSSGAmpereMfgUnlock.value_for_config_or(false);
         bool unlockMfg = isAda ? mfgAdaVal : mfgAmpereVal;
-        if (ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg))
+        ImGui::BeginDisabled(MfgUnlockerHost::Selected());
+        const bool unlockMfgClicked = ImGui::Checkbox(MENU_AUTO("Unlock MFG##DLSSG"), &unlockMfg);
+        ImGui::EndDisabled();
+        if (unlockMfgClicked)
         {
+            if (unlockMfg)
+                config->FGDLSSGMfgUnlocker = false;
             if (isAda)
             {
                 config->FGDLSSGAdaMfgUnlock = unlockMfg;
@@ -4814,8 +4870,6 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                             LOG_DEBUG("DLSSG Interpolation Count set to: {}", i + 1);
                             config->FGDLSSGInterpolationCount = i + 1;
                             config->FGDLSSGOverrideInterpolationCount = i + 1;
-                            config->FGDLSSGAmpereMfgMaxFrames = i + 1;
-                            AmpereMfgLoader::WriteIniFiles();
                             fgOutput->SetInterpolatedFrameCount(i + 1);
                             state.fgChanged = true;
                         }
@@ -4834,32 +4888,6 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 config->FGDLSSGQualityGuard = qGuard;
             }
             ShowHelpMarker("Prevents flickering and ghosting in 3X/4X/6X multi-frame modes");
-
-            if (!isAda)
-            {
-                bool hwBilinear = config->FGDLSSGAmpereMfgHardwareBilinear.value_or_default();
-                if (ImGui::Checkbox(MENU_AUTO("Hardware Bilinear (SM86 Fast Sampling)##DLSSG"), &hwBilinear))
-                {
-                    config->FGDLSSGAmpereMfgHardwareBilinear = hwBilinear;
-                    AmpereMfgLoader::WriteIniFiles();
-                }
-                ShowHelpMarker("Enables fast approximate hardware sampling on SM86 (RTX 30) for improved frametimes. Uncheck for exact output.");
-
-                if (isAmpere || isTuring)
-                {
-                    RenderAmpereKernelImageControl(config, menuResScale, "sm86-kernel-opti", &state.fgSettingsChanged);
-
-                    bool native6x = config->FGDLSSGAmpereNative6XRuntime.value_or_default();
-                    if (ImGui::Checkbox(MENU_AUTO("Experimental: sdli1995 0.3.x native 6X##DLSSG"), &native6x))
-                    {
-                        config->FGDLSSGAmpereNative6XRuntime = native6x;
-                        AmpereMfgLoader::WriteIniFiles();
-                        state.fgSettingsChanged = true;
-                    }
-                    ShowHelpMarker(MENU_AUTO("Requires a hash-pinned sdli1995 0.3.x runtime in OptiScaler/dlssg_sm86.\n"
-                                             "It is loaded as-is and falls back to the proven 0.2.x provider when absent."));
-                }
-            }
         }
 
         // Keep the controls visible as soon as OptiFG DLSS-G is selected. Capability can be
@@ -8191,6 +8219,13 @@ void MenuCommon::RenderMainMenuTable(RenderMenuContext& ctx)
             RenderFrameGenerationRuntimeSettings(ctx);
         }
 
+        // Settings of the other ASI plugins that use the plugin API
+        if (const auto tabs = PluginApi::GetTabs(); !std::ranges::all_of(tabs, IsMfgUnlockerTab))
+        {
+            ScopedSciFiSection sec(MENU_TEXT("PLUGINS", u8"\u63D2\u4EF6"), MENU_TEXT("[ASI plugin settings]", u8"[ASI \u63D2\u4EF6\u8BBE\u7F6E]"), "", IM_COL32(110, 125, 145, 200), menuResScale);
+            RenderPluginTabs(false, menuResScale);
+        }
+
         // [左列底层收纳抽屉] (系统底层兼容与低延迟)
         ImGui::Spacing();
         if (auto ch = ScopedCollapsingHeader(MENU_TEXT("System & Engine Vault (Reflex / Quirks / Advanced)",
@@ -9032,6 +9067,13 @@ bool MenuCommon::RenderMenu()
     RenderMenuContext ctx { State::Instance(), Config::Instance(), ImGui::GetIO() };
     ctx.now = Util::MillisecondsNow();
     ctx.currentFeature = ctx.state.currentFeature;
+
+    // Requested by a plugin, possibly from its own thread; kept until there is a feature to re-create.
+    if (ctx.currentFeature != nullptr && PluginApi::TakeReInitRequest())
+    {
+        ctx.state.newBackend = currentBackend;
+        MARK_ALL_BACKENDS_CHANGED();
+    }
 
     // 1) Collect timing and input state before any ImGui drawing.
     UpdateRenderTiming(ctx);

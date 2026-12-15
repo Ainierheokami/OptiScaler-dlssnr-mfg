@@ -1,6 +1,7 @@
 // Adapted from y4my4my4m/OptiScaler_DLSSNR_Multipass_MFG, tag v4 (7b7220bb), GPL-3.0.
 #include "pch.h"
 
+#include "MfgUnlockerHost.h"
 #include "MfgUnlock.h"
 
 #include <Config.h>
@@ -1434,6 +1435,10 @@ void MfgUnlock::TryApply(HMODULE requestedModule)
         explicit ReentrancyGuard(bool& f) : flag(f) { flag = true; }
         ~ReentrancyGuard() { flag = false; }
     } reentrancyGuard(g_inTryApply);
+
+    // MFG-Unlocker patches the same provider in this session.
+    if (MfgUnlockerHost::Selected())
+        return;
 
     if (!MfgUnlockPolicy::IsAdaMfgEnabled(
             Config::Instance()->FGDLSSGAdaMfgUnlock.value_or_default(),

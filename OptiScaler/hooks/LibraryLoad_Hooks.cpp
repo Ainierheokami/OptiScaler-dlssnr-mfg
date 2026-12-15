@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <framegen/dlssg/AmpereMfgLoader.h>
 #include "LibraryLoad_Hooks.h"
 
 #include <Config.h>
@@ -63,6 +64,12 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         const bool streamline = filename.starts_with(L"sl.") && filename.ends_with(L".dll");
         const bool otaFg = normalizedPath.contains(L"\\versions\\") &&
             (normalizedPath.contains(L"\\sl_") || normalizedPath.contains(L"\\dlssg\\"));
+        if (filename == L"sl.interposer.dll" && AmpereMfgLoader::WantsStreamlineInit())
+        {
+            auto streamlineModule = NtdllProxy::LoadLibraryExW_Ldr(lpLibFullPath, NULL, 0);
+            StreamlineHooks::hookInterposer(streamlineModule);
+            return streamlineModule; // null falls through to the original loader
+        }
         if (streamline || otaFg || filename == L"nvngx_dlssg.dll")
             return nullptr; // not handled: preserve the original loader/unlocker's path
     }

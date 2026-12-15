@@ -224,7 +224,6 @@ function New-CorePackage {
     if ($IncludeCoreModules) {
         $moduleFiles = @(
             'OptiScaler\D3D12_OptiScaler\D3D12Core.dll',
-            'OptiScaler\dlssg_sm86\dlssg_sm86.ini',
             'OptiScaler\dlssg_sm86\THIRD_PARTY_NOTICES.txt'
         )
         foreach ($relative in $moduleFiles) {

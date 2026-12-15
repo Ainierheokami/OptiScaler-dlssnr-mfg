@@ -1012,12 +1012,6 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
     if (!IsNativeDlssgFlow())
         return 1;
 
-    // Do not load the SM75/SM86 sidecar during process attach. Some games
-    // initialize their anti-tamper and renderer before they ever use DLSSG;
-    // loading the sidecar that early can make them terminate before the first
-    // render call. Load it only when the game actually queries DLSSG limits.
-    AmpereMfgLoader::TrySetup();
-
     if (AmpereMfgLoader::LastStatus().ApiSuppressed)
         return 1;
 
@@ -1033,20 +1027,7 @@ static uint32_t GetEffectiveDlssgUnlockedMax()
         return unlockedMax > 0 ? unlockedMax : 1;
     }
 
-    if (Config::Instance()->FGDLSSGAmpereMfgUnlock.value_for_config_or(false) ||
-        State::Instance().activeUnlockAmpereMFG ||
-        AmpereMfgLoader::LastStatus().DllLoaded)
-    {
-        const auto ampereStatus = AmpereMfgLoader::LastStatus();
-        int ampereMax = ampereStatus.Native6XActive ? ampereStatus.Native6XMaxFrames
-                                                     : Config::Instance()->FGDLSSGAmpereMfgMaxFrames.value_or_default();
-        const int maxSupported = ampereStatus.Native6XActive ? 5 : 3;
-        if (ampereMax < 1 || ampereMax > maxSupported)
-            ampereMax = 3;
-        return static_cast<uint32_t>(ampereMax);
-    }
-
-    return 1;
+    return static_cast<uint32_t>(AmpereMfgLoader::MaxGeneratedFrames());
 }
 
 static void RefreshDlssgMfgLimit()
@@ -1856,10 +1837,75 @@ void StreamlineHooks::unhookInterposer()
 }
 
 // Call it just after sl.interposer's load or if sl.interposer is already loaded
+// External frame generation leaves Streamline to the game, so none of the hooks below exist in that
+// mode. SM86 0.4.x still has to be loaded before slInit: this hook does only that and steps aside.
+static decltype(&slInit) o_sidecar_slInit = nullptr;
+static decltype(&sl1::slInit) o_sidecar_slInit_sl1 = nullptr;
+
+static sl::Result hkSidecar_slInit(const sl::Preferences& pref, uint64_t sdkVersion)
+{
+    AmpereMfgLoader::TrySetup(pref.renderAPI == sl::RenderAPI::eVulkan);
+    return o_sidecar_slInit(pref, sdkVersion);
+}
+
+static bool hkSidecar_slInit_sl1(const sl1::Preferences& pref, int applicationId)
+{
+    AmpereMfgLoader::TrySetup(false); // SL1 does not say which API it runs on
+    return o_sidecar_slInit_sl1(pref, applicationId);
+}
+
+static void HookInterposerForSidecar(HMODULE slInterposer)
+{
+    static HMODULE hooked = nullptr;
+    if (slInterposer == nullptr || slInterposer == hooked || !AmpereMfgLoader::WantsStreamlineInit())
+        return;
+
+    auto* address = KernelBaseProxy::GetProcAddress_()(slInterposer, "slInit");
+    if (address == nullptr)
+        return;
+
+    auto owner = State::GetOwner();
+    State::DisableChecks(owner, "sl.interposer");
+    wchar_t path[32768] {};
+    version_t version {};
+    const DWORD length = GetModuleFileNameW(slInterposer, path, ARRAYSIZE(path));
+    const bool known = length != 0 && length < ARRAYSIZE(path) && Util::GetFileVersion(path, &version);
+    State::EnableChecks(owner);
+    if (!known)
+    {
+        LOG_WARN("Could not read sl.interposer.dll's version, SM86 0.4.x will not be loaded");
+        return;
+    }
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    if (version.major >= 2)
+    {
+        o_sidecar_slInit = reinterpret_cast<decltype(o_sidecar_slInit)>(address);
+        DetourAttach(&(PVOID&) o_sidecar_slInit, hkSidecar_slInit);
+    }
+    else
+    {
+        o_sidecar_slInit_sl1 = reinterpret_cast<decltype(o_sidecar_slInit_sl1)>(address);
+        DetourAttach(&(PVOID&) o_sidecar_slInit_sl1, hkSidecar_slInit_sl1);
+    }
+    if (const auto result = DetourTransactionCommit(); result != NO_ERROR)
+    {
+        LOG_ERROR("Failed to hook slInit for SM86 0.4.x: {:X}", result);
+        return;
+    }
+    hooked = slInterposer;
+    LOG_INFO("SM86 0.4.x will be loaded when the game calls slInit (Streamline {}.{}.{})", version.major,
+             version.minor, version.patch);
+}
+
 void StreamlineHooks::hookInterposer(HMODULE slInterposer)
 {
     if (State::Instance().externalFrameGeneration)
+    {
+        HookInterposerForSidecar(slInterposer);
         return;
+    }
     LOG_FUNC();
 
     if (!slInterposer)

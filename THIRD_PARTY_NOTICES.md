@@ -48,3 +48,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## OptiScaler plugin API
+
+`OptiScaler/plugins/PluginApi.cpp` and `PluginApi.h` are ported from
+[OptiScaler](https://github.com/optiscaler/OptiScaler) commit `4b87faaa` under
+the GNU GPL v3.0, the license of this repository. The public header
+`plugin_sdk/optiscaler_plugin.h` comes from the same commit and is licensed
+under the MIT License, see `plugin_sdk/LICENSE`.
+
+## MFG-Unlocker (optional, not bundled)
+
+OptiScaler can load the user's own copy of
+[MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker), copyright (c) 2026
+Michael Robles, MIT License. No code or binary of that project is included in
+this repository or its packages; DLSS5Manager only records its download
+address, size and SHA-256.

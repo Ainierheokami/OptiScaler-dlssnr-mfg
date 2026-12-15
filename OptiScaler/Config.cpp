@@ -13,6 +13,7 @@
 #include <cmath>
 
 static CSimpleIniA ini;
+static std::recursive_mutex iniMutex; // Plugins read and write their settings from their own threads
 
 static inline int64_t GetTicks()
 {
@@ -236,19 +237,6 @@ bool Config::Reload(std::filesystem::path iniPath)
             }
             FGDLSSGAdaBlackwellKernels.set_from_config(readBool("DLSSG", "AdaBlackwellKernels"));
             FGDLSSGAmpereMfgUnlock.set_from_config(readBool("DLSSG", "AmpereMfgUnlock"));
-            FGDLSSGAmpereMfgMaxFrames.set_from_config(readInt("DLSSG", "AmpereMfgMaxFrames"));
-            if (FGDLSSGAmpereMfgMaxFrames.has_value() &&
-                (FGDLSSGAmpereMfgMaxFrames.value() < 0 || FGDLSSGAmpereMfgMaxFrames.value() > 3))
-                FGDLSSGAmpereMfgMaxFrames.reset();
-            if (auto ampereKernel = readString("DLSSG", "AmpereMfgKernelImage"); ampereKernel.has_value())
-            {
-                if (ampereKernel.value() == "PTX" || ampereKernel.value() == "ptx")
-                    FGDLSSGAmpereMfgKernelImage.set_from_config("PTX");
-                else if (ampereKernel.value() == "Cubin" || ampereKernel.value() == "cubin")
-                    FGDLSSGAmpereMfgKernelImage.set_from_config("Cubin");
-                else
-                    FGDLSSGAmpereMfgKernelImage.set_from_config("Auto");
-            }
             // Ampere/Turing MFG is still opt-in and owns external frame-generation routing.
             if (FGDLSSGAmpereMfgUnlock.value_for_config_or(false))
             {
@@ -257,8 +245,7 @@ bool Config::Reload(std::filesystem::path iniPath)
                 FGDLSSGAdaMfgOptIn = false;
                 FGDLSSGUnlockAdaMFG = false;
             }
-            FGDLSSGAmpereMfgHardwareBilinear.set_from_config(readBool("DLSSG", "AmpereMfgHardwareBilinear"));
-            FGDLSSGAmpereNative6XRuntime.set_from_config(readBool("DLSSG", "AmpereNative6XRuntime"));
+            FGDLSSGMfgUnlocker.set_from_config(readBool("DLSSG", "MfgUnlocker"));
             FGDLSSGQualityGuard.set_from_config(readBool("DLSSG", "QualityGuard"));
             FGDLSSGBoundaryMitigation.set_from_config(readInt("DLSSG", "BoundaryMitigation"));
             if (FGDLSSGBoundaryMitigation.has_value() &&
@@ -1106,8 +1093,34 @@ std::string GetFloatValue(std::optional<float> value)
     return std::to_string(value.value());
 }
 
+std::optional<std::string> Config::GetRawValue(const char* section, const char* key)
+{
+    std::lock_guard lock(iniMutex);
+    const char* value = ini.GetValue(section, key, nullptr);
+    return value != nullptr ? std::optional<std::string>(value) : std::nullopt;
+}
+
+void Config::SetRawValue(const char* section, const char* key, const char* value)
+{
+    std::lock_guard lock(iniMutex);
+    ini.SetValue(section, key, value);
+}
+
+void Config::DeleteRawValue(const char* section, const char* key)
+{
+    std::lock_guard lock(iniMutex);
+    ini.Delete(section, key, true);
+}
+
+bool Config::SaveRawValues()
+{
+    std::lock_guard lock(iniMutex);
+    return ini.SaveFile(absoluteFileName.wstring().c_str()) >= 0;
+}
+
 bool Config::SaveIni()
 {
+    std::lock_guard lock(iniMutex);
     // Upscalers
     {
         auto SaveUpscaler = [&](const char* key, auto& upscalerSetting)
@@ -1255,14 +1268,8 @@ bool Config::SaveIni()
                      GetBoolValue(adaUnlock).c_str());
         ini.SetValue("DLSSG", "AmpereMfgUnlock",
                      GetBoolValue(ampereUnlock).c_str());
-        ini.SetValue("DLSSG", "AmpereMfgMaxFrames",
-                     GetIntValue(Instance()->FGDLSSGAmpereMfgMaxFrames.value_for_config()).c_str());
-        ini.SetValue("DLSSG", "AmpereMfgKernelImage",
-                     Instance()->FGDLSSGAmpereMfgKernelImage.value_for_config_or("Auto").c_str());
-        ini.SetValue("DLSSG", "AmpereMfgHardwareBilinear",
-                     GetBoolValue(Instance()->FGDLSSGAmpereMfgHardwareBilinear.value_for_config()).c_str());
-        ini.SetValue("DLSSG", "AmpereNative6XRuntime",
-                     GetBoolValue(Instance()->FGDLSSGAmpereNative6XRuntime.value_for_config()).c_str());
+        ini.SetValue("DLSSG", "MfgUnlocker",
+                     GetBoolValue(Instance()->FGDLSSGMfgUnlocker.value_for_config()).c_str());
         ini.SetValue("DLSSG", "QualityGuard",
                      GetBoolValue(Instance()->FGDLSSGQualityGuard.value_for_config()).c_str());
         ini.SetValue("DLSSG", "BoundaryMitigation",

@@ -564,6 +564,11 @@ std::optional<std::filesystem::path> Util::FindFilePath(const std::filesystem::p
             {
                 if (entry.is_directory())
                 {
+                    // SM86 0.4.x ships its own NVIDIA runtimes; they only work under its loader and
+                    // must never be picked up as the game's or OptiScaler's DLSS files.
+                    if (_wcsicmp(entry.path().filename().c_str(), L"dlssg_sm86") == 0)
+                        continue;
+
                     directoriesToSearch.push(entry.path());
                 }
                 else if (entry.path().filename() == fileName)

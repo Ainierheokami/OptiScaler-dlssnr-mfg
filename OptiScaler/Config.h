@@ -1030,10 +1030,7 @@ class Config
     CustomOptional<bool, NoDefault> FGDLSSGAdaBlackwellKernels; // Automatically retarget Blackwell kernels to Ada sm_89
     CustomOptional<bool> FGDLSSGUnlockAdaMFG { false };          // Backward compatibility alias
     CustomOptional<bool> FGDLSSGAmpereMfgUnlock { false };       // Sideloads SM86/SM75 MFG for RTX 30 / RTX 20
-    CustomOptional<int> FGDLSSGAmpereMfgMaxFrames { 3 };        // 0-3: 0=runtime default (3X), 1=2X, 2=3X, 3=4X
-    CustomOptional<std::string, NoDefault> FGDLSSGAmpereMfgKernelImage;     // Auto / PTX / Cubin
-    CustomOptional<bool> FGDLSSGAmpereMfgHardwareBilinear { false };        // Optional approximate sampling (SM86 only)
-    CustomOptional<bool> FGDLSSGAmpereNative6XRuntime { false };             // Opt-in hash-pinned sdli1995 0.3.x native runtime
+    CustomOptional<bool, NoDefault> FGDLSSGMfgUnlocker; // Load dashdogy/MFG-Unlocker from plugins; auto follows LoadAsiPlugins
     CustomOptional<bool> FGDLSSGQualityGuard { true };          // Quality Guard: filters mismatched HUD separation in 3X/4X to prevent flickering
     CustomOptional<int> FGDLSSGBoundaryMitigation { 1 };        // 0=off, 1=balanced, 2=aggressive
     CustomOptional<bool> FGDLSSGForceFlipMeteringOff { true };  // Software flip pacing (RSYNC) for Ada multi-frame (prevents presentation freezes and black lines in 3X/4X)
@@ -1089,6 +1086,12 @@ class Config
     bool LoadFromPath(const wchar_t* InPath);
     bool SaveIni();
     bool SaveXeFG();
+
+    // Direct access to the loaded INI, used for the [Plugin.<name>] sections of ASI plugins
+    std::optional<std::string> GetRawValue(const char* section, const char* key);
+    void SetRawValue(const char* section, const char* key, const char* value);
+    void DeleteRawValue(const char* section, const char* key);
+    bool SaveRawValues();
 
     // Restore every persisted setting to the member defaults, discard unknown keys from the
     // current INI, and write a clean configuration. Runtime hooks are not torn down; callers

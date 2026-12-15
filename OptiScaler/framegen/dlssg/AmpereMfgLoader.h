@@ -1,84 +1,47 @@
 #pragma once
 
 #include <cstdint>
-#include <sstream>
+#include <filesystem>
+#include <optional>
 #include <string>
 
 namespace AmpereMfgLoader
 {
 struct Status
 {
-    bool Enabled = false;     // Config says to use it
-    bool ApiSuppressed = false; // Vulkan cannot safely load the SM75/SM86 sidecar
-    bool DllFound = false;    // dlssg_sm86.dll found in OptiScaler/dlssg_sm86/
-    bool IniWritten = false;  // dlssg_sm86.ini generated and written
-    bool DllLoaded = false;   // LoadLibrary succeeded
-    bool Native6XRequested = false;    // Config opted into the sdli1995 0.3.x sidecar
-    bool Native6XRuntimeFound = false; // A hash-pinned 0.3.x binary was found
-    bool Native6XActive = false;       // The sidecar is the runtime being loaded
-    int Native6XMaxFrames = 0;         // Provider ceiling: 5 means native 6X
-    std::string Native6XDetail;
-    std::string ErrorMessage; // Human-readable error if anything failed
+    bool Enabled = false;       // AmpereMfgUnlock is on
+    bool DllLoaded = false;
+    bool ApiSuppressed = false; // Vulkan session: not loaded, native 1X is used
+    int MaxGeneratedFrames = 1; // Limit of the loaded provider, 1..5
+    std::string Version;        // e.g. "0.4.3-bugfix2"
+    std::string ErrorMessage;   // Human-readable error if anything failed
 };
 
 Status LastStatus();
 
-/// Called after DLL initialization, once GPU/environment information is available.
-void TrySetup();
+/// Generated-frame limit of the loaded provider, 1 while nothing is loaded. Lock-free.
+int MaxGeneratedFrames();
 
-/// Writes dlssg_sm86.ini to all target locations (beside DLL, game root, OptiScaler dir).
-void WriteIniFiles();
+/// SM86 0.4.x hooks NVAPI and NGX, so it has to be loaded right before slInit. Runs once.
+void TrySetup(bool vulkan);
 
-/// Formats dlssg_sm86.ini content with Native 0.2.4 specification and strict clamping.
-inline std::string FormatIniContent(int maxFrames, const std::string& kernelImg, int hwBilinear = 0, const std::string& router = "SM86", int logLevel = 1)
+/// True until TrySetup() has run, when the unlock is enabled.
+bool WantsStreamlineInit();
+
+/// The 0.4.x files found in the sidecar folder, whether or not they are loaded.
+struct Install
 {
-    // Native 0.2.4 strictly requires: MaxGeneratedFrames must be 1, 2 or 3
-    if (maxFrames <= 0 || maxFrames > 3)
-        maxFrames = 3;
+    std::filesystem::path Loader;
+    std::filesystem::path Ini;
+    std::filesystem::path Runtime;
+    std::string Version;        // Empty when the build is neither pinned nor listed in the manifest
+    int MaxGeneratedFrames = 3; // From the INI, 1..5
+    bool XeSSEngine = false;    // [FrameGeneration] Engine=XeSS tops out at 4X
+};
+std::optional<Install> FindInstall();
 
-    std::string validKernel = kernelImg;
-    if (validKernel != "PTX" && validKernel != "Cubin")
-        validKernel = "PTX";
-
-    std::string validRouter = router;
-    if (validRouter != "SM75" && validRouter != "SM86")
-        validRouter = "SM86";
-
-    int validHwBilinear = (hwBilinear == 1) ? 1 : 0;
-    int validLogLevel = (logLevel >= 0 && logLevel <= 3) ? logLevel : 1;
-
-    std::ostringstream ss;
-    ss << "; Native 0.2.4. Restart the game after changing this file.\n";
-    ss << "[Compatibility]\n";
-    ss << "Router=" << validRouter << "\n";
-    ss << "KernelImage=" << validKernel << "\n";
-    ss << "HardwareBilinear=" << validHwBilinear << "\n\n";
-    ss << "[FrameGeneration]\n";
-    ss << "MaxGeneratedFrames=" << maxFrames << "\n\n";
-    ss << "[Logging]\n";
-    ss << "Level=" << validLogLevel << "\n";
-
-    return ss.str();
-}
-
-/// Formats the INI consumed by the hash-pinned sdli1995 0.3.x native sidecar.
-inline std::string FormatNativeIniContent(int maxFrames, const std::string& router = "SM86", int logLevel = 1)
-{
-    if (maxFrames != 3 && maxFrames != 5)
-        maxFrames = 3;
-
-    const std::string validRouter = (router == "SM75" || router == "SM86") ? router : "SM86";
-    const int validLogLevel = (logLevel >= 0 && logLevel <= 3) ? logLevel : 1;
-
-    std::ostringstream ss;
-    ss << "; sdli1995 0.3.x native runtime. Restart the game after changing this file.\n";
-    ss << "[General]\nEnabled=1\n\n";
-    ss << "[FrameGeneration]\nOptimized=1\nMaxGeneratedFrames=" << maxFrames << "\n\n";
-    ss << "[Compatibility]\nRouter=" << validRouter << "\n\n";
-    ss << "[Logging]\nLevel=" << validLogLevel << "\nDirectory=dlssg_sm86\\logs\n\n";
-    ss << "[Runtime]\nMode=Bundled\nCacheDirectory=\n";
-    return ss.str();
-}
+/// Changes only [FrameGeneration] MaxGeneratedFrames in the 0.4.x INI; everything else is kept.
+bool SetMaxGeneratedFrames(int frames);
 
 /// Checks if an architecture ID represents Turing (SM75).
 inline bool IsTuringArch(uint32_t archId)
@@ -92,42 +55,4 @@ inline bool IsAmpereArch(uint32_t archId)
     return (archId == 0x00000170) || ((archId & 0xFFF0) == 0x0170);
 }
 
-/// Resolves router string ("SM75" or "SM86") based on architecture ID and GPU name.
-inline std::string ResolveRouter(uint32_t archId, const std::string& gpuName = "")
-{
-    if (IsTuringArch(archId))
-        return "SM75";
-    if (IsAmpereArch(archId))
-        return "SM86";
-
-    // Fallback: name matching
-    if (!gpuName.empty())
-    {
-        if (gpuName.find("RTX 20") != std::string::npos ||
-            gpuName.find("GTX 16") != std::string::npos ||
-            gpuName.find("Turing") != std::string::npos)
-            return "SM75";
-
-        if (gpuName.find("RTX 30") != std::string::npos ||
-            gpuName.find("Ampere") != std::string::npos)
-            return "SM86";
-    }
-
-    return "SM86";
-}
-
-/// Resolves router string ("SM75" or "SM86") for current hardware.
-std::string ResolveRouter();
-
-/// Generates dlssg_sm86.ini content from OptiScaler config values.
-std::string GenerateIniContent();
-
-/// Resolves optimal kernel image format for current hardware/environment when Auto is requested.
-std::string ResolveAutoKernelImage();
-
-inline std::string ResolveAutoKernelImage(uint32_t archId, const std::string& name, bool onLinux)
-{
-    // PTX uses driver JIT compilation and guarantees exact SM matching and stability across all Ampere/Turing models
-    return "PTX";
-}
 } // namespace AmpereMfgLoader
