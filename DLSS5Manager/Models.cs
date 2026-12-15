@@ -32,6 +32,11 @@ public sealed class ManagerSettings
     public string? SelectedCoreId { get; set; }
     public string? SelectedDlssNrId { get; set; }
     public string GitHubApiUrl { get; set; } = "https://api.github.com/repos/Ainierheokami/OptiScaler-dlssnr-mfg/releases?per_page=20";
+
+    // 联网设置，取值与校验见 NetworkConfig
+    public string ProxyMode { get; set; } = NetworkConfig.SystemProxy;
+    public string ProxyUrl { get; set; } = string.Empty;
+    public string GitHubMirror { get; set; } = string.Empty;
 }
 
 public sealed class GameProfile
@@ -153,10 +158,12 @@ public sealed class ReleaseUpdateInfo
     public string? CoreAssetName { get; init; }
     public string? CoreDownloadUrl { get; init; }
     public long CoreAssetSize { get; init; }
+    public string? CoreAssetSha256 { get; init; }
     public string? RemoteCoreVersion { get; init; }
     public string? ManagerAssetName { get; init; }
     public string? ManagerDownloadUrl { get; init; }
     public long ManagerAssetSize { get; init; }
+    public string? ManagerAssetSha256 { get; init; }
     public string? RemoteManagerVersion { get; init; }
     public bool HasManagerUpdate { get; init; }
 }

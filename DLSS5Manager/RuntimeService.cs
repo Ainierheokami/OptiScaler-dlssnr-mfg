@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -63,16 +62,6 @@ public sealed partial class RuntimeService
     private const string StandaloneProxy = "version.dll";
     private const string StandaloneBackend = "dlssg_sm86/backend/sm86_backend.dll";
     private const long MaxFileBytes = 512L * 1024 * 1024;
-    private const int MaxRedirects = 5;
-
-    // 下载与每一跳重定向都只允许落在这些主机上
-    private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "github.com",
-        "raw.githubusercontent.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com"
-    };
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -92,16 +81,8 @@ public sealed partial class RuntimeService
         Catalog = catalog ?? LoadEmbeddedCatalog();
         ValidateCatalog(Catalog);
         _stallTimeout = stallTimeout ?? TimeSpan.FromSeconds(60);
-        // 重定向由 OpenTrustedAsync 逐跳校验，不能交给处理器自动跟随
-        _http = new HttpClient(handler ?? new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            ConnectTimeout = TimeSpan.FromSeconds(20)
-        })
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("DLSS5Manager");
+        // 重定向由 NetworkService 逐跳校验，不能交给处理器自动跟随
+        _http = NetworkService.CreateClient(handler ?? NetworkService.CreateHandler(false), Timeout.InfiniteTimeSpan);
     }
 
     public IReadOnlyList<RuntimeItem> Catalog { get; }
@@ -136,7 +117,7 @@ public sealed partial class RuntimeService
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in item.Sources)
             {
-                if (!Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) || !IsTrusted(uri))
+                if (!Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) || !NetworkService.IsTrusted(uri))
                     throw new InvalidOperationException($"运行库清单包含不受信任的地址：{source.Url}");
                 if (source.Bytes is <= 0 or > MaxFileBytes || !Sha256Text().IsMatch(source.Sha256))
                     throw new InvalidOperationException($"运行库清单的大小或哈希无效：{source.Url}");
@@ -150,10 +131,6 @@ public sealed partial class RuntimeService
             }
         }
     }
-
-    private static bool IsTrusted(Uri uri) =>
-        uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
-        TrustedHosts.Contains(uri.Host);
 
     private static bool IsSafeRelativePath(string path) =>
         !string.IsNullOrWhiteSpace(path) && !path.Contains('\\') && !path.Contains(':') &&
@@ -391,74 +368,26 @@ public sealed partial class RuntimeService
         IProgress<RuntimeProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        stall.CancelAfter(_stallTimeout);
-        try
+        var finishedBefore = item.Sources.TakeWhile(x => x != source).Sum(x => x.Bytes);
+        var stage = $"正在下载 {source.FileName}";
+        var lastPercent = -1;
+        await NetworkService.DownloadAsync(_http, new DownloadRequest(source.FileName, source.Url, path, source.Bytes, source.Sha256)
         {
-            using var response = await OpenTrustedAsync(new Uri(source.Url), stall.Token);
-            if (response.Content.Headers.ContentLength is { } length && length != source.Bytes)
-                throw new InvalidDataException($"{source.FileName} 的远端大小与清单不符，已停止下载。");
-
-            await using var input = await response.Content.ReadAsStreamAsync(stall.Token);
-            await using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true);
-            var finishedBefore = item.Sources.TakeWhile(x => x != source).Sum(x => x.Bytes);
-            var buffer = new byte[1 << 17];
-            long total = 0;
-            var lastPercent = -1;
-            int read;
-            while ((read = await input.ReadAsync(buffer, stall.Token)) > 0)
+            StallTimeout = _stallTimeout,
+            OnNotice = _ =>
             {
-                stall.CancelAfter(_stallTimeout);
-                total += read;
-                if (total > source.Bytes)
-                    throw new InvalidDataException($"{source.FileName} 超过清单大小，已停止下载。");
-                await output.WriteAsync(buffer.AsMemory(0, read), stall.Token);
-
-                var percent = (int)((finishedBefore + total) * 100 / item.DownloadBytes);
-                if (percent != lastPercent)
-                {
-                    lastPercent = percent;
-                    progress?.Report(new RuntimeProgress(item.Group, item.Version, $"正在下载 {source.FileName}", percent));
-                }
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException($"下载 {source.FileName} 时连接长时间没有数据，请重试或改用本地导入。");
-        }
-    }
-
-    private async Task<HttpResponseMessage> OpenTrustedAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        for (var hop = 0; hop <= MaxRedirects; hop++)
-        {
-            if (!IsTrusted(uri))
-                throw new InvalidDataException($"下载被重定向到不受信任的地址：{uri.Host}");
-
-            var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
-                HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
+                stage = $"加速不可用，正在直连下载 {source.FileName}";
+                lastPercent = -1;
+            },
+            OnReceived = (received, _) =>
             {
-                try
-                {
-                    return response.EnsureSuccessStatusCode();
-                }
-                catch
-                {
-                    response.Dispose();
-                    throw;
-                }
+                var percent = (int)((finishedBefore + received) * 100 / item.DownloadBytes);
+                if (percent == lastPercent)
+                    return;
+                lastPercent = percent;
+                progress?.Report(new RuntimeProgress(item.Group, item.Version, stage, percent));
             }
-
-            using (response)
-            {
-                var location = response.Headers.Location
-                    ?? throw new InvalidDataException("下载服务器返回了无效的重定向。");
-                uri = new Uri(uri, location);
-            }
-        }
-
-        throw new InvalidDataException("下载重定向次数过多。");
+        }, cancellationToken);
     }
 
     // ---------------------------------------------------------------- 游戏目录检测与部署计划

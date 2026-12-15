@@ -380,6 +380,8 @@ public static class LibraryService
         var zipPath = await PackageService.DownloadAssetToDownloadsAsync(
             release.ManagerAssetName ?? "DLSS5Manager-latest.zip",
             release.ManagerDownloadUrl,
+            release.ManagerAssetSize,
+            release.ManagerAssetSha256,
             progress,
             cancellationToken);
 

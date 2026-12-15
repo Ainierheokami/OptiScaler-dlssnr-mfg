@@ -69,7 +69,7 @@ function act(type, group) {
     <div v-show="open" id="runtime-list" class="runtime-list">
       <p class="note">
         <el-icon><InfoFilled /></el-icon>
-        <span>从 GitHub 上的原提供方下载，按内置清单核对大小和 SHA-256。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
+        <span>从 GitHub 上的原提供方下载（可在右上角的网络设置中开启加速），按内置清单核对大小和 SHA-256。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
       </p>
 
       <template v-for="section in [coreGroups, standaloneGroups]" :key="section === coreGroups ? 'core' : 'standalone'">

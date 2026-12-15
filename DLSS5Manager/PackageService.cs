@@ -9,7 +9,10 @@ namespace DLSS5Manager;
 
 public static class PackageService
 {
-    public static readonly HttpClient Http = CreateHttpClient();
+    // 接口请求不走下载加速：安装包的 SHA-256 来自这里，必须直接取自 GitHub
+    private static readonly HttpClient ApiHttp = CreateApiClient();
+    private static readonly HttpClient FileHttp =
+        NetworkService.CreateClient(NetworkService.CreateHandler(false), Timeout.InfiniteTimeSpan);
 
     public static Task<PackageInfo> LoadFromPathAsync(string path)
     {
@@ -43,6 +46,8 @@ public static class PackageService
         var zipPath = await DownloadAssetToDownloadsAsync(
             release.CoreAssetName ?? "OptiScaler-latest.zip",
             release.CoreDownloadUrl,
+            release.CoreAssetSize,
+            release.CoreAssetSha256,
             progress,
             cancellationToken);
 
@@ -80,7 +85,7 @@ public static class PackageService
         }
     }
 
-    private static Uri NormalizeReleasesQueryUri(Uri apiUri)
+    internal static Uri NormalizeReleasesQueryUri(Uri apiUri)
     {
         var path = apiUri.AbsolutePath.TrimEnd('/');
         if (path.EndsWith("/releases/latest", StringComparison.OrdinalIgnoreCase))
@@ -104,7 +109,7 @@ public static class PackageService
 
     private static async Task<JsonDocument> FetchJsonDocumentAsync(Uri uri, CancellationToken cancellationToken)
     {
-        using var response = await Http.GetAsync(uri, cancellationToken);
+        using var response = await ApiHttp.GetAsync(uri, cancellationToken);
         response.EnsureSuccessStatusCode();
         await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         return await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
@@ -143,12 +148,14 @@ public static class PackageService
         string? coreAssetName = null;
         string? coreUrl = null;
         long coreSize = 0;
+        string? coreSha256 = null;
 
         JsonElement? managerRelease = null;
         string? managerTagName = null;
         string? managerAssetName = null;
         string? managerUrl = null;
         long managerSize = 0;
+        string? managerSha256 = null;
         string? managerBody = null;
 
         foreach (var rel in releases)
@@ -159,13 +166,16 @@ public static class PackageService
             string? relCoreName = null;
             string? relCoreUrl = null;
             long relCoreSize = 0;
+            string? relCoreSha256 = null;
             string? relFallbackName = null;
             string? relFallbackUrl = null;
             long relFallbackSize = 0;
+            string? relFallbackSha256 = null;
 
             string? relManagerName = null;
             string? relManagerUrl = null;
             long relManagerSize = 0;
+            string? relManagerSha256 = null;
 
             if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
@@ -183,9 +193,13 @@ public static class PackageService
 
                     if (name.StartsWith("OptiScaler-core-", StringComparison.OrdinalIgnoreCase))
                     {
-                        relCoreName ??= name;
-                        relCoreUrl ??= url;
-                        if (relCoreSize == 0) relCoreSize = size;
+                        if (relCoreUrl is null)
+                        {
+                            relCoreName = name;
+                            relCoreUrl = url;
+                            relCoreSize = size;
+                            relCoreSha256 = ReadSha256(asset);
+                        }
                     }
                     else if (name.StartsWith("DLSS5Manager-", StringComparison.OrdinalIgnoreCase))
                     {
@@ -196,6 +210,7 @@ public static class PackageService
                             relManagerName = name;
                             relManagerUrl = url;
                             relManagerSize = size;
+                            relManagerSha256 = ReadSha256(asset);
                         }
                     }
                     else if (relFallbackUrl is null &&
@@ -206,6 +221,7 @@ public static class PackageService
                         relFallbackName = name;
                         relFallbackUrl = url;
                         relFallbackSize = size;
+                        relFallbackSha256 = ReadSha256(asset);
                     }
                 }
             }
@@ -215,6 +231,7 @@ public static class PackageService
                 relCoreName = relFallbackName;
                 relCoreUrl = relFallbackUrl;
                 relCoreSize = relFallbackSize;
+                relCoreSha256 = relFallbackSha256;
             }
 
             if (coreRelease is null && !string.IsNullOrWhiteSpace(relCoreUrl))
@@ -224,6 +241,7 @@ public static class PackageService
                 coreAssetName = relCoreName;
                 coreUrl = relCoreUrl;
                 coreSize = relCoreSize;
+                coreSha256 = relCoreSha256;
             }
 
             if (managerRelease is null && !string.IsNullOrWhiteSpace(relManagerUrl))
@@ -233,6 +251,7 @@ public static class PackageService
                 managerAssetName = relManagerName;
                 managerUrl = relManagerUrl;
                 managerSize = relManagerSize;
+                managerSha256 = relManagerSha256;
                 managerBody = body;
             }
 
@@ -269,10 +288,12 @@ public static class PackageService
             CoreAssetName = coreAssetName,
             CoreDownloadUrl = coreUrl,
             CoreAssetSize = coreSize,
+            CoreAssetSha256 = coreSha256,
             RemoteCoreVersion = remoteCoreVersion,
             ManagerAssetName = managerAssetName,
             ManagerDownloadUrl = managerUrl,
             ManagerAssetSize = managerSize,
+            ManagerAssetSha256 = managerSha256,
             RemoteManagerVersion = remoteManagerVersion,
             HasManagerUpdate = hasManagerUpdate
         };
@@ -281,6 +302,8 @@ public static class PackageService
     public static async Task<string> DownloadAssetToDownloadsAsync(
         string fileName,
         string downloadUrl,
+        long size,
+        string? sha256,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -290,32 +313,34 @@ public static class PackageService
         Directory.CreateDirectory(downloadDirectory);
         var zipPath = Path.Combine(downloadDirectory, SanitizeFileName(fileName));
 
+        var partialPath = zipPath + ".part";
+
         progress?.Report($"正在下载 {fileName}...");
-        using (var downloadResponse = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+        var lastStep = -1;
+        try
         {
-            downloadResponse.EnsureSuccessStatusCode();
-            var totalBytes = downloadResponse.Content.Headers.ContentLength ?? 0;
-            await using var input = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken);
-            await using var output = File.Create(zipPath);
-
-            var buffer = new byte[81920];
-            long receivedBytes = 0;
-            var lastStep = -1;
-            int count;
-            while ((count = await input.ReadAsync(buffer, cancellationToken)) > 0)
+            await NetworkService.DownloadAsync(FileHttp, new DownloadRequest(fileName, downloadUrl, partialPath, size, sha256)
             {
-                await output.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-                receivedBytes += count;
-                if (totalBytes <= 0)
-                    continue;
-
-                var step = (int)(receivedBytes * 10 / totalBytes);
-                if (step == lastStep)
-                    continue;
-                lastStep = step;
-                progress?.Report(
-                    $"下载进度 {step * 10}%（{receivedBytes / 1048576.0:F1} / {totalBytes / 1048576.0:F1} MB）");
-            }
+                OnNotice = message =>
+                {
+                    lastStep = -1;
+                    progress?.Report(message);
+                },
+                OnReceived = (received, total) =>
+                {
+                    var step = total > 0 ? (int)(received * 10 / total) : -1;
+                    if (step == lastStep)
+                        return;
+                    lastStep = step;
+                    progress?.Report(
+                        $"下载进度 {step * 10}%（{received / 1048576.0:F1} / {total / 1048576.0:F1} MB）");
+                }
+            }, cancellationToken);
+            File.Move(partialPath, zipPath, true);
+        }
+        finally
+        {
+            File.Delete(partialPath);
         }
 
         return zipPath;
@@ -593,12 +618,24 @@ public static class PackageService
         return root;
     }
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateApiClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("DLSS5Manager", ManagerVersionInfo.Current));
+        var client = NetworkService.CreateClient(NetworkService.CreateHandler(true), TimeSpan.FromSeconds(30));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
+    }
+
+    /// <summary>GitHub 以 "sha256:…" 给出资产摘要；较早上传的资产没有。</summary>
+    private static string? ReadSha256(JsonElement asset)
+    {
+        const string prefix = "sha256:";
+        var digest = asset.TryGetProperty("digest", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+        return digest is not null && digest.Length == prefix.Length + 64 &&
+            digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? digest[prefix.Length..]
+            : null;
     }
 
     private static string SanitizeFileName(string name)

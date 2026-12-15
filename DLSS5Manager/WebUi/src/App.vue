@@ -2,6 +2,7 @@
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import appIcon from './assets/app-icon.svg'
+import NetworkSettings from './NetworkSettings.vue'
 import RuntimeLibrary from './RuntimeLibrary.vue'
 import {
   Box,
@@ -55,6 +56,7 @@ const emptyState = () => ({
   activeDlssNr: null,
   scannedDlssNrs: [],
   runtimes: [],
+  network: { proxyMode: 'system', proxyUrl: '', mirror: '', mirrorPresets: [] },
   latestRelease: null,
   guidance: '先选择一个 OptiScaler Core 包，再添加游戏。',
   diagnostics: { lastPath: null, lastGame: null },
@@ -77,6 +79,9 @@ const emptyState = () => ({
 const state = reactive(emptyState())
 const proxyDialogVisible = ref(false)
 const updateDialogVisible = ref(false)
+const networkDialogVisible = ref(false)
+const networkTesting = ref(false)
+const networkResults = ref([])
 const proxyDraft = ref('dxgi.dll')
 const bridgeAvailable = ref(false)
 const gameQuery = ref('')
@@ -290,6 +295,12 @@ async function openUpdateDialog() {
   }
 }
 
+function testNetwork(draft) {
+  networkResults.value = []
+  networkTesting.value = bridgeAvailable.value
+  send('testNetwork', draft)
+}
+
 async function confirmSelfUpdate() {
   if (!state.latestRelease?.hasManagerDownload) return
   try {
@@ -332,6 +343,11 @@ function applyMessage(event) {
     Object.assign(state, message.state)
   } else if (message.type === 'runtimeProgress') {
     runtimeProgress.value = message.progress
+  } else if (message.type === 'networkTest') {
+    networkTesting.value = false
+    networkResults.value = message.results
+  } else if (message.type === 'networkSaved') {
+    networkDialogVisible.value = false
   } else if (message.type === 'runtimePlan') {
     confirmRuntimePlan(message.plan)
   } else if (message.type === 'toast') {
@@ -485,6 +501,9 @@ onUnmounted(() => {
           <span v-else class="chip is-muted"><span class="dot"></span>未载入 Core</span>
         </div>
         <div class="window-actions">
+          <button class="window-action" type="button" aria-label="网络设置" title="网络设置（代理与下载加速）" @pointerdown.stop @dblclick.stop @click.stop="networkDialogVisible = true">
+            <el-icon><Setting /></el-icon>
+          </button>
           <button class="window-action" type="button" aria-label="最小化" title="最小化" @pointerdown.stop @dblclick.stop @click.stop="windowAction('minimize')">
             <el-icon><Minus /></el-icon>
           </button>
@@ -913,6 +932,7 @@ onUnmounted(() => {
           <p v-else class="dialog-copy">点击下方“立即检查”向 GitHub 查询最新构建与发布包。</p>
         </div>
         <template #footer>
+          <el-button class="dialog-aside" text :icon="Setting" @click="networkDialogVisible = true">网络设置</el-button>
           <el-button :loading="isRunning('checkUpdates')" :disabled="state.busy" @click="run('checkUpdates')">刷新版本</el-button>
           <el-button
             v-if="state.latestRelease?.hasCoreDownload"
@@ -929,6 +949,16 @@ onUnmounted(() => {
           >{{ state.latestRelease.hasManagerUpdate ? '升级 DLSS5Manager 并重启' : '覆盖重装当前 Release 管理器' }}</el-button>
         </template>
       </el-dialog>
+
+      <NetworkSettings
+        v-model="networkDialogVisible"
+        :network="state.network"
+        :testing="networkTesting"
+        :results="networkResults"
+        @save="draft => send('saveNetwork', draft)"
+        @test="testNetwork"
+        @reset="networkResults = []"
+      />
     </div>
   </el-config-provider>
 </template>

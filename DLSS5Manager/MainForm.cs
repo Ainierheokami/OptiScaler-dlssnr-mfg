@@ -69,6 +69,7 @@ public sealed class MainForm : Form
     public MainForm()
     {
         _settings = _store.Load();
+        NetworkService.Current = NetworkConfig.FromSettings(_settings);
         _runtimes = new RuntimeService(_store);
         _runtimes.CleanStaging();
         BuildUi();
@@ -349,6 +350,12 @@ public sealed class MainForm : Form
                     break;
                 case "runtimeCancel":
                     _runtimeOperation?.Cancel();
+                    break;
+                case "saveNetwork":
+                    SaveNetwork(ReadNetworkConfig(root));
+                    break;
+                case "testNetwork":
+                    await TestNetworkAsync(root);
                     break;
                 case "setProxy":
                     SetProxy(ReadString(root, "gameId"), ReadString(root, "proxyName"));
@@ -1251,6 +1258,42 @@ public sealed class MainForm : Form
         PostToast("success", "已移除游戏记录");
     }
 
+    private static NetworkConfig ReadNetworkConfig(JsonElement root) => NetworkConfig.Create(
+        ReadString(root, "proxyMode"), ReadString(root, "proxyUrl"), ReadString(root, "mirror"));
+
+    private void SaveNetwork(NetworkConfig config)
+    {
+        _settings.ProxyMode = config.ProxyMode;
+        _settings.ProxyUrl = config.ProxyUrl;
+        _settings.GitHubMirror = config.Mirror;
+        NetworkService.Current = config;
+        if (!SaveSettings())
+            return;
+
+        PushState();
+        PostMessage(new { type = "networkSaved" });
+        PostToast("success", "网络设置已保存。");
+    }
+
+    private async Task TestNetworkAsync(JsonElement root)
+    {
+        IReadOnlyList<NetworkCheck> results = [];
+        try
+        {
+            var config = ReadNetworkConfig(root);
+            // 取最小的 Release 文件，与管理器和 Core 的更新走同一条下载路径
+            var sample = _runtimes.Catalog.SelectMany(x => x.Sources)
+                .Where(x => x.Url.StartsWith("https://github.com/", StringComparison.Ordinal))
+                .MinBy(x => x.Bytes)!;
+            var api = PackageService.NormalizeReleasesQueryUri(new Uri(_settings.GitHubApiUrl)).AbsoluteUri;
+            results = await NetworkService.TestAsync(config, api, sample.Url, sample.Bytes);
+        }
+        finally
+        {
+            PostMessage(new { type = "networkTest", results });
+        }
+    }
+
     private void SetProxy(string? gameId, string? proxyName)
     {
         var profile = FindProfile(gameId);
@@ -1697,6 +1740,13 @@ public sealed class MainForm : Form
                 lastPath = _lastDiagnosticsPath,
                 lastGame = _lastDiagnosticsGame
             },
+            network = new
+            {
+                proxyMode = _settings.ProxyMode,
+                proxyUrl = _settings.ProxyUrl,
+                mirror = _settings.GitHubMirror,
+                mirrorPresets = NetworkService.MirrorPresets
+            },
             runtimes = BuildRuntimeView(profile),
             logs = _logs.ToArray(),
             can = new
@@ -1823,8 +1873,11 @@ public sealed class MainForm : Form
 
     private void ReportError(string title, Exception ex)
     {
-        AppendLog($"{title}：{ex.Message}");
-        PostToast("error", $"{title}：{ex.Message}");
+        var message = NetworkService.IsNetworkError(ex)
+            ? $"{NetworkService.Describe(ex)}。可点击右上角的齿轮设置代理或下载加速。"
+            : ex.Message;
+        AppendLog($"{title}：{message}");
+        PostToast("error", $"{title}：{message}");
     }
 
     private bool CanPost => _webReady && !IsDisposed && _webView.CoreWebView2 is not null;
