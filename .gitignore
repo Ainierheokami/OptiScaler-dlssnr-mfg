@@ -419,11 +419,24 @@ FodyWeavers.xsd
 *.dll
 
 !external/directx_agility_sdk/lib/D3D12Core.dll
-!external/dlss/*.dll
-!external/streamline_bin/*.dll
-!OptiScaler/dlssg_sm86/*.dll
+# 本地运行库和着色器编译工具的获取方式见 docs/EXTERNAL-STEAM-PACKAGE.md
+/external/dlss/
+/external/streamline_bin/
+/OptiScaler/dlssg_sm86/*.dll
+/OptiScaler/shaders/shader_tools/*.exe
+/OptiScaler/shaders/shader_tools/*.dll
 
-
+# 本地凭据、签名私钥和诊断转储
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key
+*.dmp
+*.mdmp
+*.hdmp
+*.bundle
 
 # Fortran module files
 *.mod

@@ -82,7 +82,9 @@ function Invoke-ReleaseBuild {
             throw "Build project was not found: $project"
         }
         Write-Host ("Building {0} ..." -f $project) -ForegroundColor Cyan
-        $buildOutput = & $msbuild $project /p:Configuration=Release /p:Platform=x64 /v:minimal /m 2>&1
+        # Core 发布只构建原生项目，保留解决方案的 SolutionDir。
+        $target = if ($project.EndsWith('.sln')) { '/t:OptiScaler' } else { '/t:Build' }
+        $buildOutput = & $msbuild $project $target /p:Configuration=Release /p:Platform=x64 /v:minimal /m 2>&1
         $buildExitCode = $LASTEXITCODE
         $buildOutput | ForEach-Object { Write-Host $_ }
         if ($buildExitCode -ne 0) {
@@ -140,7 +142,7 @@ function Write-CoreManifest {
         }
     }
     if ($IncludeCoreModules) {
-        $manifest.artifacts += @('OptiScaler\D3D12_OptiScaler\D3D12Core.dll', 'OptiScaler\dlssg_sm86\dlssg_sm86.dll')
+        $manifest.artifacts += 'OptiScaler\D3D12_OptiScaler\D3D12Core.dll'
     }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Stage 'package.json') -Encoding UTF8
 }
@@ -171,6 +173,9 @@ function New-CorePackage {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
     $rootFiles = @(
+        'LICENSE',
+        'NOTICE.md',
+        'THIRD_PARTY_NOTICES.md',
         'setup_windows.bat',
         'Remove_OptiScaler.bat',
         'Collect-OptiScalerDiagnostics.bat',
@@ -219,7 +224,6 @@ function New-CorePackage {
     if ($IncludeCoreModules) {
         $moduleFiles = @(
             'OptiScaler\D3D12_OptiScaler\D3D12Core.dll',
-            'OptiScaler\dlssg_sm86\dlssg_sm86.dll',
             'OptiScaler\dlssg_sm86\dlssg_sm86.ini',
             'OptiScaler\dlssg_sm86\THIRD_PARTY_NOTICES.txt'
         )
@@ -232,8 +236,7 @@ function New-CorePackage {
 
     # The core package must never absorb a Steam/runtime payload through a stale staging folder.
     $forbidden = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object {
-        $_.Name -match '^(nvngx_dlss|nvngx_dlssd|nvngx_dlssg|sl\..+)\.dll$' -or
-        $_.Name -match '^(amd_|libxess)'
+        $_.Name -match '^(nvngx_|sl\.|dlssg_sm86\.|amd_|libxess|libxell).*\.dll$'
     })
     if ($forbidden.Count -gt 0) {
         throw "Core package contains external runtime files: $($forbidden.FullName -join ', ')"

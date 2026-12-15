@@ -89,6 +89,9 @@ Copy-Item -LiteralPath $webPublishRoot -Destination (Join-Path $stage 'web') -Re
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.ps1') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\Install-DLSS5Manager.bat') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'DLSS5Manager\README.md') -Destination (Join-Path $stage 'README.md')
+foreach ($notice in @('LICENSE', 'NOTICE.md', 'THIRD_PARTY_NOTICES.md')) {
+    Copy-Item -LiteralPath (Join-Path $root $notice) -Destination $stage
+}
 
 $packageMode = 'independent-core'
 if ($IncludeOfflinePackage) { $packageMode = 'offline-core' }
@@ -118,6 +121,11 @@ if ($IncludeOfflinePackage) {
         throw "Offline Core package does not contain OptiScaler.dll: $packageSource"
     }
 }
+
+$externalRuntime = Get-ChildItem -LiteralPath $stage -Recurse -File -Force |
+    Where-Object { $_.Name -match '^(nvngx_|sl\.|dlssg_sm86\.|amd_|libxess|libxell).*\.dll$' } |
+    Select-Object -First 1
+if ($externalRuntime) { throw "External runtime in Manager package: $($externalRuntime.Name)" }
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage 'DLSS5Manager.exe')).Hash
 ('DLSS5Manager.exe SHA256: ' + $hash) | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding UTF8
