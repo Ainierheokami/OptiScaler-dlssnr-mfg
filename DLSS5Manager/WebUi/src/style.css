@@ -223,6 +223,28 @@ ol { list-style: none; }
 .batch-list .el-checkbox__label { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .batch-list small { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
 .batch-total { float: left; color: var(--text-2); font-size: 12.5px; line-height: 32px; }
+.badge.is-accent { margin-left: 7px; color: var(--accent-strong); background: var(--accent-soft); }
+.setup-list { display: flex; flex-direction: column; max-height: min(460px, 54vh); margin-bottom: 14px; overflow-y: auto; border-top: 1px solid var(--line); }
+.setup-list, .release-notes { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.setup-list .el-checkbox-group { display: flex; flex-direction: column; }
+.setup-row, .setup-row.el-checkbox { display: flex; align-items: center; gap: 10px; height: auto; min-height: 50px; margin: 0; padding: 7px 4px 7px 0; border-bottom: 1px solid var(--line); white-space: normal; }
+.setup-row.is-core { padding-left: 24px; }
+.setup-row .el-checkbox__label { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 0; }
+.setup-copy { flex: 1; min-width: 0; }
+.setup-copy strong { display: flex; align-items: center; color: var(--text); font-size: 13px; font-weight: 600; }
+.setup-copy strong .badge { margin-left: 7px; }
+.setup-copy small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
+.setup-state { flex: 0 0 auto; color: var(--text-2); font-family: var(--mono); font-size: 11.5px; }
+.el-dialog .note { margin: 0 0 8px; }
+.risk { margin-bottom: 8px; }
+.risk .note { margin-bottom: 2px; }
+.setup-progress { display: flex; align-items: center; gap: 8px; color: var(--warn); font-size: 12.5px; }
+.batch-title { margin: 0 0 8px; font-size: 13px; }
+.batch-modes { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
+.batch-modes .el-radio { height: 30px; margin: 0; }
+.batch-modes small { margin-left: 8px; color: var(--text-3); font-size: 12px; }
+.release-title { margin: 6px 0 0; font-size: 13px; }
+.backup-bar.is-warn { margin-top: 12px; }
 .runtime-section { padding: 12px 0 6px; border-top: 1px solid var(--line-strong); }
 .runtime-section h4 { margin: 0; color: var(--text-2); font-size: 12px; font-weight: 650; }
 .runtime-section p { color: var(--text-3); font-size: 12px; }
@@ -231,6 +253,7 @@ ol { list-style: none; }
 .runtime-name strong, .runtime-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runtime-name strong { font-size: 12.5px; font-weight: 600; }
 .runtime-name small { color: var(--text-3); font-size: 11.5px; }
+.runtime-name small em { color: var(--warn); font-style: normal; }
 .runtime-name small.is-warn { color: var(--warn); }
 .runtime-row .chip { justify-self: start; height: 22px; padding: 0 9px; font-size: 11.5px; }
 .runtime-row .button-row { flex-wrap: nowrap; justify-content: flex-end; gap: 4px; }

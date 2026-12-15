@@ -103,10 +103,11 @@ public static class InstallerService
         DlssNrEntry? dlssNr = null,
         IProgress<string>? progress = null,
         Func<ProxyConflict, ProxyConflictAction>? conflictResolver = null,
+        IReadOnlyList<RuntimeDeployPlan>? runtimes = null,
         CancellationToken cancellationToken = default)
     {
         return Task.Run(
-            () => Install(package, profile, store, dlssNr, progress, conflictResolver, cancellationToken),
+            () => Install(package, profile, store, dlssNr, progress, conflictResolver, runtimes ?? [], cancellationToken),
             cancellationToken);
     }
 
@@ -189,6 +190,7 @@ public static class InstallerService
         DlssNrEntry? dlssNr,
         IProgress<string>? progress,
         Func<ProxyConflict, ProxyConflictAction>? conflictResolver,
+        IReadOnlyList<RuntimeDeployPlan> runtimes,
         CancellationToken cancellationToken)
     {
         ValidateProfile(profile);
@@ -244,6 +246,21 @@ public static class InstallerService
         if (dlssNr is not null && File.Exists(dlssNr.StoredPath))
             deploymentFiles["nvngx_dlssnr.dll"] = dlssNr.StoredPath;
 
+        // 运行库与 Core 同一次写入：要么全部成功，要么全部回滚，恢复备份也一次撤销
+        var expectedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (dlssNr is not null)
+            expectedHashes["nvngx_dlssnr.dll"] = dlssNr.Sha256;
+        foreach (var plan in runtimes)
+        {
+            if (plan.BlockReason is not null)
+                throw new InvalidOperationException($"{plan.Item.Name}：{plan.BlockReason}");
+            foreach (var (relative, source) in plan.Files)
+            {
+                deploymentFiles[relative] = source;
+                expectedHashes[relative] = plan.ExpectedHashes[relative];
+            }
+        }
+
         var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { proxyName };
         foreach (var relative in deploymentFiles.Keys)
             touched.Add(relative);
@@ -252,7 +269,9 @@ public static class InstallerService
 
         var staleProxyNames = managedProxyNames
             .Where(name => !name.Equals(proxyName, StringComparison.OrdinalIgnoreCase))
+            .Concat(runtimes.SelectMany(x => x.Remove))
             .ToList();
+        touched.UnionWith(staleProxyNames);
 
         return ExecuteAtomicDeploy(
             gameDirectory,
@@ -266,9 +285,7 @@ public static class InstallerService
             staleProxyNames,
             progress,
             cancellationToken,
-            dlssNr is null
-                ? null
-                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["nvngx_dlssnr.dll"] = dlssNr.Sha256 });
+            expectedHashes);
     }
 
     private static InstallationResult ExecuteAtomicDeploy(

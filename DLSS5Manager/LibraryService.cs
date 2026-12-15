@@ -387,8 +387,7 @@ public static class LibraryService
 
         progress?.Report("正在解压管理器更新包...");
         var stageRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DLSS5Manager", "self-update", Guid.NewGuid().ToString("N"));
+            PackageService.DataDirectory, "self-update", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stageRoot);
         ZipFile.ExtractToDirectory(zipPath, stageRoot, true);
 

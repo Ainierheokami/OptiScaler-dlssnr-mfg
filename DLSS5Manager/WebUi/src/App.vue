@@ -3,7 +3,9 @@ import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } f
 import { ElMessage, ElMessageBox } from 'element-plus'
 import appIcon from './assets/app-icon.svg'
 import NetworkSettings from './NetworkSettings.vue'
+import BatchUpdate from './BatchUpdate.vue'
 import RuntimeLibrary from './RuntimeLibrary.vue'
+import SetupDialog from './SetupDialog.vue'
 import {
   Box,
   CircleCheckFilled,
@@ -41,7 +43,9 @@ const proxyOptions = [
 ]
 
 const emptyState = () => ({
-  managerVersion: '1.2.2',
+  managerVersion: '1.2.3',
+  elevated: false,
+  gpu: null,
   busy: false,
   maximized: false,
   localWorkspaceCoreRoot: null,
@@ -56,14 +60,16 @@ const emptyState = () => ({
   activeDlssNr: null,
   scannedDlssNrs: [],
   runtimes: [],
+  runtimeCatalog: { revision: 0, unlisted: [] },
   network: { proxyMode: 'system', proxyUrl: '', mirror: '', mirrorPresets: [] },
   latestRelease: null,
-  guidance: '先选择一个 OptiScaler Core 包，再添加游戏。',
+  guidance: '先从左侧添加一个游戏。',
   diagnostics: { lastPath: null, lastGame: null },
   logs: [],
   can: {
     installCurrent: false,
     installAll: false,
+    setup: false,
     deployDlssNr: false,
     deployRuntime: false,
     restore: false,
@@ -88,6 +94,9 @@ const gameQuery = ref('')
 const pendingAction = ref('')
 const runtimeProgress = ref(null)
 const runtimeDownloads = ref([])
+const setupDialogVisible = ref(false)
+const batchDialogVisible = ref(false)
+const setupText = ref(null)
 const logView = ref(null)
 const logOpen = ref(false)
 const diagnosticsOptions = reactive({ eventHours: 24, includeDumps: true, configureLocalDumps: false })
@@ -149,17 +158,28 @@ const logsText = computed(() => state.logs.join('\n'))
 const lastLogLine = computed(() => state.logs.length ? state.logs[state.logs.length - 1] : '')
 const selectedRelation = computed(() => versionRelation(selectedGame.value))
 const outdatedGameCount = computed(() => state.games.filter(game => versionRelation(game) === 'older').length)
+// 日志里的提交号、版本字段是给程序读的，不必显示
+const releaseNotes = computed(() => {
+  const release = state.latestRelease
+  if (!release) return []
+  const clean = text => (text || '').split(/\r?\n/)
+    .filter(line => !/^- (ManagerVersion|CoreVersion|Commit):/.test(line))
+    .join('\n').replace(/\*\*/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/`/g, '').trim()
+  return [
+    { title: `管理器 v${release.remoteManagerVersion}`, text: clean(release.managerReleaseNotes) },
+    { title: `Core ${release.remoteCoreVersion}`, text: clean(release.coreReleaseNotes) }
+  ].filter(item => item.text)
+})
 const proxyPending = computed(() => {
   const game = selectedGame.value
   return Boolean(game?.managedProxyName && game.proxyName && game.managedProxyName.toLowerCase() !== game.proxyName.toLowerCase())
 })
 const installLabel = computed(() => {
   const relation = selectedRelation.value
-  if (!state.package || !selectedGame.value) return '安装 / 更新当前游戏'
-  if (relation === 'none') return `安装 ${state.package.version}`
-  if (relation === 'same') return '重新安装当前版本'
-  if (relation === 'newer') return `回退到 ${state.package.version}`
-  return `更新到 ${state.package.version}`
+  if (!state.package || !selectedGame.value || relation === 'none') return '只装 Core'
+  if (relation === 'same') return '重装 Core'
+  if (relation === 'newer') return `Core 回退到 ${state.package.version}`
+  return '只更新 Core'
 })
 const statusPill = computed(() => {
   const game = selectedGame.value
@@ -174,17 +194,15 @@ const statusPill = computed(() => {
     default: return { tone: 'is-ready', text: '已是更新包版本' }
   }
 })
-const packageReady = computed(() => Boolean(state.package))
 const installedGameCount = computed(() => state.games.filter(game => game.installedVersion).length)
 const backupGameCount = computed(() => state.games.filter(game => game.hasBackup).length)
-const onboardingDone = computed(() => packageReady.value && state.games.length > 0 && installedGameCount.value > 0)
+const onboardingDone = computed(() => state.games.length > 0 && installedGameCount.value > 0)
 const filteredGames = computed(() => {
   const query = gameQuery.value.trim().toLocaleLowerCase()
   if (!query) return state.games
   return state.games.filter(game => `${game.name} ${game.path}`.toLocaleLowerCase().includes(query))
 })
 const activeStepIndex = computed(() => {
-  if (!packageReady.value) return 0
   if (!state.games.length) return 1
   if (installedGameCount.value === 0) return 2
   return -1
@@ -345,6 +363,10 @@ function applyMessage(event) {
     Object.assign(state, message.state)
   } else if (message.type === 'runtimeProgress') {
     runtimeProgress.value = message.progress
+  } else if (message.type === 'setupProgress') {
+    setupText.value = message.text
+  } else if (message.type === 'needAdmin') {
+    confirmElevate(message.gameId, message.gameName)
   } else if (message.type === 'runtimeDownloads') {
     runtimeDownloads.value = message.downloads
   } else if (message.type === 'networkTest') {
@@ -406,18 +428,41 @@ async function confirmRemove() {
   }
 }
 
-async function confirmInstallAll() {
-  if (!state.can.installAll) return
+function startSetup(payload) {
+  run('setup', payload)
+}
+
+function elevate(gameId) {
+  send('restartElevated', { gameId: gameId || selectedGame.value?.id })
+}
+
+async function confirmElevate(gameId, gameName) {
   try {
     await ElMessageBox.confirm(
-      '管理器会先按 SHA-256 去重备份每个有效游戏的原文件，再复制当前 Core（及已选中的 nvngx_dlssnr.dll）。',
-      '确认批量更新',
-      { type: 'info', confirmButtonText: '开始更新', cancelButtonText: '取消' }
+      `“${gameName}”所在的目录只有管理员能写入。以管理员身份重启管理器后再操作一次即可，游戏列表和设置都会保留。`,
+      '需要管理员权限',
+      { type: 'warning', confirmButtonText: '以管理员身份重启', cancelButtonText: '取消' }
     )
-    run('installAll')
+    elevate(gameId)
   } catch {
     // cancelled
   }
+}
+
+async function installCoreOnly() {
+  const game = selectedGame.value
+  if (game.antiCheat && !game.installedVersion) {
+    try {
+      await ElMessageBox.confirm(
+        `检测到反作弊组件 ${game.antiCheat}。在联网游戏里使用可能导致闪退或封号，管理器无法保证安全。`,
+        '反作弊风险',
+        { type: 'warning', confirmButtonText: '我了解风险，继续', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  run('installCurrent', { gameId: game.id })
 }
 
 async function confirmRestore() {
@@ -486,6 +531,7 @@ onUnmounted(() => {
           <img class="brand-mark" :src="appIcon" alt="" draggable="false" />
           <strong>DLSS 5 Manager</strong>
           <span class="ver-pill">v{{ state.managerVersion }}</span>
+          <span v-if="state.elevated" class="ver-pill">管理员</span>
         </div>
         <div class="titlebar-status">
           <button
@@ -579,14 +625,160 @@ onUnmounted(() => {
         <div class="content-inner">
           <p v-if="!onboardingDone" class="guide">
             <el-icon><InfoFilled /></el-icon>
-            <span>按 1 → 2 → 3 的顺序完成即可，高亮的卡片是下一步。</span>
+            <span>第一次使用：先从左侧添加游戏，再点“一键安装”。Core 和适合你显卡的运行库会自动下载并装好。</span>
           </p>
 
-          <!-- 1: Core & DLSS-NR runtime library -->
+          <!-- 1: Selected game -->
+          <section class="card" :class="{ 'is-next': activeStepIndex === 1 }" aria-labelledby="sec-game">
+            <header class="card-head">
+              <div>
+                <h3 id="sec-game"><span class="sec-no">1</span>当前游戏</h3>
+                <p>在左侧列表中切换；下面是它现在的安装、DLSS-NR 运行库与去重备份状态。</p>
+              </div>
+              <span v-if="selectedGame" class="chip" :class="statusPill.tone">
+                <el-icon v-if="statusPill.tone === 'is-ready'"><CircleCheckFilled /></el-icon>
+                <el-icon v-else-if="statusPill.tone === 'is-muted'"><InfoFilled /></el-icon>
+                <el-icon v-else><WarningFilled /></el-icon>
+                {{ statusPill.text }}
+              </span>
+            </header>
+
+            <template v-if="selectedGame">
+              <div class="game-head">
+                <span class="avatar is-large" :style="avatarStyle(selectedGame.name)">{{ avatarText(selectedGame.name) }}</span>
+                <div class="game-title">
+                  <h2>{{ selectedGame.name }}</h2>
+                  <p class="path" :title="selectedGame.path">{{ selectedGame.path }}</p>
+                </div>
+              </div>
+              <dl class="facts is-five">
+                <div>
+                  <dt>已安装 Core</dt>
+                  <dd>{{ selectedGame.installedVersion || '未安装' }}</dd>
+                </div>
+                <div>
+                  <dt>目标 Core</dt>
+                  <dd :class="{ 'is-accent': selectedRelation === 'older' || selectedRelation === 'none' }">{{ state.package?.version || '未载入' }}</dd>
+                </div>
+                <div>
+                  <dt>nvngx_dlssnr.dll</dt>
+                  <dd :class="{ 'is-accent': !selectedGame.installedDlssNrVersion }">
+                    {{ selectedGame.installedDlssNrVersion ? `v${selectedGame.installedDlssNrVersion}` : '未部署' }}
+                  </dd>
+                </div>
+                <div>
+                  <dt>代理 DLL</dt>
+                  <dd>{{ selectedGame.managedProxyName || selectedGame.proxyName }}</dd>
+                </div>
+                <div>
+                  <dt>上次更新</dt>
+                  <dd>{{ formatTime(selectedGame.lastUpdated) }}</dd>
+                </div>
+              </dl>
+
+              <div v-if="selectedGame.hasBackup" class="backup-bar">
+                <p class="note">
+                  <el-icon><InfoFilled /></el-icon>
+                  <span>
+                    去重备份：已记录 <strong>{{ selectedGame.backupSnapshots }}</strong> 次快照（含配置/原始基线），
+                    实体 <strong>{{ selectedGame.backupUniqueBlobs }}</strong> 个，物理占用 <strong>{{ selectedGame.backupPhysicalMb }} MB</strong>
+                    <template v-if="savedBackupMb > 0">（SHA-256 去重节省 {{ savedBackupMb }} MB）</template>。
+                  </span>
+                </p>
+                <el-button
+                  v-if="state.can.pruneBackups"
+                  size="small"
+                  text
+                  type="primary"
+                  :loading="isRunning('pruneBackups')"
+                  :disabled="state.busy"
+                  @click="run('pruneBackups', { gameId: selectedGame.id })"
+                >清理中间快照</el-button>
+              </div>
+
+              <div v-if="selectedGame.needsAdmin" class="backup-bar is-warn">
+                <p class="note is-warn">
+                  <el-icon><WarningFilled /></el-icon>
+                  <span>这个游戏目录需要管理员权限才能写入，安装前请先以管理员身份重启管理器。</span>
+                </p>
+                <el-button size="small" :disabled="state.busy" @click="elevate()">以管理员身份重启</el-button>
+              </div>
+              <p v-if="selectedGame.antiCheat" class="note is-warn">
+                <el-icon><WarningFilled /></el-icon>
+                <span>检测到反作弊组件 {{ selectedGame.antiCheat }}，在联网游戏里使用可能导致闪退或封号。</span>
+              </p>
+
+              <p v-if="proxyPending" class="note is-warn">
+                <el-icon><InfoFilled /></el-icon>
+                代理已改为 {{ selectedGame.proxyName }}，下次安装 / 更新时生效（当前仍是 {{ selectedGame.managedProxyName }}）。
+              </p>
+            </template>
+            <div v-else class="empty-block">
+              <span class="list-empty-icon"><el-icon><FolderOpened /></el-icon></span>
+              <div>
+                <strong>还没有添加游戏</strong>
+                <p>选择游戏实际运行的 EXE，管理器会记住它的目录。</p>
+              </div>
+              <el-button type="primary" :icon="Plus" :disabled="state.busy" @click="send('addGame')">添加游戏</el-button>
+            </div>
+          </section>
+
+          <!-- 2: Actions -->
+          <section class="card" :class="{ 'is-next': activeStepIndex === 2 }" aria-labelledby="sec-actions">
+            <header class="card-head">
+              <div>
+                <h3 id="sec-actions"><span class="sec-no">2</span>操作</h3>
+                <p>{{ state.guidance }}</p>
+              </div>
+            </header>
+            <div class="action-groups">
+              <div class="action-group">
+                <h4>安装与更新</h4>
+                <p>原文件会先备份，已有的 OptiScaler.ini 会保留；若已选定 nvngx_dlssnr.dll 会一并部署。</p>
+                <p v-if="setupText" class="setup-progress" aria-live="polite">
+                  <span class="dot is-pulse"></span>{{ setupText }}<template v-if="runtimeDownloads.length">，剩余 {{ runtimeDownloads.length }} 个</template>
+                  <el-button v-if="runtimeDownloads.length" size="small" text @click="send('runtimeCancel', { all: true })">取消</el-button>
+                </p>
+                <div class="button-row">
+                  <el-button type="primary" class="install-button" :icon="Download" :disabled="!state.can.setup || state.busy" :loading="isRunning('setup')" @click="setupDialogVisible = true">
+                    {{ selectedGame?.installedVersion ? '一键更新' : '一键安装' }}
+                  </el-button>
+                  <el-button v-if="state.games.length > 1" :icon="Refresh" :disabled="!state.can.installAll || state.busy" @click="batchDialogVisible = true">批量更新</el-button>
+                  <el-button :icon="Upload" :disabled="!state.can.installCurrent || state.busy" :loading="isRunning('installCurrent')" @click="installCoreOnly">{{ installLabel }}</el-button>
+                  <el-button
+                    v-if="state.activeDlssNr"
+                    :icon="Cpu"
+                    :disabled="!state.can.deployDlssNr || state.busy"
+                    :loading="isRunning('deployDlssNrOnly')"
+                    @click="run('deployDlssNrOnly', { gameId: selectedGame?.id })"
+                  >仅更新 NR 运行库</el-button>
+                </div>
+              </div>
+              <div class="action-group">
+                <h4>维护</h4>
+                <p>不改变已安装的 Core 版本。</p>
+                <div class="button-row">
+                  <el-button :icon="Setting" :disabled="!state.can.proxy || state.busy" @click="openProxyDialog">修改代理 DLL</el-button>
+                  <el-button :icon="FolderOpened" :disabled="!state.can.openFolder || state.busy" @click="send('openFolder', { gameId: selectedGame?.id })">打开游戏目录</el-button>
+                </div>
+              </div>
+              <div class="action-group is-danger">
+                <h4>撤销与移除</h4>
+                <p>执行前都会再次确认；游戏本体不会被删除。</p>
+                <div class="button-row">
+                  <el-button :icon="RefreshLeft" :disabled="!state.can.restore || state.busy" :loading="isRunning('restore')" @click="confirmRestore">恢复备份</el-button>
+                  <el-button type="warning" plain :icon="Delete" :disabled="!state.can.uninstall || state.busy" :loading="isRunning('uninstall')" @click="confirmUninstall">卸载 OptiScaler</el-button>
+                  <el-button type="danger" plain :icon="Close" :disabled="!state.can.remove || state.busy" @click="confirmRemove">移除记录</el-button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3: Core & DLSS-NR runtime library -->
           <section class="card" :class="{ 'is-next': activeStepIndex === 0 }" aria-labelledby="sec-package">
             <header class="card-head">
               <div>
-                <h3 id="sec-package"><span class="sec-no">1</span>Core 核心与运行库</h3>
+                <h3 id="sec-package"><span class="sec-no">3</span>Core 核心与运行库</h3>
                 <p>统一管理多版本 OptiScaler Core（SHA-256 去重归档）、nvngx_dlssnr.dll 和其他外部运行库。</p>
               </div>
               <span v-if="state.package" class="chip is-ready"><el-icon><CircleCheckFilled /></el-icon>Core 就绪</span>
@@ -601,11 +793,11 @@ onUnmounted(() => {
                     {{ state.package ? state.package.displayName : '还没有载入 Core 更新包' }}
                     <span v-if="state.package?.sha256Short" class="mono-tag">#{{ state.package.sha256Short }}</span>
                   </strong>
-                  <p class="path" :title="state.package?.source">{{ state.package ? state.package.source : '请导入本地包、本地构建或下载最新 Release' }}</p>
+                  <p class="path" :title="state.package?.source">{{ state.package ? state.package.source : '一键安装时会自动下载，也可以在这里手动导入或下载' }}</p>
                 </div>
               </div>
               <div class="button-row">
-                <el-button :type="state.package ? 'default' : 'primary'" :icon="Document" :loading="isRunning('selectPackage')" :disabled="state.busy" @click="run('selectPackage')">导入 ZIP</el-button>
+                <el-button :icon="Document" :loading="isRunning('selectPackage')" :disabled="state.busy" @click="run('selectPackage')">导入 ZIP</el-button>
                 <el-button :icon="FolderOpened" :loading="isRunning('selectPackageFolder')" :disabled="state.busy" @click="run('selectPackageFolder')">导入目录</el-button>
                 <el-button v-if="state.localWorkspaceCoreRoot" :icon="Cpu" :loading="isRunning('importLocalCore')" :disabled="state.busy" @click="run('importLocalCore')">导入本地编译</el-button>
                 <el-button :icon="Download" :loading="isRunning('downloadLatest')" :disabled="state.busy" @click="run('downloadLatest')">下载最新</el-button>
@@ -703,141 +895,14 @@ onUnmounted(() => {
               :groups="state.runtimes"
               :progress="runtimeProgress"
               :downloads="runtimeDownloads"
+              :catalog="state.runtimeCatalog"
+              :checking="isRunning('checkRuntimes', 'checkUpdates')"
               :busy="state.busy"
               :can-deploy="state.can.deployRuntime"
               :game-name="selectedGame?.name"
               @action="handleRuntimeAction"
               @remove="confirmRemoveRuntime"
             />
-          </section>
-
-          <!-- 2: Selected game -->
-          <section class="card" :class="{ 'is-next': activeStepIndex === 1 }" aria-labelledby="sec-game">
-            <header class="card-head">
-              <div>
-                <h3 id="sec-game"><span class="sec-no">2</span>当前游戏</h3>
-                <p>在左侧列表中切换；下面是它现在的安装、DLSS-NR 运行库与去重备份状态。</p>
-              </div>
-              <span v-if="selectedGame" class="chip" :class="statusPill.tone">
-                <el-icon v-if="statusPill.tone === 'is-ready'"><CircleCheckFilled /></el-icon>
-                <el-icon v-else-if="statusPill.tone === 'is-muted'"><InfoFilled /></el-icon>
-                <el-icon v-else><WarningFilled /></el-icon>
-                {{ statusPill.text }}
-              </span>
-            </header>
-
-            <template v-if="selectedGame">
-              <div class="game-head">
-                <span class="avatar is-large" :style="avatarStyle(selectedGame.name)">{{ avatarText(selectedGame.name) }}</span>
-                <div class="game-title">
-                  <h2>{{ selectedGame.name }}</h2>
-                  <p class="path" :title="selectedGame.path">{{ selectedGame.path }}</p>
-                </div>
-              </div>
-              <dl class="facts is-five">
-                <div>
-                  <dt>已安装 Core</dt>
-                  <dd>{{ selectedGame.installedVersion || '未安装' }}</dd>
-                </div>
-                <div>
-                  <dt>目标 Core</dt>
-                  <dd :class="{ 'is-accent': selectedRelation === 'older' || selectedRelation === 'none' }">{{ state.package?.version || '未载入' }}</dd>
-                </div>
-                <div>
-                  <dt>nvngx_dlssnr.dll</dt>
-                  <dd :class="{ 'is-accent': !selectedGame.installedDlssNrVersion }">
-                    {{ selectedGame.installedDlssNrVersion ? `v${selectedGame.installedDlssNrVersion}` : '未部署' }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>代理 DLL</dt>
-                  <dd>{{ selectedGame.managedProxyName || selectedGame.proxyName }}</dd>
-                </div>
-                <div>
-                  <dt>上次更新</dt>
-                  <dd>{{ formatTime(selectedGame.lastUpdated) }}</dd>
-                </div>
-              </dl>
-
-              <div v-if="selectedGame.hasBackup" class="backup-bar">
-                <p class="note">
-                  <el-icon><InfoFilled /></el-icon>
-                  <span>
-                    去重备份：已记录 <strong>{{ selectedGame.backupSnapshots }}</strong> 次快照（含配置/原始基线），
-                    实体 <strong>{{ selectedGame.backupUniqueBlobs }}</strong> 个，物理占用 <strong>{{ selectedGame.backupPhysicalMb }} MB</strong>
-                    <template v-if="savedBackupMb > 0">（SHA-256 去重节省 {{ savedBackupMb }} MB）</template>。
-                  </span>
-                </p>
-                <el-button
-                  v-if="state.can.pruneBackups"
-                  size="small"
-                  text
-                  type="primary"
-                  :loading="isRunning('pruneBackups')"
-                  :disabled="state.busy"
-                  @click="run('pruneBackups', { gameId: selectedGame.id })"
-                >清理中间快照</el-button>
-              </div>
-
-              <p v-if="proxyPending" class="note is-warn">
-                <el-icon><InfoFilled /></el-icon>
-                代理已改为 {{ selectedGame.proxyName }}，下次安装 / 更新时生效（当前仍是 {{ selectedGame.managedProxyName }}）。
-              </p>
-            </template>
-            <div v-else class="empty-block">
-              <span class="list-empty-icon"><el-icon><FolderOpened /></el-icon></span>
-              <div>
-                <strong>还没有添加游戏</strong>
-                <p>选择游戏实际运行的 EXE，管理器会记住它的目录。</p>
-              </div>
-              <el-button type="primary" :icon="Plus" :disabled="state.busy" @click="send('addGame')">添加游戏</el-button>
-            </div>
-          </section>
-
-          <!-- 3: Actions -->
-          <section class="card" :class="{ 'is-next': activeStepIndex === 2 }" aria-labelledby="sec-actions">
-            <header class="card-head">
-              <div>
-                <h3 id="sec-actions"><span class="sec-no">3</span>操作</h3>
-                <p>{{ state.guidance }}</p>
-              </div>
-            </header>
-            <div class="action-groups">
-              <div class="action-group">
-                <h4>安装与更新</h4>
-                <p>安装 Core 时采用 SHA-256 去重备份，已有的 OptiScaler.ini 会保留；若已选定 nvngx_dlssnr.dll 会一并部署。</p>
-                <div class="button-row">
-                  <el-button type="primary" class="install-button" :icon="Upload" :disabled="!state.can.installCurrent || state.busy" :loading="isRunning('installCurrent')" @click="run('installCurrent', { gameId: selectedGame?.id })">
-                    {{ installLabel }}
-                  </el-button>
-                  <el-button :icon="Refresh" :disabled="!state.can.installAll || state.busy" :loading="isRunning('installAll')" @click="confirmInstallAll">更新全部游戏</el-button>
-                  <el-button
-                    v-if="state.activeDlssNr"
-                    :icon="Cpu"
-                    :disabled="!state.can.deployDlssNr || state.busy"
-                    :loading="isRunning('deployDlssNrOnly')"
-                    @click="run('deployDlssNrOnly', { gameId: selectedGame?.id })"
-                  >仅更新 NR 运行库</el-button>
-                </div>
-              </div>
-              <div class="action-group">
-                <h4>维护</h4>
-                <p>不改变已安装的 Core 版本。</p>
-                <div class="button-row">
-                  <el-button :icon="Setting" :disabled="!state.can.proxy || state.busy" @click="openProxyDialog">修改代理 DLL</el-button>
-                  <el-button :icon="FolderOpened" :disabled="!state.can.openFolder || state.busy" @click="send('openFolder', { gameId: selectedGame?.id })">打开游戏目录</el-button>
-                </div>
-              </div>
-              <div class="action-group is-danger">
-                <h4>撤销与移除</h4>
-                <p>执行前都会再次确认；游戏本体不会被删除。</p>
-                <div class="button-row">
-                  <el-button :icon="RefreshLeft" :disabled="!state.can.restore || state.busy" :loading="isRunning('restore')" @click="confirmRestore">恢复备份</el-button>
-                  <el-button type="warning" plain :icon="Delete" :disabled="!state.can.uninstall || state.busy" :loading="isRunning('uninstall')" @click="confirmUninstall">卸载 OptiScaler</el-button>
-                  <el-button type="danger" plain :icon="Close" :disabled="!state.can.remove || state.busy" @click="confirmRemove">移除记录</el-button>
-                </div>
-              </div>
-            </div>
           </section>
 
           <section class="card" aria-labelledby="sec-diagnostics">
@@ -932,7 +997,10 @@ onUnmounted(() => {
                 <span v-if="state.latestRelease.hasManagerUpdate" class="badge is-warn">可升级</span>
               </strong>
             </div>
-            <p v-if="state.latestRelease.releaseNotes" class="release-notes">{{ state.latestRelease.releaseNotes }}</p>
+            <template v-for="notes in releaseNotes" :key="notes.title">
+              <h4 class="release-title">{{ notes.title }}</h4>
+              <p class="release-notes">{{ notes.text }}</p>
+            </template>
           </template>
           <p v-else class="dialog-copy">点击下方“立即检查”向 GitHub 查询最新构建与发布包。</p>
         </div>
@@ -944,17 +1012,33 @@ onUnmounted(() => {
             :loading="isRunning('downloadLatest')"
             :disabled="state.busy"
             @click="run('downloadLatest')"
-          >拉取最新 Core</el-button>
+          >下载最新 Core</el-button>
           <el-button
             v-if="state.latestRelease?.hasManagerDownload"
             type="primary"
             :loading="isRunning('selfUpdateManager')"
             :disabled="state.busy"
             @click="confirmSelfUpdate"
-          >{{ state.latestRelease.hasManagerUpdate ? '升级 DLSS5Manager 并重启' : '覆盖重装当前 Release 管理器' }}</el-button>
+          >{{ state.latestRelease.hasManagerUpdate ? '升级并重启' : '重装管理器' }}</el-button>
         </template>
       </el-dialog>
 
+      <SetupDialog
+        v-model="setupDialogVisible"
+        :game="selectedGame"
+        :core-package="state.package"
+        :gpu="state.gpu"
+        :groups="state.runtimes"
+        @start="startSetup"
+        @elevate="elevate"
+      />
+      <BatchUpdate
+        v-model="batchDialogVisible"
+        :games="state.games"
+        :core-package="state.package"
+        @start="startSetup"
+        @elevate="elevate"
+      />
       <NetworkSettings
         v-model="networkDialogVisible"
         :network="state.network"

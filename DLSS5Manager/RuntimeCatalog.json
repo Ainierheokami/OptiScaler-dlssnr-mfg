@@ -1,4 +1,7 @@
-[
+{
+  "schema": 1,
+  "revision": 2026121501,
+  "items": [
   {
     "group": "sl",
     "name": "NVIDIA Streamline",
@@ -766,3 +769,4 @@
     ]
   }
 ]
+}

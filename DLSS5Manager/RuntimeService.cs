@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -52,7 +51,6 @@ public sealed partial class RuntimeService
     public const string StandaloneGroup = "standalone";
     public const string SidecarGroup = "sidecar";
     public const string MfgUnlockerGroup = "mfgunlocker";
-    private const string ResourceName = "RuntimeCatalog.json";
     private const string IndexName = "verified.json";
     private const string StandaloneIni = "dlssg_sm86.ini";
     private const string SidecarIni = "OptiScaler/dlssg_sm86/dlssg_sm86.ini";
@@ -78,14 +76,23 @@ public sealed partial class RuntimeService
         TimeSpan? stallTimeout = null)
     {
         _store = store;
-        Catalog = catalog ?? LoadEmbeddedCatalog();
-        ValidateCatalog(Catalog);
+        if (catalog is null)
+        {
+            var file = RuntimeCatalogFile.LoadNewest(store);
+            catalog = file.Items;
+            CatalogRevision = file.Revision;
+        }
+        ValidateCatalog(catalog);
+        Catalog = catalog;
         _stallTimeout = stallTimeout ?? TimeSpan.FromSeconds(60);
         // 重定向由 NetworkService 逐跳校验，不能交给处理器自动跟随
         _http = NetworkService.CreateClient(handler ?? NetworkService.CreateHandler(false), Timeout.InfiniteTimeSpan);
     }
 
-    public IReadOnlyList<RuntimeItem> Catalog { get; }
+    public IReadOnlyList<RuntimeItem> Catalog { get; private set; }
+
+    /// <summary>清单版本，格式为日期加两位序号，例如 2026121501。</summary>
+    public long CatalogRevision { get; private set; }
 
     public string RootDirectory => Path.Combine(_store.DataDirectory, "runtimes");
 
@@ -97,15 +104,21 @@ public sealed partial class RuntimeService
 
     // ---------------------------------------------------------------- 清单
 
-    public static IReadOnlyList<RuntimeItem> LoadEmbeddedCatalog()
+    /// <summary>联网检查清单，有更新则立即启用并保存。返回新收录的版本。</summary>
+    public async Task<IReadOnlyList<RuntimeItem>> UpdateCatalogAsync(string releasesApiUrl)
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException("程序内缺少运行库清单。");
-        return JsonSerializer.Deserialize<List<RuntimeItem>>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("运行库清单无效。");
+        var (file, content) = await RuntimeCatalogFile.FetchAsync(releasesApiUrl);
+        if (file.Revision <= CatalogRevision)
+            return [];
+
+        RuntimeCatalogFile.Save(_store, content);
+        var known = Catalog.Select(x => (x.Group, x.Version)).ToHashSet();
+        Catalog = file.Items;
+        CatalogRevision = file.Revision;
+        return file.Items.Where(x => !known.Contains((x.Group, x.Version))).ToList();
     }
 
-    private static void ValidateCatalog(IReadOnlyList<RuntimeItem> catalog)
+    internal static void ValidateCatalog(IReadOnlyList<RuntimeItem> catalog)
     {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in catalog)
@@ -449,10 +462,12 @@ public sealed partial class RuntimeService
         return result;
     }
 
+    /// <param name="withCore">与 Core 在同一次安装中写入，不要求游戏里已有 Core。</param>
     public async Task<RuntimeDeployPlan> BuildPlanAsync(
         RuntimeItem item,
         GameProfile profile,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool withCore = false)
     {
         var plan = new RuntimeDeployPlan { Item = item };
         var directory = profile.InstallDirectory;
@@ -464,7 +479,7 @@ public sealed partial class RuntimeService
             plan.BlockReason = $"该游戏已安装 OptiScaler Core（{proxy}）。独立代理不能与 Core 混装，请先卸载 Core。";
         else if (!item.IsStandalone && HasStandaloneProxy(directory))
             plan.BlockReason = "该游戏已安装 SM86 独立代理，不能再部署 Core 使用的运行库。请先恢复或卸载独立代理。";
-        else if (!item.IsStandalone && InstallerService.DetectManagedProxyName(profile) is null)
+        else if (!item.IsStandalone && !withCore && InstallerService.DetectManagedProxyName(profile) is null)
             plan.BlockReason = "该游戏还没有安装 OptiScaler Core。这些文件由 Core 加载，请先安装 Core。";
         if (plan.BlockReason is not null)
             return plan;

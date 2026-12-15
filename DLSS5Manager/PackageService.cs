@@ -9,6 +9,9 @@ namespace DLSS5Manager;
 
 public static class PackageService
 {
+    /// <summary>下载与解压缓存的位置，与 AppStore 使用同一个数据目录。</summary>
+    public static string DataDirectory { get; set; } = new AppStore().DataDirectory;
+
     // 接口请求不走下载加速：安装包的 SHA-256 来自这里，必须直接取自 GitHub
     private static readonly HttpClient ApiHttp = CreateApiClient();
     private static readonly HttpClient FileHttp =
@@ -115,6 +118,16 @@ public static class PackageService
         return await JsonDocument.ParseAsync(responseStream, cancellationToken: cancellationToken);
     }
 
+    internal static async Task<byte[]> GetApiBytesAsync(Uri uri, string accept, int maxBytes)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Accept.ParseAdd(accept);
+        using var response = await ApiHttp.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        var content = await response.Content.ReadAsByteArrayAsync();
+        return content.Length <= maxBytes ? content : throw new InvalidDataException("GitHub 返回的内容过大。");
+    }
+
     private static List<JsonElement> ExtractReleaseElements(JsonElement root)
     {
         var list = new List<JsonElement>();
@@ -157,6 +170,7 @@ public static class PackageService
         long managerSize = 0;
         string? managerSha256 = null;
         string? managerBody = null;
+        string? coreBody = null;
 
         foreach (var rel in releases)
         {
@@ -242,6 +256,7 @@ public static class PackageService
                 coreUrl = relCoreUrl;
                 coreSize = relCoreSize;
                 coreSha256 = relCoreSha256;
+                coreBody = body;
             }
 
             if (managerRelease is null && !string.IsNullOrWhiteSpace(relManagerUrl))
@@ -282,7 +297,8 @@ public static class PackageService
         {
             TagName = summaryTag,
             ReleaseName = releaseName,
-            ReleaseNotes = primaryBody ?? managerBody,
+            CoreReleaseNotes = coreBody,
+            ManagerReleaseNotes = managerBody,
             PublishedAt = publishedAt,
             HtmlUrl = htmlUrl,
             CoreAssetName = coreAssetName,
@@ -307,9 +323,7 @@ public static class PackageService
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        var downloadDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DLSS5Manager", "downloads");
+        var downloadDirectory = Path.Combine(DataDirectory, "downloads");
         Directory.CreateDirectory(downloadDirectory);
         var zipPath = Path.Combine(downloadDirectory, SanitizeFileName(fileName));
 
@@ -602,9 +616,7 @@ public static class PackageService
         using var sha = SHA256.Create();
         var keyBytes = sha.ComputeHash(Encoding.UTF8.GetBytes(fullPath + stamp));
         var key = Convert.ToHexString(keyBytes)[..16].ToLowerInvariant();
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DLSS5Manager", "packages", key);
+        var root = Path.Combine(DataDirectory, "packages", key);
         var marker = Path.Combine(root, ".extracted");
         if (!File.Exists(marker))
         {

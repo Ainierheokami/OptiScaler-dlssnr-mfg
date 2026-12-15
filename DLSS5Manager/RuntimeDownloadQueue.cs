@@ -17,6 +17,7 @@ public sealed class RuntimeDownloadQueue(
         public bool Running { get; set; }
         public string Stage { get; set; } = "排队中";
         public int Percent { get; set; }
+        public TaskCompletionSource<Exception?> Completion { get; } = new();
     }
 
     private readonly List<Job> _jobs = [];
@@ -42,6 +43,13 @@ public sealed class RuntimeDownloadQueue(
         StartNext();
         Changed?.Invoke();
         return true;
+    }
+
+    /// <summary>加入队列（已在队列中则沿用）并等待结束，返回失败原因，成功为空。</summary>
+    public Task<Exception?> DownloadAsync(RuntimeItem item)
+    {
+        Enqueue(item);
+        return Find(item)!.Completion.Task;
     }
 
     public void Cancel(RuntimeItem item)
@@ -117,5 +125,6 @@ public sealed class RuntimeDownloadQueue(
         StartNext();
         Finished?.Invoke(job.Item, failure);
         Changed?.Invoke();
+        job.Completion.SetResult(failure);
     }
 }

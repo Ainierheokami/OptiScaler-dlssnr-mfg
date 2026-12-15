@@ -20,7 +20,7 @@ public static class ManagerVersionInfo
                 return plusIndex > 0 ? info[..plusIndex] : info;
             }
 
-            return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.2.2";
+            return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.2.3";
         }
     }
 }
@@ -56,6 +56,14 @@ public sealed class GameProfile
 
     [JsonIgnore]
     public string DisplayPath => string.IsNullOrWhiteSpace(GameExePath) ? InstallDirectory : GameExePath;
+
+    // 游戏目录不可写，需要管理员权限
+    [JsonIgnore]
+    public bool NeedsElevation { get; set; }
+
+    // 检测到的反作弊组件名，没有则为空
+    [JsonIgnore]
+    public string? AntiCheat { get; set; }
 
     [JsonIgnore]
     public string? InstalledDlssNrVersion { get; set; }
@@ -152,7 +160,8 @@ public sealed class ReleaseUpdateInfo
 {
     public required string TagName { get; init; }
     public required string ReleaseName { get; init; }
-    public string? ReleaseNotes { get; init; }
+    public string? CoreReleaseNotes { get; init; }
+    public string? ManagerReleaseNotes { get; init; }
     public DateTimeOffset? PublishedAt { get; init; }
     public string? HtmlUrl { get; init; }
     public string? CoreAssetName { get; init; }

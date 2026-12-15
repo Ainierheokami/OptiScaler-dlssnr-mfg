@@ -40,7 +40,10 @@ public sealed class MainForm : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
 
-    private readonly AppStore _store = new();
+    private readonly AppStore _store;
+    private readonly GpuInfo? _gpu = SystemProbe.DetectGpu();
+    private bool _setupActive;
+    private IReadOnlyList<string> _unlistedRuntimes = [];
     private readonly ManagerSettings _settings;
     private readonly List<string> _logs = [];
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
@@ -69,8 +72,11 @@ public sealed class MainForm : Form
     private CancellationTokenSource? _runtimeDetection;
     private Task _runtimeDetectionTask = Task.CompletedTask;
 
-    public MainForm()
+    public MainForm(LaunchOptions options)
     {
+        _store = new AppStore(options.DataDirectory);
+        PackageService.DataDirectory = _store.DataDirectory;
+        _selectedGameId = options.GameId;
         _settings = _store.Load();
         NetworkService.Current = NetworkConfig.FromSettings(_settings);
         _runtimes = new RuntimeService(_store);
@@ -267,11 +273,11 @@ public sealed class MainForm : Form
                 : null;
 
             var mutatesFiles = type is "selectPackage" or "selectPackageFolder" or "importLocalCore"
-                or "downloadLatest" or "checkUpdates" or "selfUpdateManager"
+                or "downloadLatest" or "checkUpdates" or "checkRuntimes" or "selfUpdateManager"
                 or "switchCore" or "deleteCore"
                 or "importDlssNr" or "scanSystemDlssNr" or "importScannedDlssNr" or "selectDlssNr" or "deleteDlssNr"
                 or "deployDlssNrOnly"
-                or "installCurrent" or "installAll" or "restore" or "uninstall" or "pruneBackups"
+                or "installCurrent" or "setup" or "restore" or "uninstall" or "pruneBackups"
                 or "removeGame" or "setProxy" or "collectDiagnostics"
                 or "runtimeImport" or "runtimeVerify" or "runtimeDelete"
                 or "runtimePlan" or "runtimeDeploy";
@@ -283,6 +289,8 @@ public sealed class MainForm : Form
                 PostToast("info", "正在处理上一个操作，请稍候。");
                 return;
             }
+            if (BlockedByPermission(type, root))
+                return;
 
             switch (type)
             {
@@ -319,6 +327,9 @@ public sealed class MainForm : Form
                     break;
                 case "checkUpdates":
                     await CheckUpdatesAsync();
+                    break;
+                case "checkRuntimes":
+                    await CheckRuntimesAsync();
                     break;
                 case "selfUpdateManager":
                     await SelfUpdateManagerAsync();
@@ -377,8 +388,11 @@ public sealed class MainForm : Form
                 case "installCurrent":
                     await InstallCurrentAsync(ReadString(root, "gameId"));
                     break;
-                case "installAll":
-                    await InstallAllAsync();
+                case "setup":
+                    await RunSetupAsync(root);
+                    break;
+                case "restartElevated":
+                    RestartElevated(ReadString(root, "gameId"));
                     break;
                 case "restore":
                     await RestoreAsync(ReadString(root, "gameId"));
@@ -634,23 +648,28 @@ public sealed class MainForm : Form
         PostToast("success", "已删除指定的 Core 版本");
     }
 
+    private async Task AcquireLatestCoreAsync()
+    {
+        var progress = new Progress<string>(AppendLog);
+        var loaded = await PackageService.DownloadLatestAsync(_settings.GitHubApiUrl, progress);
+        var entry = await LibraryService.ImportCoreAsync(_store, loaded, "GitHub Release");
+        _cores = LibraryService.GetCores(_store);
+        _package = LibraryService.ToPackageInfo(entry);
+        _settings.SelectedCoreId = entry.Id;
+        _settings.LastPackagePath = _package.RootDirectory;
+        SaveSettings();
+        ReportPackageWarnings(_package);
+        RefreshGameList();
+        AppendLog($"已下载并入库 Core：{_package.DisplayName}");
+    }
+
     private async Task DownloadLatestAsync()
     {
         SetBusy(true);
         try
         {
-            var progress = new Progress<string>(AppendLog);
-            var loaded = await PackageService.DownloadLatestAsync(_settings.GitHubApiUrl, progress);
-            var entry = await LibraryService.ImportCoreAsync(_store, loaded, "GitHub Release");
-            _cores = LibraryService.GetCores(_store);
-            _package = LibraryService.ToPackageInfo(entry);
-            _settings.SelectedCoreId = entry.Id;
-            _settings.LastPackagePath = _package.RootDirectory;
-            SaveSettings();
-            ReportPackageWarnings(_package);
-            RefreshGameList();
-            AppendLog($"已下载并入库 Core：{_package.DisplayName}");
-            PostToast("success", $"已准备 {_package.DisplayName}");
+            await AcquireLatestCoreAsync();
+            PostToast("success", $"已准备 {_package!.DisplayName}");
         }
         catch (Exception ex)
         {
@@ -678,6 +697,15 @@ public sealed class MainForm : Form
                 _latestRelease.HasManagerUpdate
                     ? $"发现新版 DLSS5Manager v{remoteMgr}（远端 Core：{remoteCore}）"
                     : $"已同步远端版本 | Core：{remoteCore} | Manager：{remoteMgr}");
+            try
+            {
+                await RefreshRuntimeCatalogAsync();
+            }
+            catch (Exception ex)
+            {
+                // Core 与管理器的检查已经完成，清单取不到时继续使用现有的
+                AppendLog($"运行库清单没有更新：{DescribeError(ex, null)}");
+            }
         }
         catch (Exception ex)
         {
@@ -687,6 +715,39 @@ public sealed class MainForm : Form
         {
             SetBusy(false);
         }
+    }
+
+    private async Task CheckRuntimesAsync()
+    {
+        SetBusy(true);
+        try
+        {
+            var added = await RefreshRuntimeCatalogAsync();
+            PostToast("success", added.Count > 0
+                ? $"运行库有新版本：{string.Join("、", added.Select(x => $"{x.Name} {x.Version}"))}"
+                : "运行库清单已是最新");
+        }
+        catch (Exception ex)
+        {
+            ReportError("检查运行库更新失败", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task<IReadOnlyList<RuntimeItem>> RefreshRuntimeCatalogAsync()
+    {
+        var added = await _runtimes.UpdateCatalogAsync(_settings.GitHubApiUrl);
+        _unlistedRuntimes = await RuntimeCatalogFile.FindUnlistedAsync(_runtimes.Catalog);
+        AppendLog(added.Count > 0
+            ? $"运行库清单已更新，新增：{string.Join("、", added.Select(x => $"{x.Name} {x.Version}"))}"
+            : "运行库清单已是最新。");
+        if (_unlistedRuntimes.Count > 0)
+            AppendLog($"上游另有新版本，尚未收录：{string.Join("、", _unlistedRuntimes)}");
+        PushState();
+        return added;
     }
 
     private async Task SelfUpdateManagerAsync()
@@ -932,10 +993,7 @@ public sealed class MainForm : Form
 
     private void QueueRuntimeDownloads(JsonElement root)
     {
-        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-            return;
-
-        var requested = items.EnumerateArray()
+        var requested = ReadArray(root, "items")
             .Select(x => _runtimes.Find(ReadString(x, "group"), ReadString(x, "version")))
             .ToList();
         if (!_runtimeDownloads.IsActive)
@@ -979,7 +1037,7 @@ public sealed class MainForm : Form
         }
 
         PushState();
-        if (_runtimeDownloads.IsActive || _runtimeDownloadsDone == 0)
+        if (_setupActive || _runtimeDownloads.IsActive || _runtimeDownloadsDone == 0)
             return;
         PostToast(
             _runtimeDownloadsFailed == 0 ? "success" : "warning",
@@ -1128,10 +1186,14 @@ public sealed class MainForm : Form
     private object[] BuildRuntimeView(GameProfile? profile)
     {
         var detected = profile is not null && profile.Id == _runtimeInstallsGameId;
+        var recommended = RuntimeAdvisor.Recommended(_gpu?.Kind);
         return _runtimes.Catalog.GroupBy(x => x.Group).Select(group => (object)new
         {
             group = group.Key,
             name = group.First().Name,
+            purpose = RuntimeAdvisor.Purpose(group.Key),
+            recommended = recommended.Contains(group.Key),
+            plain = RuntimeAdvisor.IsPlain(group.Key),
             standalone = group.First().IsStandalone,
             installed = detected && _runtimeInstalls.TryGetValue(group.Key, out var install) ? install : null,
             versions = group.Select(item => new
@@ -1474,47 +1536,193 @@ public sealed class MainForm : Form
         await InstallProfileAsync(profile);
     }
 
-    private async Task InstallAllAsync()
+    /// <summary>
+    /// 一键安装与批量更新共用的流程：先备齐 Core 和运行库，全部就绪后才开始改动游戏；
+    /// 每个游戏的 Core 和运行库作为一次安装写入。
+    /// </summary>
+    private async Task RunSetupAsync(JsonElement root)
     {
-        if (_package is null)
-        {
-            PostToast("info", "请先选择或下载一个 OptiScaler Core 包。");
-            return;
-        }
-
-        var profiles = _settings.Games.Where(x => Directory.Exists(x.InstallDirectory)).ToList();
+        var profiles = ReadArray(root, "games")
+            .Select(x => FindProfile(x.GetString()))
+            .OfType<GameProfile>()
+            .Where(x => Directory.Exists(x.InstallDirectory))
+            .ToList();
         if (profiles.Count == 0)
         {
-            PostToast("info", "列表中没有有效的游戏目录，请先添加游戏。");
+            PostToast("info", "请先选择要安装的游戏。");
             return;
         }
+        var mode = ReadString(root, "runtimeMode");
+        var chosen = ReadArray(root, "items")
+            .Select(x => _runtimes.Find(ReadString(x, "group"), ReadString(x, "version")))
+            .ToList();
 
+        _setupActive = true;
         SetBusy(true);
-        var success = 0;
-        var failed = 0;
+        var failed = new List<string>();
         try
         {
+            if (_package is null)
+            {
+                PostSetup("正在下载 OptiScaler Core");
+                await AcquireLatestCoreAsync();
+            }
+
+            PostSetup("正在准备运行库");
+            var items = new Dictionary<string, List<RuntimeItem>>();
             foreach (var profile in profiles)
             {
+                items[profile.Id] = mode is null
+                    ? chosen
+                    : RuntimeAdvisor.ForUpdate(
+                        _runtimes.Catalog,
+                        await Task.Run(() => _runtimes.DetectAsync(profile.InstallDirectory)),
+                        mode,
+                        _gpu?.Kind);
+            }
+            await EnsureRuntimesAsync(items.Values.SelectMany(x => x).Distinct().ToList());
+
+            for (var i = 0; i < profiles.Count; i++)
+            {
+                var profile = profiles[i];
+                PostSetup(profiles.Count == 1
+                    ? $"正在安装到 {profile.Name}"
+                    : $"正在安装到 {profile.Name}（{i + 1} / {profiles.Count}）");
                 try
                 {
-                    await InstallProfileCoreAsync(profile);
-                    success++;
+                    var plans = new List<RuntimeDeployPlan>();
+                    foreach (var item in items[profile.Id])
+                        plans.Add(await Task.Run(() => _runtimes.BuildPlanAsync(item, profile, withCore: true)));
+                    await InstallProfileCoreAsync(profile, plans);
+                    foreach (var item in items[profile.Id])
+                        AppendLog($"{profile.Name}：已装好 {item.Name} {item.Version}");
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (profiles.Count > 1)
                 {
-                    failed++;
-                    AppendLog($"更新失败：{profile.Name}：{ex.Message}");
+                    failed.Add(profile.Name);
+                    AppendLog($"{profile.Name}：安装失败，已还原：{DescribeError(ex, profile)}");
                 }
             }
-            SaveSettings();
-            RefreshGameList();
-            PostToast(failed == 0 ? "success" : "warning", $"批量更新完成：成功 {success} 个，失败 {failed} 个。");
+
+            PostToast(
+                failed.Count == 0 ? "success" : "warning",
+                profiles.Count == 1
+                    ? $"{profiles[0].Name} 已装好。进入游戏后按 Insert 打开 OptiScaler 菜单。"
+                    : failed.Count == 0
+                        ? $"{profiles.Count} 个游戏已全部更新"
+                        : $"完成 {profiles.Count - failed.Count} 个，失败 {failed.Count} 个：{string.Join("、", failed)}。原因见操作日志");
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog("已取消安装，游戏文件没有改动。");
+            PostToast("info", "已取消，游戏文件没有改动。");
+        }
+        catch (Exception ex)
+        {
+            ReportError("安装失败", ex, profiles[0]);
         }
         finally
         {
+            _setupActive = false;
+            PostSetup(null);
+            RefreshGameList();
             SetBusy(false);
         }
+    }
+
+    private async Task EnsureRuntimesAsync(List<RuntimeItem> items)
+    {
+        var missing = items.Where(x => _runtimes.GetCacheState(x) != RuntimeCacheState.Ready).ToList();
+        if (missing.Count == 0)
+            return;
+
+        PostSetup($"正在下载 {missing.Count} 个运行库");
+        var results = await Task.WhenAll(missing.Select(_runtimeDownloads.DownloadAsync));
+        if (results.Any(x => x is OperationCanceledException))
+            throw new OperationCanceledException();
+        var failed = missing.Where((_, i) => results[i] is not null).Select(x => x.Name).ToList();
+        if (failed.Count > 0)
+            throw new InvalidOperationException(
+                $"{string.Join("、", failed)} 没有下载成功，游戏文件没有改动。可重试，或在右上角的网络设置中开启加速。");
+    }
+
+    private void PostSetup(string? text) => PostMessage(new { type = "setupProgress", text });
+
+    // ------------------------------------------------------------ 管理员权限
+
+    /// <summary>会写入游戏目录的单个游戏操作，目录不可写时先引导用户提升权限。</summary>
+    private bool BlockedByPermission(string? type, JsonElement root)
+    {
+        var profiles = type switch
+        {
+            "installCurrent" or "restore" or "uninstall" or "deployDlssNrOnly" or "runtimePlan" or "runtimeDeploy"
+                => [FindProfile(ReadString(root, "gameId"))],
+            "setup" => ReadArray(root, "games").Select(x => FindProfile(x.GetString())).ToArray(),
+            _ => Array.Empty<GameProfile?>()
+        };
+        foreach (var profile in profiles.OfType<GameProfile>().Where(x => Directory.Exists(x.InstallDirectory)))
+        {
+            ProbeGame(profile);
+            if (!profile.NeedsElevation)
+                continue;
+            PushState();
+            PostMessage(new { type = "needAdmin", gameId = profile.Id, gameName = profile.Name });
+            return true;
+        }
+        return false;
+    }
+
+    private static void ProbeGame(GameProfile profile)
+    {
+        var exists = Directory.Exists(profile.InstallDirectory);
+        profile.NeedsElevation = exists && !SystemProbe.IsElevated && !SystemProbe.CanWrite(profile.InstallDirectory);
+        profile.AntiCheat = exists ? SystemProbe.DetectAntiCheat(profile.InstallDirectory) : null;
+    }
+
+    private void RestartElevated(string? gameId)
+    {
+        if (_busy || _runtimeDownloads.IsActive)
+        {
+            PostToast("info", "还有操作或下载正在进行，请等待完成后再重启。");
+            return;
+        }
+
+        var start = new ProcessStartInfo
+        {
+            FileName = Environment.ProcessPath!,
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = true,
+            Verb = "runas"
+        };
+        // 标准用户会用另一个管理员账户提升权限，显式传入数据目录才能看到原来的游戏列表
+        foreach (var argument in new[]
+        {
+            "--wait-pid", Environment.ProcessId.ToString(), "--data-dir", _store.DataDirectory, "--game", gameId ?? string.Empty
+        })
+            start.ArgumentList.Add(argument);
+
+        SaveSettings();
+        try
+        {
+            Process.Start(start);
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            PostToast("info", "已取消，管理器仍以普通权限运行。");
+            return;
+        }
+        Close();
+    }
+
+    private static string DescribeError(Exception ex, GameProfile? profile)
+    {
+        if (NetworkService.IsNetworkError(ex))
+            return $"{NetworkService.Describe(ex)}。可点击右上角的齿轮设置代理或下载加速。";
+        if (ex is not UnauthorizedAccessException)
+            return ex.Message;
+        return profile is { NeedsElevation: true }
+            ? "游戏目录需要管理员权限才能写入，请以管理员身份重启管理器后重试。"
+            : "文件无法写入。请确认游戏和启动器已完全退出，文件没有设为只读，也没有被安全软件拦截。";
     }
 
     private async Task InstallProfileAsync(GameProfile profile)
@@ -1542,7 +1750,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task InstallProfileCoreAsync(GameProfile profile)
+    private async Task InstallProfileCoreAsync(GameProfile profile, IReadOnlyList<RuntimeDeployPlan>? runtimes = null)
     {
         if (_package is null)
             throw new InvalidOperationException("没有载入 Core 更新包。");
@@ -1561,7 +1769,8 @@ public sealed class MainForm : Form
             _store,
             activeNr,
             progress,
-            conflict => ShowProxyConflict(conflict, profile));
+            conflict => ShowProxyConflict(conflict, profile),
+            runtimes);
 
         profile.InstalledVersion = _package.Version;
         profile.ManagedProxyName = result.InstalledProxyName;
@@ -1701,6 +1910,7 @@ public sealed class MainForm : Form
             profile.InstalledDlssNrVersion = nrVersion;
             profile.InstalledDlssNrSha256 = nrSha;
             profile.BackupStats = InstallerService.GetBackupStats(profile, _store);
+            ProbeGame(profile);
         }
 
         if (settingsChanged)
@@ -1720,7 +1930,8 @@ public sealed class MainForm : Form
         var hasGame = profile is not null;
         var hasValidGame = _settings.Games.Any(x => Directory.Exists(x.InstallDirectory));
         var canInstallCurrent = hasPackage && hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy;
-        var canInstallAll = hasPackage && hasValidGame && !_busy;
+        var canSetup = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy;
+        var canInstallAll = hasValidGame && !_busy;
         var canUninstall = hasGame &&
             (!string.IsNullOrWhiteSpace(profile?.LastBackupPath) ||
              !string.IsNullOrWhiteSpace(profile?.ManagedProxyName) ||
@@ -1729,17 +1940,17 @@ public sealed class MainForm : Form
             !_busy;
         var guidance = _busy
             ? "正在处理，请不要关闭管理器或启动相关游戏。"
-            : !hasPackage
-                ? "下一步：先载入或下载一个 OptiScaler Core 包。"
-                : !hasGame
-                    ? "下一步：从左侧添加并选择一个游戏。"
-                    : !Directory.Exists(profile!.InstallDirectory)
-                        ? "当前游戏目录不存在，请重新添加正确的游戏 EXE。"
-                        : "可以安装当前游戏，也可以批量更新左侧所有有效游戏。";
+            : !hasGame
+                ? "先从左侧添加一个游戏。"
+                : !Directory.Exists(profile!.InstallDirectory)
+                    ? "当前游戏目录不存在，请重新添加正确的游戏 EXE。"
+                    : "一键安装会自动下载并装好 Core 和适合你显卡的运行库。";
 
         return new
         {
             managerVersion = ManagerVersionInfo.Current,
+            elevated = SystemProbe.IsElevated,
+            gpu = _gpu,
             busy = _busy,
             maximized = WindowState == FormWindowState.Maximized,
             localWorkspaceCoreRoot = _localWorkspaceCoreRoot,
@@ -1806,7 +2017,8 @@ public sealed class MainForm : Form
                 {
                     tagName = _latestRelease.TagName,
                     releaseName = _latestRelease.ReleaseName,
-                    releaseNotes = _latestRelease.ReleaseNotes,
+                    coreReleaseNotes = _latestRelease.CoreReleaseNotes,
+                    managerReleaseNotes = _latestRelease.ManagerReleaseNotes,
                     publishedAt = _latestRelease.PublishedAt,
                     coreAssetName = _latestRelease.CoreAssetName,
                     remoteCoreVersion = _latestRelease.RemoteCoreVersion,
@@ -1830,12 +2042,14 @@ public sealed class MainForm : Form
                 mirrorPresets = NetworkService.MirrorPresets
             },
             runtimes = BuildRuntimeView(profile),
+            runtimeCatalog = new { revision = _runtimes.CatalogRevision, unlisted = _unlistedRuntimes },
             logs = _logs.ToArray(),
             can = new
             {
                 deployRuntime = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 installCurrent = canInstallCurrent,
                 installAll = canInstallAll,
+                setup = canSetup,
                 deployDlssNr = hasGame && activeNr is not null && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 restore = hasGame && !string.IsNullOrWhiteSpace(profile?.LastBackupPath) && !_busy,
                 pruneBackups = hasGame && (profile?.BackupStats?.SnapshotCount ?? 0) > 2 && !_busy,
@@ -1857,6 +2071,8 @@ public sealed class MainForm : Form
             name = profile.Name,
             path = profile.DisplayPath,
             exists = Directory.Exists(profile.InstallDirectory),
+            needsAdmin = profile.NeedsElevation,
+            antiCheat = profile.AntiCheat,
             installedVersion = profile.InstalledVersion,
             installedDlssNrVersion = profile.InstalledDlssNrVersion,
             installedDlssNrShaShort = profile.InstalledDlssNrSha256 is { Length: >= 8 } s ? s[..8] : null,
@@ -1953,11 +2169,9 @@ public sealed class MainForm : Form
         PushState();
     }
 
-    private void ReportError(string title, Exception ex)
+    private void ReportError(string title, Exception ex, GameProfile? profile = null)
     {
-        var message = NetworkService.IsNetworkError(ex)
-            ? $"{NetworkService.Describe(ex)}。可点击右上角的齿轮设置代理或下载加速。"
-            : ex.Message;
+        var message = DescribeError(ex, profile ?? SelectedProfile());
         AppendLog($"{title}：{message}");
         PostToast("error", $"{title}：{message}");
     }
@@ -1977,6 +2191,11 @@ public sealed class MainForm : Form
     }
 
     private void PostToast(string level, string message) => PostMessage(new { type = "toast", level, message });
+
+    private static IEnumerable<JsonElement> ReadArray(JsonElement root, string propertyName) =>
+        root.TryGetProperty(propertyName, out var element) && element.ValueKind == JsonValueKind.Array
+            ? element.EnumerateArray()
+            : [];
 
     private static string? ReadString(JsonElement root, string propertyName)
     {

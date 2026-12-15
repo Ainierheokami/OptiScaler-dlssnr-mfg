@@ -1,12 +1,14 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import RuntimeBatch from './RuntimeBatch.vue'
-import { ArrowDown, CircleCheck, Close, Delete, Download, InfoFilled, Upload } from '@element-plus/icons-vue'
+import { Refresh, ArrowDown, CircleCheck, Close, Delete, Download, InfoFilled, Upload } from '@element-plus/icons-vue'
 
 const props = defineProps({
   groups: { type: Array, required: true },
   progress: { type: Object, default: null },
   downloads: { type: Array, default: () => [] },
+  catalog: { type: Object, required: true },
+  checking: Boolean,
   busy: Boolean,
   canDeploy: Boolean,
   gameName: { type: String, default: '' }
@@ -46,6 +48,18 @@ function installedText(group) {
   }
 }
 
+// 当前游戏里装的是清单内的旧版本
+function outdated(group) {
+  const installed = group.installed
+  return installed?.state === 'installed' && installed.version !== group.versions[0].version
+}
+
+const outdatedCount = computed(() => props.groups.filter(outdated).length)
+const catalogDate = computed(() => {
+  const text = String(props.catalog.revision)
+  return text.length >= 8 ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}` : '内置'
+})
+
 function isInstalled(group) {
   return group.installed?.state === 'installed' && group.installed.version === current(group).version
 }
@@ -62,8 +76,6 @@ function progressFor(group) {
   return progress?.group === group.group && progress.version === version.version ? { ...progress, cancel: {} } : null
 }
 
-// 第三方 MFG 方案互斥且按需使用，批量下载时默认不勾选
-const optionalGroups = ['sidecar', 'standalone', 'mfgunlocker']
 const batchItems = computed(() => props.groups
   .map(group => ({ group, version: current(group) }))
   .filter(({ group, version }) => version.cache !== 'ready' && !downloadOf(group, version))
@@ -72,7 +84,8 @@ const batchItems = computed(() => props.groups
     name: group.name,
     version: version.version,
     sizeMb: version.sizeMb,
-    optional: optionalGroups.includes(group.group)
+    purpose: group.purpose,
+    recommended: group.recommended
   })))
 const queueText = computed(() => {
   const running = props.downloads.filter(item => item.running).length
@@ -102,14 +115,20 @@ function act(type, group) {
     <div v-show="open" id="runtime-list" class="runtime-list">
       <p class="note">
         <el-icon><InfoFilled /></el-icon>
-        <span>从 GitHub 上的原提供方下载（可在右上角的网络设置中开启加速），按内置清单核对大小和 SHA-256。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
+        <span>从 GitHub 上的原提供方下载（可在右上角的网络设置中开启加速），按内置清单核对大小和 SHA-256。不清楚要哪些就用上方“操作”里的一键安装，标有“推荐”的适合你的显卡。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
       </p>
 
       <div class="runtime-tools">
-        <span>{{ downloads.length ? queueText : '可以连续点击多个下载，最多同时下载 3 个，其余自动排队。' }}</span>
+        <span>{{ downloads.length ? queueText : `清单版本 ${catalogDate}${outdatedCount ? `，当前游戏有 ${outdatedCount} 个可更新` : ''}` }}</span>
         <el-button v-if="downloads.length" size="small" text :icon="Close" @click="emit('action', 'runtimeCancel', { all: true })">全部取消</el-button>
+        <el-button size="small" :icon="Refresh" :loading="checking" :disabled="busy" @click="emit('action', 'checkRuntimes', {})">检查更新</el-button>
         <el-button size="small" :icon="Download" :disabled="!batchItems.length" @click="batchOpen = true">批量下载</el-button>
       </div>
+
+      <p v-if="catalog.unlisted.length" class="note">
+        <el-icon><InfoFilled /></el-icon>
+        <span>上游已有新版本，确认兼容后会收录：{{ catalog.unlisted.join('、') }}。</span>
+      </p>
 
       <template v-for="section in [coreGroups, standaloneGroups]" :key="section === coreGroups ? 'core' : 'standalone'">
         <div v-if="section.length && section[0].standalone" class="runtime-section">
@@ -118,8 +137,9 @@ function act(type, group) {
         </div>
         <div v-for="group in section" :key="group.group" class="runtime-row">
           <div class="runtime-name">
-            <strong>{{ group.name }}</strong>
-            <small :class="{ 'is-warn': group.installed?.state === 'mixed' }">当前游戏：{{ installedText(group) }}</small>
+            <strong>{{ group.name }}<span v-if="group.recommended" class="badge is-accent" title="适合你的显卡">推荐</span></strong>
+            <small>{{ group.purpose }}</small>
+            <small :class="{ 'is-warn': group.installed?.state === 'mixed' }">当前游戏：{{ installedText(group) }}<template v-if="outdated(group)">，<em>可更新到 {{ group.versions[0].version }}</em></template></small>
           </div>
           <el-select
             :model-value="current(group).version"
