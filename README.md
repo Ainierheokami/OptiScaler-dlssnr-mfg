@@ -143,8 +143,11 @@ names use `HEOKAMI_VERSION_STR` instead.
 | [RenoDX](https://github.com/clshortfuse/renodx) | DLSS-NR colour composition: luminance-ratio upgrade, OkLab hue correction, neutral-axis gamut compression and blend model | Reimplemented in `OptiScaler/shaders/dlssnr/precompile/dlssnr.hlsl`; attribution and MIT text are in `Licenses/RenoDX_ATTRIBUTION.txt`. |
 | NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | NGX、DLSS 与 Streamline 接口 | 运行库由用户从[原提供方](docs/EXTERNAL-STEAM-PACKAGE.md)获取，遵循各自的许可条款。 |
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
+| NVIDIA [Streamline](https://github.com/NVIDIA-RTX/Streamline) / [DLSS](https://github.com/NVIDIA/DLSS), [sdli1995/dlssg_for_sm86](https://github.com/sdli1995/dlssg_for_sm86), Intel [XeSS](https://github.com/intel/xess), AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | DLSS5Manager 外部运行库清单（仅登记版本、下载地址、大小和 SHA-256） | `60b3beb10` 新增 [RuntimeCatalog.json](DLSS5Manager/RuntimeCatalog.json)。未引入上述项目的代码或二进制文件，运行库由用户按需从原提供方下载，遵循各自许可条款。 |
 
 ### Recent Heokami milestones
+
+- `DLSS5Manager 1.2.0`（本地集成更新，2026-12-15，提交 `60b3beb10`，尚未发布）：新增外部运行库的下载、离线导入、SHA-256 校验、多版本缓存和按游戏部署，支持 SM86 0.4.x 独立代理并与 Core 双向互斥；修复整理备份丢失原始基线、恢复后部署记录不同步和文件占用时回滚失败。
 
 - `heokami-053`（本地集成更新，2026-12-14）：移植上游 `DisableOTA`、Unicode 长路径与接口所有权/菜单越界修复、RTX40 MFG 多 Provider 恢复、退出死锁防护及 `MatchGuides` / `RenderMotionScale` 亚原生 NR 修复；同步升级 `DLSS5Manager v1.1.0`（无边框重构、SHA-256 去重备份池、Core 与 `nvngx_dlssnr.dll` 版本库管理及 GitHub 自动发布/自更新支持）。
 
