@@ -14,7 +14,9 @@
     <FileVersion>1.2.1.0</FileVersion>
     <InformationalVersion>1.2.1</InformationalVersion>
     <PublishSingleFile>true</PublishSingleFile>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- .NET 由用户自行安装，不随包分发；装有 8 或更高的桌面运行时都能启动。压缩单文件只支持自带运行时的发布方式 -->
+    <SelfContained>false</SelfContained>
+    <RollForward>Major</RollForward>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <!-- WinForms / WebView2 切换中文输入法 (WM_INPUTLANGCHANGE, LCID 2052) 需要区域文化支持 -->
     <InvariantGlobalization>false</InvariantGlobalization>

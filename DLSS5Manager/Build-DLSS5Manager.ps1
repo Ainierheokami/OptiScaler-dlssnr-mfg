@@ -77,7 +77,9 @@ $archive = Join-Path $outputRootPath ('DLSS5Manager-v' + $managerVersion + $pack
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-& dotnet publish $project -c $Configuration -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+# 清掉上次的发布结果，避免旧文件混进安装包
+if (Test-Path -LiteralPath $publishRoot) { Remove-Item -LiteralPath $publishRoot -Recurse -Force }
+& dotnet publish $project -c $Configuration -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE -ne 0) { throw 'DLSS5Manager publish failed.' }
 
 Copy-Item -LiteralPath (Join-Path $publishRoot 'DLSS5Manager.exe') -Destination $stage

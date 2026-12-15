@@ -17,6 +17,12 @@
 - 下载、导入、校验并按游戏部署 Streamline、DLSS、XeSS、FidelityFX、SM86 和 MFG-Unlocker 等外部运行库。
 - 一键收集日志、配置、系统事件和崩溃转储，生成用于反馈问题的诊断包。
 
+## 运行要求
+
+- Windows 10 / 11 x64。
+- .NET 桌面运行时 x64，8.0 或更高版本均可，建议安装 [.NET 10](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。下载页上请选“.NET 桌面运行时”，不是“.NET 运行时”或“ASP.NET Core 运行时”。管理器安装包不自带 .NET。
+- Microsoft Edge WebView2 Runtime，Windows 11 和多数 Windows 10 已自带。
+
 ## 使用方式
 
 1. 运行 `Install-DLSS5Manager.bat`，或直接执行 `Install-DLSS5Manager.ps1`。

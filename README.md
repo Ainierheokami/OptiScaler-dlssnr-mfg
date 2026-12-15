@@ -62,7 +62,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 
 ## DLSS 5 Manager
 
-The Windows x64 manager is built as a self-contained single-file application. It accepts a local OptiScaler ZIP or extracted package directory and can also query the configured GitHub Release API. Each game entry stores its executable path, installation directory and proxy DLL name. Before an update, the manager backs up the files it will touch under `%LOCALAPPDATA%\DLSS5Manager\backups` and keeps an existing game-specific `OptiScaler.ini`.
+The Windows x64 manager is built as a framework-dependent single-file application and requires the .NET Desktop Runtime x64 (8.0 or later). It accepts a local OptiScaler ZIP or extracted package directory and can also query the configured GitHub Release API. Each game entry stores its executable path, installation directory and proxy DLL name. Before an update, the manager backs up the files it will touch under `%LOCALAPPDATA%\DLSS5Manager\backups` and keeps an existing game-specific `OptiScaler.ini`.
 
 Build a lightweight manager package with:
 
@@ -151,7 +151,7 @@ names use `HEOKAMI_VERSION_STR` instead.
 
 - `heokami-054`（本地集成更新，2026-12-15，提交 `c1569db9d`、`e8dab13a4`，尚未发布）：Core 可在 Streamline 初始化前从 `OptiScaler/dlssg_sm86/` 加载 SM86 0.4.2 / 0.4.3-bugfix2，默认关闭，同时移除 0.2.4 / 0.3.x 侧载及其四个配置项；游戏内菜单新增“MFG 解锁方案”，可切换内置方案与 MFG-Unlocker 插件；管理器支持部署两者，更新 Core 时保留 0.4.x 的 INI。
 
-- `DLSS5Manager 1.2.1`（2026-12-15，提交 `e8dab13a4`、`172f1967b`）：支持部署 SM86 0.4.x Core 扩展与 MFG-Unlocker；修复卸载后重新安装、再卸载时误删用户自行放入的同名 DLL。
+- `DLSS5Manager 1.2.1`（2026-12-15，提交 `e8dab13a4`、`172f1967b`）：支持部署 SM86 0.4.x Core 扩展与 MFG-Unlocker；修复卸载后重新安装、再卸载时误删用户自行放入的同名 DLL；安装包不再自带 .NET，需自行安装 .NET 桌面运行时 x64（8.0 或更高）。
 - `DLSS5Manager 1.2.0`（本地集成更新，2026-12-15，提交 `60b3beb10`，尚未发布）：新增外部运行库的下载、离线导入、SHA-256 校验、多版本缓存和按游戏部署，支持 SM86 0.4.x 独立代理并与 Core 双向互斥；修复整理备份丢失原始基线、恢复后部署记录不同步和文件占用时回滚失败。
 
 - `heokami-053`（本地集成更新，2026-12-14）：移植上游 `DisableOTA`、Unicode 长路径与接口所有权/菜单越界修复、RTX40 MFG 多 Provider 恢复、退出死锁防护及 `MatchGuides` / `RenderMotionScale` 亚原生 NR 修复；同步升级 `DLSS5Manager v1.1.0`（无边框重构、SHA-256 去重备份池、Core 与 `nvngx_dlssnr.dll` 版本库管理及 GitHub 自动发布/自更新支持）。
