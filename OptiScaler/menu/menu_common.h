@@ -3,15 +3,25 @@
 #include "SysUtils.h"
 #include <Config.h>
 #include "Localization.h"
+#include "menu_ui.h"
 
 #include <imgui/imgui.h>
 
 class ScopedIndent
 {
   public:
-    explicit ScopedIndent(float indent = 16.0f) : m_indent(indent) { ImGui::Indent(m_indent); }
+    // 展开成小标题的分组不缩进，与页面其余内容左对齐
+    explicit ScopedIndent(float indent = 12.0f) : m_indent(MenuUi::IsFlat() ? 0.0f : indent * MenuUi::Scale())
+    {
+        if (m_indent > 0.0f)
+            ImGui::Indent(m_indent);
+    }
 
-    ~ScopedIndent() { ImGui::Unindent(m_indent); }
+    ~ScopedIndent()
+    {
+        if (m_indent > 0.0f)
+            ImGui::Unindent(m_indent);
+    }
 
   private:
     float m_indent;
@@ -24,10 +34,14 @@ class ScopedCollapsingHeader
     {
         ImGui::PushID(label);
 
+        // 平铺成小标题时，子窗口内部不知道上面还有内容，留白要在外面加。
+        if (MenuUi::IsFlat())
+            ImGui::Dummy(ImVec2(0.0f, 10.0f * MenuUi::Scale()));
+
         ImGui::BeginChild("##CollapsingHeaderChild", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-        _headerOpen = ImGui::CollapsingHeader(MENU_AUTO(label), flags);
+        _headerOpen = MenuUi::SectionHeader(MENU_AUTO(label), flags);
         _active = true;
     }
 
@@ -158,11 +172,16 @@ class MenuCommon
     static void RenderNrCompareTags();
     static void RenderMainMenuWindow(RenderMenuContext& ctx);
 
-    // RenderMainMenuWindow section helpers. These keep the main window flow readable
-    // without changing the existing ImGui layout, labels, or setting side effects.
-    static void RenderMainMenuHeaderMessages(RenderMenuContext& ctx);
-    static void RenderTelemetryDashboard(RenderMenuContext& ctx);
-    static void RenderMainMenuTable(RenderMenuContext& ctx);
+    // 主窗口：左侧导航，右侧单页。各 Render*Settings 只负责自己那组设置，由 RenderPage 归到对应页面。
+    static void RenderNotices(RenderMenuContext& ctx);
+    static void RenderFrameJourney(RenderMenuContext& ctx);
+    static void RenderFrameTiming(RenderMenuContext& ctx);
+    static void RenderQuickSettings(RenderMenuContext& ctx);
+    static void RenderShaderBreakdown(RenderMenuContext& ctx);
+    static void RenderInterfaceSettings(RenderMenuContext& ctx);
+    static void RenderNavigation(RenderMenuContext& ctx);
+    static void RenderPage(RenderMenuContext& ctx);
+    static void CloseMenu();
     static void RenderActiveUpscalerSettings(RenderMenuContext& ctx);
     static void RenderMfgProviderSettings(RenderMenuContext& ctx);
     static void RenderFrameGenerationSelection(RenderMenuContext& ctx);
@@ -182,7 +201,6 @@ class MenuCommon
     static void RenderUpscalerInputsSettings(RenderMenuContext& ctx);
     static void RenderApiAndTextureSettings(RenderMenuContext& ctx);
     static void RenderKeybindSettings(RenderMenuContext& ctx);
-    static void RenderMainMenuGraphs(RenderMenuContext& ctx);
     static void RenderMainMenuBottomBar(RenderMenuContext& ctx);
     static void RenderMipmapBiasWindow(RenderMenuContext& ctx, ImGuiWindowFlags flags);
     static void RenderHudlessResourcesWindow(RenderMenuContext& ctx, ImGuiWindowFlags flags);

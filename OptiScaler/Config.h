@@ -774,9 +774,9 @@ class Config
     CustomOptional<int> FGShortcutKey { VK_END };
     CustomOptional<bool> LightTheme { false };
     CustomOptional<bool> OverlaysUseTheme { false };
-    CustomOptional<float> MenuAccentColorR { 0.00f };
-    CustomOptional<float> MenuAccentColorG { 0.88f };
-    CustomOptional<float> MenuAccentColorB { 0.96f };
+    CustomOptional<float> MenuAccentColorR { 0.851f };
+    CustomOptional<float> MenuAccentColorG { 0.576f };
+    CustomOptional<float> MenuAccentColorB { 0.357f };
     CustomOptional<float> MenuBGColorR { 0.0f };
     CustomOptional<float> MenuBGColorG { 0.0f };
     CustomOptional<float> MenuBGColorB { 0.0f };

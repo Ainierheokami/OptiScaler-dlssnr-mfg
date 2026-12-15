@@ -32,17 +32,7 @@ namespace DlssNr
 // The "(?)" marker every control carries, matching the rest of the menu.
 static void HelpMarker(const char* tip)
 {
-    ImGui::SameLine();
-    ImGui::TextDisabled("(?)");
-
-    if (ImGui::IsItemHovered())
-    {
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
-        ImGui::TextUnformatted(MenuText::Translate(tip));
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
+    MenuUi::HelpMarker(MenuText::Translate(tip));
 }
 
 struct ExposureTrimAnchorUi
@@ -174,7 +164,7 @@ static void RenderExposureTrimAnchorControls(CustomOptional<std::string>& stored
     const std::string addLabel =
         std::string(MENU_TEXT("Add trim anchor", u8"\u6DFB\u52A0\u4FEE\u6B63\u951A\u70B9")) + "##" + idSuffix;
     ImGui::BeginDisabled(!haveExposure);
-    if (ImGui::Button(addLabel.c_str()))
+    if (MenuUi::Button(addLabel.c_str()))
     {
         if (UpsertExposureTrimAnchorUi(anchors, exposure, sliderTrim))
             storedAnchors = SerializeExposureTrimAnchorsUi(anchors);
@@ -186,7 +176,7 @@ static void RenderExposureTrimAnchorControls(CustomOptional<std::string>& stored
     const std::string previewLabel =
         std::string(MENU_TEXT("Preview trim for current scene", u8"\u9884\u89C8\u5F53\u524D\u573A\u666F\u4FEE\u6B63")) +
         "##" + idSuffix;
-    if (ImGui::Checkbox(previewLabel.c_str(), &preview))
+    if (MenuUi::Checkbox(previewLabel.c_str(), &preview))
         previewSetting = preview;
 
     HelpMarker(MENU_TEXT(
@@ -271,7 +261,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
     float value = it != pending.end() ? it->second : (opt->has_value() ? opt->value() : def);
     bool changed = false;
 
-    if (ImGui::SliderFloat(label, &value, mn, mx, fmt))
+    if (MenuUi::SliderFloat(label, &value, mn, mx, fmt))
         pending[id] = value;
 
     if (ImGui::IsItemDeactivatedAfterEdit())
@@ -289,7 +279,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
     ImGui::SameLine();
 
     const std::string resetId = std::string(MENU_TEXT("Reset", u8"\u91CD\u7F6E")) + "##" + label;
-    if (ImGui::SmallButton(resetId.c_str()))
+    if (MenuUi::ResetButton(resetId.c_str()))
     {
         if (inheritReset)
             *opt = std::optional<float> {};
@@ -314,7 +304,7 @@ static bool InheritedProfileCombo(const char* label, CustomOptional<uint32_t, No
     if (opt->has_value())
         selected = std::clamp((int) opt->value(), 0, nameCount - 2) + 1;
 
-    if (!ImGui::Combo(label, &selected, names, nameCount))
+    if (!MenuUi::Combo(label, &selected, names, nameCount))
         return false;
 
     if (selected == 0)
@@ -331,7 +321,7 @@ template <typename T, HasDefaultValue defaultState>
 static bool ResetOptionButton(const char* id, CustomOptional<T, defaultState>* option, const T& defaultValue)
 {
     ImGui::SameLine();
-    if (!ImGui::SmallButton(id))
+    if (!MenuUi::ResetButton(id))
         return false;
 
     *option = defaultValue;
@@ -344,7 +334,7 @@ template <typename T>
 static bool ResetInheritedOptionButton(const char* id, CustomOptional<T, NoDefault>* option)
 {
     ImGui::SameLine();
-    if (!ImGui::SmallButton(id))
+    if (!MenuUi::ResetButton(id))
         return false;
 
     *option = std::optional<T> {};
@@ -559,7 +549,7 @@ static std::string PipelineOrderChinese(const PipelineLayout& layout)
 
 static void RenderPipelineEditor(Config* config)
 {
-    ImGui::SeparatorText(MENU_TEXT("Pipeline editor", u8"\u6D41\u6C34\u7EBF\u7F16\u8F91\u5668"));
+    MenuUi::SeparatorText(MENU_TEXT("Pipeline editor", u8"\u6D41\u6C34\u7EBF\u7F16\u8F91\u5668"));
     ImGui::TextWrapped("%s", MENU_TEXT(
         "Drag SR/RR, FG, or any NR layer to build the live path. NR layers keep their identity, so repeated NR nodes can have different profiles.",
         u8"\u62D6\u52A8 SR/RR\u3001FG \u6216\u4EFB\u610F NR \u5C42\u5373\u53EF\u7EC4\u5408\u5B9E\u65F6\u8DEF\u5F84\u3002NR \u5C42\u4FDD\u7559\u81EA\u8EAB\u6807\u8BC6\uFF0C\u56E0\u6B64\u53EF\u4EE5\u521B\u5EFA\u5E26\u4E0D\u540C\u914D\u7F6E\u7684\u91CD\u590D NR \u8282\u70B9\u3002"));
@@ -570,7 +560,7 @@ static void RenderPipelineEditor(Config* config)
     bool changed = false;
     bool rejected = false;
 
-    if (nrCount < MaxPassCount && ImGui::SmallButton(MENU_TEXT("+ NR layer##pipeline-add", u8"+ \u6DFB\u52A0 NR \u5C42##pipeline-add")))
+    if (nrCount < MaxPassCount && MenuUi::Button(MENU_TEXT("+ NR layer##pipeline-add", u8"+ \u6DFB\u52A0 NR \u5C42##pipeline-add")))
     {
         unsigned int profile = 0;
         while (profile < MaxPassCount && std::find_if(order.begin(), order.end(),
@@ -587,7 +577,7 @@ static void RenderPipelineEditor(Config* config)
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(nrCount <= 1);
-    if (ImGui::SmallButton(MENU_TEXT("- NR layer##pipeline-remove", u8"- \u5220\u9664 NR \u5C42##pipeline-remove")))
+    if (MenuUi::Button(MENU_TEXT("- NR layer##pipeline-remove", u8"- \u5220\u9664 NR \u5C42##pipeline-remove")))
     {
         const auto last = std::find_if(order.rbegin(), order.rend(),
             [](const PipelineNode& node) { return IsNrNode(node); });
@@ -640,12 +630,12 @@ static void RenderPipelineEditor(Config* config)
                          *static_cast<const int*>(draggedStage->Data) == index;
             if (isDragging)
             {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 0.8f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.6f, 0.9f, 0.9f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.7f, 1.0f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, MenuUi::Accent(0.35f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MenuUi::Accent(0.55f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, MenuUi::Accent(0.75f));
             }
 
-            ImGui::Button(label.c_str(), ImVec2(-1.0f, 0.0f));
+            MenuUi::Button(label.c_str(), ImVec2(-1.0f, 0.0f));
 
         if (isDragging)
         {
@@ -755,7 +745,7 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
     if (source == 0)
     {
         int preset = static_cast<int>(std::min(config->DlssNrPreset.value_or_default(), 3u));
-        if (ImGui::Combo(MENU_TEXT("Model preset##nr-dynamic", u8"\u6A21\u578B\u9884\u8BBE##nr-dynamic"), &preset, presets,
+        if (MenuUi::Combo(MENU_TEXT("Model preset##nr-dynamic", u8"\u6A21\u578B\u9884\u8BBE##nr-dynamic"), &preset, presets,
                          IM_ARRAYSIZE(presets)))
             config->DlssNrPreset = static_cast<uint32_t>(preset);
         ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-preset", u8"\u91CD\u7F6E##nr-dynamic-preset"),
@@ -765,7 +755,7 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
             u8"\u9009\u62E9 NVIDIA DLSS-NR \u6A21\u578B\u5185\u7F6E\u7684\u5904\u7406\u914D\u7F6E\u3002\u8FD9\u4E0D\u662F\u7528\u6237\u8BAD\u7EC3\u7684\u6A21\u578B\uFF0C\u4E5F\u4E0D\u662F\u72EC\u7ACB\u7684\u6A21\u578B\u6587\u4EF6\u3002"));
 
         int style = static_cast<int>(std::min(config->DlssNrStyle.value_or_default(), 2u));
-        if (ImGui::Combo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &style, styles,
+        if (MenuUi::Combo(MENU_TEXT("Style##nr-dynamic", u8"\u98CE\u683C##nr-dynamic"), &style, styles,
                          IM_ARRAYSIZE(styles)))
             config->DlssNrStyle = static_cast<uint32_t>(style);
         ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-style", u8"\u91CD\u7F6E##nr-dynamic-style"),
@@ -779,7 +769,7 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
         DeferredSlider(MENU_TEXT("Skin detail##nr-dynamic", u8"\u76AE\u80A4\u7EC6\u8282##nr-dynamic"),
                        &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
         bool mask = config->DlssNrAutoMask.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+        if (MenuUi::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
             config->DlssNrAutoMask = mask;
         ResetOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
                           &config->DlssNrAutoMask, true);
@@ -808,7 +798,7 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
                        config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
         bool mask = config->DlssNrPass2AutoMask.has_value() ? config->DlssNrPass2AutoMask.value()
                                                               : config->DlssNrAutoMask.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+        if (MenuUi::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
             config->DlssNrPass2AutoMask = mask;
         ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
                                    &config->DlssNrPass2AutoMask);
@@ -835,7 +825,7 @@ static void RenderNrLayerBody(Config* config, unsigned int source)
                    config->DlssNrSkinStructure.value_or_default(), "%.2f", true);
     bool mask = config->DlssNrPass3AutoMask.has_value() ? config->DlssNrPass3AutoMask.value()
                                                           : config->DlssNrAutoMask.value_or_default();
-    if (ImGui::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
+    if (MenuUi::Checkbox(MENU_TEXT("Auto skin mask##nr-dynamic", u8"\u81EA\u52A8\u76AE\u80A4\u8499\u7248##nr-dynamic"), &mask))
         config->DlssNrPass3AutoMask = mask;
     ResetInheritedOptionButton(MENU_TEXT("Reset##nr-dynamic-mask", u8"\u91CD\u7F6E##nr-dynamic-mask"),
                                &config->DlssNrPass3AutoMask);
@@ -850,20 +840,20 @@ static void RenderNrLayerEditor(Config* config)
     int activePasses = static_cast<int>(std::clamp(configuredPasses, 1u, DlssNr::MaxPassCount));
     auto order = DlssNr::PassOrder(*config);
 
-    ImGui::SeparatorText(MENU_TEXT("NR layer stack", u8"NR \u5C42\u53E0"));
+    MenuUi::SeparatorText(MENU_TEXT("NR layer stack", u8"NR \u5C42\u53E0"));
     ImGui::TextWrapped("%s", MENU_TEXT(
         "Insert up to three sequential NR layers. Drag a layer to change the order used by DX12 and native Vulkan; each layer keeps its own effect and mask settings.",
         u8"\u6700\u591A\u63D2\u5165\u4E09\u5C42\u8FDE\u7EED NR\u3002\u62D6\u52A8\u5C42\u5373\u53EF\u6539\u53D8 DX12 \u4E0E\u539F\u751F Vulkan \u7684\u5B9E\u9645\u987A\u5E8F\uFF1B\u6BCF\u5C42\u4FDD\u7559\u72EC\u7ACB\u7684\u6548\u679C\u4E0E\u8499\u7248\u8BBE\u7F6E\u3002"));
 
     ImGui::BeginDisabled(activePasses >= static_cast<int>(DlssNr::MaxPassCount));
-    if (ImGui::SmallButton(MENU_TEXT("+ NR layer##nr-stack-add", u8"+ \u6DFB\u52A0 NR \u5C42##nr-stack-add")))
+    if (MenuUi::Button(MENU_TEXT("+ NR layer##nr-stack-add", u8"+ \u6DFB\u52A0 NR \u5C42##nr-stack-add")))
     {
         ApplyPipelinePassCount(config, static_cast<unsigned int>(activePasses + 1));
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(activePasses <= 1);
-    if (ImGui::SmallButton(MENU_TEXT("- Remove last layer##nr-stack-remove", u8"- \u79FB\u9664\u672B\u5C42##nr-stack-remove")))
+    if (MenuUi::Button(MENU_TEXT("- Remove last layer##nr-stack-remove", u8"- \u79FB\u9664\u672B\u5C42##nr-stack-remove")))
     {
         ApplyPipelinePassCount(config, static_cast<unsigned int>(std::max(activePasses - 1, 1)));
     }
@@ -891,8 +881,8 @@ static void RenderNrLayerEditor(Config* config)
         // BUG FIX 4: \u9AD8\u4EAE\u663E\u793A\u62D6\u62FD\u76EE\u6807\u533A\u57DF
         if (isDraggingLayer && hoveredLayer == logical)
         {
-            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.3f, 0.6f, 0.9f, 0.5f));
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.4f, 0.7f, 1.0f, 0.6f));
+            ImGui::PushStyleColor(ImGuiCol_Header, MenuUi::Accent(0.22f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, MenuUi::Accent(0.32f));
         }
 
         const bool open = ImGui::TreeNodeEx("nr-layer-card", ImGuiTreeNodeFlags_DefaultOpen,
@@ -996,12 +986,12 @@ void RenderMenu(Config* config, float menuResScale)
 
     // 核心总控与恢复默认 (Master Switch & Defaults - 直接外露在卡片顶部)
     bool enabled = config->DlssNrEnabled.value_or_default();
-    if (ImGui::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
+    if (MenuUi::Checkbox(MENU_TEXT("Enable Neural Rendering", u8"\u542F\u7528\u795E\u7ECF\u6E32\u67D3"), &enabled))
         config->DlssNrEnabled = enabled;
     ResetOptionButton(MENU_TEXT("Reset##nr-enabled", u8"\u91CD\u7F6E##nr-enabled"), &config->DlssNrEnabled, false);
 
     ImGui::SameLine();
-    if (ImGui::SmallButton(MENU_TEXT("Restore DLSS-NR defaults##nr-all", u8"\u6062\u590D DLSS-NR \u9ED8\u8BA4##nr-all")))
+    if (MenuUi::Button(MENU_TEXT("Restore DLSS-NR defaults##nr-all", u8"\u6062\u590D DLSS-NR \u9ED8\u8BA4##nr-all")))
     {
         ResetDlssNrSettings(config);
         ImGuiToast resetNotice { ImGuiToastType::Info, 4000 };
@@ -1013,7 +1003,6 @@ void RenderMenu(Config* config, float menuResScale)
 
     // 快速配置预设 (Quick Style Presets)
     ImGui::Spacing();
-    ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.96f, 0.95f), "%s", MENU_TEXT("Quick Profiles:", u8"\u5FEB\u901F\u914D\u7F6E\u9884\u8BBE\uFF1A"));
     const auto quickPipeline = DlssNr::PipelineFromConfig(*config);
     const unsigned int quickPasses = quickPipeline.valid && DlssNr::PipelineNrCount(quickPipeline) > 0
                                          ? DlssNr::PipelineNrCount(quickPipeline)
@@ -1024,69 +1013,43 @@ void RenderMenu(Config* config, float menuResScale)
                             : (quickPasses == 1 && quickFullScale) ? 1
                             : (quickPasses == 1 && std::fabs(quickScale - 0.75f) < 0.005f) ? 2
                                                                                            : -1;
-    // The profile matching the current layer count and effect resolution stays lit, so the row
-    // doubles as a readout; the tooltip says exactly which settings a click overwrites.
-    const auto quickProfileButton = [quickActive](const char* label, int index, const char* tip)
+    // 与当前层数、渲染比例一致的一档保持点亮，所以这一行同时也是读数；都不一致时没有选中项。
+    int quickProfile = quickActive;
+    const char* quickProfiles[] = { MENU_TEXT("Ultra Quality", u8"极致画质"), MENU_TEXT("Balanced", u8"平衡推荐"),
+                                    MENU_TEXT("Fast eSports", u8"竞技性能") };
+    if (MenuUi::Segmented(MENU_TEXT("Quick profile", u8"快速配置"), &quickProfile, quickProfiles, IM_ARRAYSIZE(quickProfiles)))
     {
-        const bool active = quickActive == index;
-        if (active)
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        const bool pressed = ImGui::Button(label);
-        if (active)
-            ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered())
+        const unsigned int layers = quickProfile == 0 ? 2 : 1;
+        config->DlssNrPasses = layers;
+        config->DlssNrApplyAfterRR = true;
+        if (quickProfile == 2)
         {
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-            ImGui::TextUnformatted(tip);
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
+            config->DlssNrWorkingScale = 0.75f;
+            config->DlssNrApplyModel = true;
         }
-        return pressed;
-    };
-
-    if (quickProfileButton(MENU_TEXT("Ultra Quality##nr-ultra", u8"\u6781\u81F4\u753B\u8D28##nr-ultra"), 0,
-                           MENU_TEXT("2 NR layers at 100% effect resolution. Roughly twice the model cost.",
-                                     u8"2 层 NR，100% NR 渲染比例。模型开销约为 2 倍。")))
-    {
-        config->DlssNrPasses = 2;
-        config->DlssNrWorkingScale = 1.0f;
-        config->DlssNrApplyAfterRR = true;
-        ApplyPipelinePassCount(config, 2);
+        else if (quickProfile == 1)
+            config->DlssNrWorkingScale.reset();
+        else
+            config->DlssNrWorkingScale = 1.0f;
+        ApplyPipelinePassCount(config, layers);
     }
-    ImGui::SameLine();
-    if (quickProfileButton(MENU_TEXT("Balanced##nr-balanced", u8"\u5E73\u8861\u63A8\u8350##nr-balanced"), 1,
-                           MENU_TEXT("1 NR layer at 100% effect resolution. The default.",
-                                     u8"1 层 NR，100% NR 渲染比例。默认配置。")))
-    {
-        config->DlssNrPasses = 1;
-        config->DlssNrWorkingScale.reset();
-        config->DlssNrApplyAfterRR = true;
-        ApplyPipelinePassCount(config, 1);
-    }
-    ImGui::SameLine();
-    if (quickProfileButton(MENU_TEXT("Fast eSports##nr-fast", u8"\u7ADE\u6280\u6027\u80FD##nr-fast"), 2,
-                           MENU_TEXT("1 NR layer at 75% effect resolution. Lowest model cost, slightly softer result.",
-                                     u8"1 层 NR，75% NR 渲染比例。模型开销最低，画面略偏软。")))
-    {
-        config->DlssNrPasses = 1;
-        config->DlssNrWorkingScale = 0.75f;
-        config->DlssNrApplyAfterRR = true;
-        config->DlssNrApplyModel = true;
-        ApplyPipelinePassCount(config, 1);
-    }
-    ImGui::Spacing();
+    MenuUi::HelpMarker(MENU_TEXT("Ultra Quality: 2 NR layers at 100% effect resolution. Roughly twice the model cost.\n"
+                                 "Balanced: 1 NR layer at 100% effect resolution. The default.\n"
+                                 "Fast eSports: 1 NR layer at 75% effect resolution. Lowest model cost, slightly softer result.",
+                                 u8"极致画质：2 层 NR，100% NR 渲染比例。模型开销约为 2 倍。\n"
+                                 u8"平衡推荐：1 层 NR，100% NR 渲染比例。默认配置。\n"
+                                 u8"竞技性能：1 层 NR，75% NR 渲染比例。模型开销最低，画面略偏软。"));
 
     // 核心应用开关与光线重建协同 (Core Toggles & Ray Reconstruction)
     bool applyModel = config->DlssNrApplyModel.value_or_default();
-    if (ImGui::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B\u4FEE\u6539"), &applyModel))
+    if (MenuUi::Checkbox(MENU_TEXT("Apply the model", u8"\u5E94\u7528\u6A21\u578B\u4FEE\u6539"), &applyModel))
         config->DlssNrApplyModel = applyModel;
     ResetOptionButton(MENU_TEXT("Reset##nr-apply-model", u8"\u91CD\u7F6E##nr-apply-model"),
                       &config->DlssNrApplyModel, true);
 
     ImGui::SameLine();
     bool afterRR = config->DlssNrApplyAfterRR.value_or_default();
-    if (ImGui::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
+    if (MenuUi::Checkbox(MENU_TEXT("Apply after Ray Reconstruction (DX12)",
                                    u8"\u5728\u5149\u7EBF\u91CD\u5EFA\u540E\u5E94\u7528\uFF08DX12\uFF09"),
                         &afterRR))
         config->DlssNrApplyAfterRR = afterRR;
@@ -1099,7 +1062,7 @@ void RenderMenu(Config* config, float menuResScale)
     int scalePercent = pendingScale >= 0
                            ? pendingScale
                            : (int) lroundf(displayedScale * 100.0f);
-    if (ImGui::SliderInt(MENU_TEXT("Effect resolution", u8"NR \u6E32\u67D3\u6BD4\u4F8B"), &scalePercent,
+    if (MenuUi::SliderInt(MENU_TEXT("Effect resolution", u8"NR \u6E32\u67D3\u6BD4\u4F8B"), &scalePercent,
                          25, 200, "%d%%"))
         pendingScale = scalePercent;
     if (ImGui::IsItemDeactivatedAfterEdit() && pendingScale >= 0)
@@ -1108,7 +1071,7 @@ void RenderMenu(Config* config, float menuResScale)
         pendingScale = -1;
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale")))
+    if (MenuUi::ResetButton(MENU_TEXT("Reset##nr-scale", u8"\u91CD\u7F6E##nr-scale")))
     {
         config->DlssNrWorkingScale.reset();
         DlssNr::RetryAfterFailure();
@@ -1124,7 +1087,7 @@ void RenderMenu(Config* config, float menuResScale)
                                                      ? visiblePipelinePasses
                                                      : config->DlssNrPasses.value_or_default();
     int passes = (int) std::clamp(effectivePipelinePasses, 1u, DlssNr::MaxPassCount);
-    if (ImGui::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6A21\u578B\u6B21\u6570"), &passes, 1,
+    if (MenuUi::SliderInt(MENU_TEXT("Enhancement layers", u8"NR \u6A21\u578B\u6B21\u6570"), &passes, 1,
                          (int) DlssNr::MaxPassCount, passes == 1 ? "%d" :
                          MENU_TEXT("%dx model cost", u8"%d\u500D\u6A21\u578B\u5F00\u9500")))
         ApplyPipelinePassCount(config, static_cast<unsigned int>(std::clamp(
@@ -1169,13 +1132,13 @@ void RenderMenu(Config* config, float menuResScale)
                                     : "";
         if (ms.has_value())
         {
-            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
+            ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good),
                                MENU_AUTO(vulkan ? "Running natively on Vulkan - %.2f ms elapsed%s" : "Running - %.2f ms elapsed%s"),
                                ms.value(), runSuffix);
         }
         else
         {
-            ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "%s", MENU_TEXT("● DLSS-NR Active", u8"\u25CF DLSS-NR \u8FD0\u884C\u4E2D"));
+            ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), "%s", MENU_TEXT("● DLSS-NR Active", u8"\u25CF DLSS-NR \u8FD0\u884C\u4E2D"));
         }
     }
     else if (!enabled)
@@ -1195,7 +1158,7 @@ void RenderMenu(Config* config, float menuResScale)
 
         if (reason[0] != 0)
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), MENU_AUTO("Off for this session (%s): %s."),
+            ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Bad), MENU_AUTO("Off for this session (%s): %s."),
                                vulkanFailed ? "Vulkan" : "DX12", MENU_AUTO(reason));
             ImGui::SameLine();
 
@@ -1212,7 +1175,7 @@ void RenderMenu(Config* config, float menuResScale)
         else if (showVulkan)
             ImGui::TextUnformatted(MENU_AUTO("Vulkan upscaler call seen; waiting for a valid input block."));
         else
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", MENU_TEXT(
+            ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                 "○ Waiting for the game's upscaler call. If this persists, check that DLSS / FSR / XeSS is on in the game.",
                 u8"○ 等待游戏的超分调用。若长时间停留在此状态，请确认游戏内已启用 DLSS / FSR / XeSS。"));
     }
@@ -1220,7 +1183,7 @@ void RenderMenu(Config* config, float menuResScale)
     ImGui::Spacing();
 
     // 抽屉 1: 进阶神经流水线定制 (Advanced Pipeline Editor)
-    if (ImGui::TreeNode(MENU_TEXT("Advanced Pipeline Editor", u8"进阶神经流水线定制 (Advanced Pipeline Editor)")))
+    if (MenuUi::TreeNode(MENU_TEXT("Advanced Pipeline Editor", u8"进阶神经流水线定制")))
     {
         const char* order = PipelineOrderDescription();
         const auto orderChinese = PipelineOrderChinese(PipelineFromConfig(*config));
@@ -1232,7 +1195,7 @@ void RenderMenu(Config* config, float menuResScale)
     }
 
     // 抽屉 2: 高级管线时序与实验特性 (Pipeline Routing & Timing)
-    if (ImGui::TreeNode(MENU_TEXT("Pipeline Timing & Experiments", u8"\u9AD8\u7EA7\u7BA1\u7EBF\u65F6\u5E8F\u4E0E\u5B9E\u9A8C\u7279\u6027 (Pipeline & Routing)")))
+    if (MenuUi::TreeNode(MENU_TEXT("Pipeline Timing & Experiments", u8"\u9AD8\u7EA7\u7BA1\u7EBF\u65F6\u5E8F\u4E0E\u5B9E\u9A8C\u7279\u6027")))
     {
         const auto configuredGuideMode = config->DlssNrPostSrGuideModeSetting.value_or_default();
         const DlssNrPostSrGuideMode guideModes[] = {
@@ -1251,7 +1214,7 @@ void RenderMenu(Config* config, float menuResScale)
             MENU_TEXT("C: Low-resolution guide / model mapping", u8"C：低分辨率 Guide（依赖模型映射）"),
             MENU_TEXT("A: Native game guide (strict fallback)", u8"A：游戏原生 Guide（严格备选）")
         };
-        if (ImGui::Combo(MENU_TEXT("Post-SR Guide strategy", u8"Post-SR Guide 策略"), &postSrGuideMode,
+        if (MenuUi::Combo(MENU_TEXT("Post-SR Guide strategy", u8"Post-SR Guide 策略"), &postSrGuideMode,
                          postSrGuideModeLabels, IM_ARRAYSIZE(postSrGuideModeLabels)))
         {
             config->DlssNrPostSrGuideModeSetting = guideModes[std::clamp(postSrGuideMode, 0, IM_ARRAYSIZE(guideModes) - 1)];
@@ -1271,7 +1234,7 @@ void RenderMenu(Config* config, float menuResScale)
         const auto postSrPipeline = PipelineFromConfig(*config);
         if (!HasPostSrNr(postSrPipeline))
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", MENU_TEXT(
+            ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                 "Post-SR Guide strategy is inactive: the current pipeline has no NR layer between SR/RR and FG.",
                 u8"Post-SR Guide 策略当前不会生效：当前流水线在 SR/RR 与 FG 之间没有 NR 层。"));
             if (ImGui::SmallButton(MENU_TEXT(
@@ -1315,7 +1278,7 @@ void RenderMenu(Config* config, float menuResScale)
                 MENU_TEXT("3: Read game depth only", u8"3：只读取游戏深度"),
                 MENU_TEXT("4: Read game motion vectors only", u8"4：只读取游戏运动矢量")
             };
-            if (ImGui::Combo(MENU_TEXT("Strategy B diagnostics (Vulkan)", u8"B 方案诊断（Vulkan）"), &guideDiag,
+            if (MenuUi::Combo(MENU_TEXT("Strategy B diagnostics (Vulkan)", u8"B 方案诊断（Vulkan）"), &guideDiag,
                              guideDiagLabels, IM_ARRAYSIZE(guideDiagLabels)))
             {
                 config->DlssNrGuideUpscaleDiag = (uint32_t) std::clamp(guideDiag, 0, 4);
@@ -1336,7 +1299,7 @@ void RenderMenu(Config* config, float menuResScale)
 
         bool finishedPicture = config->DlssNrFinishedPicture.value_or_default();
         ImGui::BeginDisabled(afterFgConfigured);
-        if (ImGui::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
+        if (MenuUi::Checkbox(MENU_TEXT("Apply NR to the final picture", u8"\u5E94\u7528\u5230\u6700\u7EC8\u753B\u9762"),
                             &finishedPicture))
         {
             config->DlssNrFinishedPicture = finishedPicture;
@@ -1368,7 +1331,7 @@ void RenderMenu(Config* config, float menuResScale)
         {
             bool residualAcrossRr = config->DlssNrResidualAcrossRr.value_or_default();
             ImGui::BeginDisabled(deferredActive || !beforeSr);
-            if (ImGui::Checkbox(MENU_TEXT("Carry the pre-SR edit across RR (experimental)",
+            if (MenuUi::Checkbox(MENU_TEXT("Carry the pre-SR edit across RR (experimental)",
                                            u8"\u5C06 SR \u524D\u7F16\u8F91\u8DE8\u8D8A RR\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualAcrossRr))
             {
@@ -1385,7 +1348,7 @@ void RenderMenu(Config* config, float menuResScale)
 
             ImGui::BeginDisabled(deferredActive || !beforeSr || !residualAcrossRr);
             float residualBlend = config->DlssNrResidualAcrossRrBlend.value_or_default();
-            if (ImGui::SliderFloat(MENU_TEXT("Detail accumulation rate", u8"\u7EC6\u8282\u7D2F\u79EF\u901F\u7387"),
+            if (MenuUi::SliderFloat(MENU_TEXT("Detail accumulation rate", u8"\u7EC6\u8282\u7D2F\u79EF\u901F\u7387"),
                                    &residualBlend, 0.01f, 1.0f, "%.2f"))
                 config->DlssNrResidualAcrossRrBlend = std::clamp(residualBlend, 0.01f, 1.0f);
             ResetOptionButton(MENU_TEXT("Reset##nr-residual-blend", u8"\u91CD\u7F6E##nr-residual-blend"),
@@ -1396,7 +1359,7 @@ void RenderMenu(Config* config, float menuResScale)
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 2 ? 1 : 0;
         const char* precisions[] = { MENU_TEXT("FP8 (NVIDIA DLL)", u8"FP8\uFF08NVIDIA DLL\uFF09"),
                                      MENU_TEXT("attempt at NVFP4 hybrid", u8"\u5C1D\u8BD5 NVFP4 \u6DF7\u5408\u7CBE\u5EA6") };
-        if (ImGui::Combo(MENU_TEXT("Model precision", u8"\u6A21\u578B\u7CBE\u5EA6"), &precisionChoice, precisions,
+        if (MenuUi::Combo(MENU_TEXT("Model precision", u8"\u6A21\u578B\u7CBE\u5EA6"), &precisionChoice, precisions,
                          IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 2u : 0u;
         ResetOptionButton(MENU_TEXT("Reset##nr-precision", u8"\u91CD\u7F6E##nr-precision"),
@@ -1406,7 +1369,7 @@ void RenderMenu(Config* config, float menuResScale)
         if (!finishedPicture)
         {
             ImGui::BeginDisabled(afterFgConfigured);
-            if (ImGui::Checkbox(MENU_TEXT("Generate before SR, apply after SR (DLSS)",
+            if (MenuUi::Checkbox(MENU_TEXT("Generate before SR, apply after SR (DLSS)",
                                            u8"SR \u524D\u751F\u6210\uFF0CSR \u540E\u5E94\u7528\uFF08DLSS\uFF09"),
                                 &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
@@ -1419,7 +1382,7 @@ void RenderMenu(Config* config, float menuResScale)
                                    MENU_AUTO(DlssNr::DeferredDlssStatus().c_str()));
             ImGui::BeginDisabled(!deferredDlss || rayReconstruction);
             bool residualFg = config->DlssNrResidualFg.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("NR every second frame (NVIDIA FG, experimental)",
+            if (MenuUi::Checkbox(MENU_TEXT("NR every second frame (NVIDIA FG, experimental)",
                                            u8"\u6BCF\u9694\u4E00\u5E27\u8FDB\u884C NR\uFF08NVIDIA FG\uFF0C\u5B9E\u9A8C\u6027\uFF09"),
                                 &residualFg))
                 config->DlssNrResidualFg = residualFg;
@@ -1427,7 +1390,7 @@ void RenderMenu(Config* config, float menuResScale)
                               &config->DlssNrResidualFg, false);
 
             bool approxCamera = config->DlssNrResidualFgApproxCamera.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
+            if (MenuUi::Checkbox(MENU_TEXT("Allow approximate FG camera guides (experimental)",
                                            u8"\u5141\u8BB8\u8FD1\u4F3C FG \u76F8\u673A\u5F15\u5BFC\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                                 &approxCamera))
                 config->DlssNrResidualFgApproxCamera = approxCamera;
@@ -1442,10 +1405,10 @@ void RenderMenu(Config* config, float menuResScale)
         ImGui::TreePop();
     }
 
-    if (ImGui::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
+    if (MenuUi::TreeNode(MENU_TEXT("Diagnostics and capture", u8"\u8BCA\u65AD\u4E0E\u6355\u83B7")))
     {
         bool autoCapture = config->DlssNrAutoCapture.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
+        if (MenuUi::Checkbox(MENU_TEXT("Automatic sample capture", u8"\u81EA\u52A8\u6355\u83B7\u6837\u672C"), &autoCapture))
             config->DlssNrAutoCapture = autoCapture;
         ResetOptionButton(MENU_TEXT("Reset##nr-auto-capture", u8"\u91CD\u7F6E##nr-auto-capture"),
                           &config->DlssNrAutoCapture, true);
@@ -1453,7 +1416,7 @@ void RenderMenu(Config* config, float menuResScale)
             "After the pass has settled, write one bounded before/after sample set to the dlssnr-capture folder. The folder is beside OptiScaler and is replaced once per session.",
             u8"NR \u7A33\u5B9A\u540E\uFF0C\u5C06\u4E00\u7EC4\u6709\u9650\u5927\u5C0F\u7684\u5904\u7406\u524D\u540E\u6837\u672C\u5199\u5165 dlssnr-capture \u6587\u4EF6\u5939\u3002\u6587\u4EF6\u5939\u4F4D\u4E8E OptiScaler \u65C1\u8FB9\uFF0C\u6BCF\u6B21\u8FD0\u884C\u4F1A\u66FF\u6362\u3002"));
 
-        if (ImGui::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
+        if (MenuUi::Button(MENU_TEXT("Capture 8 frames now", u8"\u7ACB\u5373\u6355\u83B7\u0038\u5E27")))
             RequestCapture(8);
         if (CaptureInProgress())
         {
@@ -1462,7 +1425,7 @@ void RenderMenu(Config* config, float menuResScale)
         }
 
         bool scanExposure = config->DlssNrScanExposure.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
+        if (MenuUi::Checkbox(MENU_TEXT("Scan for exposure buffers", u8"\u626B\u63CF\u66DD\u5149\u7F13\u51B2\u533A"), &scanExposure))
             config->DlssNrScanExposure = scanExposure;
         ResetOptionButton(MENU_TEXT("Reset##nr-scan", u8"\u91CD\u7F6E##nr-scan"),
                           &config->DlssNrScanExposure, false);
@@ -1471,18 +1434,18 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\u76D1\u89C6\u53EF\u80FD\u662F\u66DD\u5149\u503C\u7684 GPU \u7F13\u51B2\u533A\u3002\u8FD9\u662F\u8BCA\u65AD\u626B\u63CF\uFF1B\u8BF7\u5148\u6821\u51C6\u5E76\u68C0\u67E5\u7ED3\u679C\uFF0C\u518D\u5C06\u626B\u63CF\u7ED3\u679C\u9009\u4E3A\u767D\u70B9\u6765\u6E90."));
 
         bool useProxy = config->DlssNrUseProxy.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
+        if (MenuUi::Checkbox(MENU_TEXT("Use driver DLSS-NR proxy", u8"\u4F7F\u7528\u9A71\u52A8\u7684\u0020DLSS-NR\u4EE3\u7406"), &useProxy))
             config->DlssNrUseProxy = useProxy;
         ResetOptionButton(MENU_TEXT("Reset##nr-proxy", u8"\u91CD\u7F6E##nr-proxy"),
                           &config->DlssNrUseProxy, false);
         bool proxyProbe = config->DlssNrProxyProbe.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
+        if (MenuUi::Checkbox(MENU_TEXT("Probe driver proxy first", u8"\u5148\u6D4B\u8BD5\u9A71\u52A8\u4EE3\u7406"), &proxyProbe))
             config->DlssNrProxyProbe = proxyProbe;
         ResetOptionButton(MENU_TEXT("Reset##nr-proxy-probe", u8"\u91CD\u7F6E##nr-proxy-probe"),
                           &config->DlssNrProxyProbe, false);
 
         bool probeD3D11 = config->DlssNrProbeD3D11.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
+        if (MenuUi::Checkbox(MENU_TEXT("Probe native D3D11 support", u8"\u6D4B\u8BD5\u539F\u751F\u0020D3D11\u0020\u652F\u6301"), &probeD3D11))
             config->DlssNrProbeD3D11 = probeD3D11;
         ResetOptionButton(MENU_TEXT("Reset##nr-d3d11-probe", u8"\u91CD\u7F6E##nr-d3d11-probe"),
                           &config->DlssNrProbeD3D11, false);
@@ -1492,7 +1455,7 @@ void RenderMenu(Config* config, float menuResScale)
     }
 
     // 抽屉 4: 画面细节与色彩风格 (Style & Appearance)
-    if (ImGui::TreeNode(MENU_TEXT("Rendering Style & Appearance", u8"\u753B\u9762\u7EC6\u8282\u4E0E\u8272\u5F69\u98CE\u683C (Style & Appearance)")))
+    if (MenuUi::TreeNode(MENU_TEXT("Rendering Style & Appearance", u8"\u753B\u9762\u7EC6\u8282\u4E0E\u8272\u5F69\u98CE\u683C")))
     {
         ImGui::Spacing();
         ImGui::PushItemWidth(220.0f * menuResScale);
@@ -1513,7 +1476,7 @@ void RenderMenu(Config* config, float menuResScale)
             if (ds < 0 || ds >= IM_ARRAYSIZE(dsNames))
                 ds = (int) Scaler::Lanczos3;
 
-            if (ImGui::Combo(MENU_TEXT("Downscaler (NR)", u8"NR \u4E0B\u91C7\u6837\u5668"), &ds, dsNames,
+            if (MenuUi::Combo(MENU_TEXT("Downscaler (NR)", u8"NR \u4E0B\u91C7\u6837\u5668"), &ds, dsNames,
                              IM_ARRAYSIZE(dsNames)))
                 config->DlssNrScalingDownscaler = (Scaler) ds;
             ResetOptionButton(MENU_TEXT("Reset##nr-downscaler", u8"\u91CD\u7F6E##nr-downscaler"),
@@ -1560,20 +1523,10 @@ void RenderMenu(Config* config, float menuResScale)
 
             // Keep both modes visible. A combo only showed the current value, which made the
             // Classic path look as if it had disappeared when the default was Matched residual.
-            ImGui::TextUnformatted(MENU_TEXT("Enlargement", u8"\u653E\u5927\u65B9\u5F0F"));
-            ImGui::SameLine();
-            if (ImGui::RadioButton(enlargeNames[0], enlarge == 0))
+            if (MenuUi::Segmented(MENU_TEXT("Enlargement", u8"\u653E\u5927\u65B9\u5F0F"), &enlarge, enlargeNames,
+                                  IM_ARRAYSIZE(enlargeNames)))
             {
-                enlarge = 0;
-                config->DlssNrTransfer = 0u;
-                DlssNr::RetryAfterFailure();
-                DlssNr::RetryAfterFailureVk();
-            }
-            ImGui::SameLine();
-            if (ImGui::RadioButton(enlargeNames[1], enlarge == 1))
-            {
-                enlarge = 1;
-                config->DlssNrTransfer = 1u;
+                config->DlssNrTransfer = enlarge == 1 ? 1u : 0u;
                 DlssNr::RetryAfterFailure();
                 DlssNr::RetryAfterFailureVk();
             }
@@ -1605,10 +1558,10 @@ void RenderMenu(Config* config, float menuResScale)
                 u8"\n\n100% \u6216\u66F4\u9AD8\u65F6\u4E24\u8005\u7B49\u4EF7\uFF1B\u8D85\u91C7\u6837\u7ED3\u679C\u4F1A\u5148\u56DE\u5230\u753B\u9762\u5C3A\u5BF8\u3002"));
         }
 
-        ImGui::SeparatorText(MENU_TEXT("How much of it lands", u8"\u5E94\u7528\u5F3A\u5EA6"));
+        MenuUi::SeparatorText(MENU_TEXT("How much of it lands", u8"\u5E94\u7528\u5F3A\u5EA6"));
 
         float transfer = config->DlssNrTransferStrength.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("Detail strength", u8"\u7EC6\u8282\u5F3A\u5EA6"), &transfer, 0.0f, 2.0f,
+        if (MenuUi::SliderFloat(MENU_TEXT("Detail strength", u8"\u7EC6\u8282\u5F3A\u5EA6"), &transfer, 0.0f, 2.0f,
                                "%.2f"))
             config->DlssNrTransferStrength = transfer;
 
@@ -1632,7 +1585,7 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u5EFA\u8BAE\u4ECE 1.25 \u5F00\u59CB\uFF1B1.5 \u9002\u5408\u5BF9\u6BD4\u3002\u5F3A\u5EA6\u4ECD\u63A7\u5236\u6A21\u578B\u672C\u8EAB\u3002"));
 
         float colour = config->DlssNrColourStrength.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("Colour strength", u8"\u989C\u8272\u5F3A\u5EA6"), &colour, 0.0f, 4.0f,
+        if (MenuUi::SliderFloat(MENU_TEXT("Colour strength", u8"\u989C\u8272\u5F3A\u5EA6"), &colour, 0.0f, 4.0f,
                                "%.2f"))
             config->DlssNrColourStrength = colour;
 
@@ -1657,7 +1610,7 @@ void RenderMenu(Config* config, float menuResScale)
             u8"\n\n\u5927\u4E8E 1 \u4F1A\u589E\u52A0\u9971\u548C\u5EA6\uFF0C\u4F46\u4ECD\u4FDD\u6301\u8272\u76F8\uFF1B1 \u662F\u6A21\u578B\u81EA\u8EAB\u989C\u8272\u3002"));
 
         float chroma = config->DlssNrChromaGuard.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("Colour guard", u8"\u989C\u8272\u4FDD\u62A4"), &chroma, 0.0f, 4.0f,
+        if (MenuUi::SliderFloat(MENU_TEXT("Colour guard", u8"\u989C\u8272\u4FDD\u62A4"), &chroma, 0.0f, 4.0f,
                                chroma < 1.0f ? MENU_TEXT("off", u8"\u5173\u95ED") : "%.2f x"))
             config->DlssNrChromaGuard = std::clamp(chroma, 0.0f, 4.0f);
 
@@ -1687,7 +1640,7 @@ void RenderMenu(Config* config, float menuResScale)
         int reversible = (int) config->DlssNrReversibleMode.value_or_default();
         if (reversible < 0 || reversible > 4)
             reversible = 0;
-        if (ImGui::Combo(MENU_TEXT("Restore original picture (experimental)", u8"\u539F\u56FE\u6062\u590D\u65B9\u5F0F\uFF08\u5B9E\u9A8C\u6027\uFF09"),
+        if (MenuUi::Combo(MENU_TEXT("Restore original picture (experimental)", u8"\u539F\u56FE\u6062\u590D\u65B9\u5F0F\uFF08\u5B9E\u9A8C\u6027\uFF09"),
                          &reversible, reversibleNames, IM_ARRAYSIZE(reversibleNames)))
             config->DlssNrReversibleMode = (uint32_t) reversible;
         ResetOptionButton(MENU_TEXT("Reset##nr-reversible", u8"\u91CD\u7F6E##nr-reversible"),
@@ -1724,20 +1677,20 @@ void RenderMenu(Config* config, float menuResScale)
     }
 
     // 抽屉 5: 皮肤与环境分离控制 (Skin and Environment Protection)
-    if (ImGui::TreeNode(MENU_TEXT("Skin and environment (final edit)",
+    if (MenuUi::TreeNode(MENU_TEXT("Skin and environment (final edit)",
                                       u8"\u76AE\u80A4\u4E0E\u73AF\u5883\uFF08\u6700\u7EC8\u7F16\u8F91\uFF09")))
         {
             ImGui::TextWrapped("%s", MENU_TEXT("Optional colour-based selection, NOT NVIDIA's automatic skin mask. Warm scenery can be selected and coloured lighting can hide skin. Check the preview. These controls affect the combined result of all passes.",
                                                u8"\u53EF\u9009\u7684\u989C\u8272\u533A\u57DF\u9009\u62E9\uFF0C\u4E0D\u662F NVIDIA \u7684\u81EA\u52A8\u76AE\u80A4\u8499\u7248\u3002\u6E29\u6696\u98CE\u666F\u53EF\u80FD\u88AB\u9009\u4E2D\uFF0C\u5F69\u8272\u5149\u7167\u4E5F\u53EF\u80FD\u906E\u4F4F\u76AE\u80A4\u3002\u8BF7\u68C0\u67E5\u9884\u89C8\u3002\u8FD9\u4E9B\u8BBE\u7F6E\u4F1A\u5F71\u54CD\u6240\u6709\u6B21\u6570\u7684\u5408\u5E76\u7ED3\u679C\u3002"));
             bool filter = config->DlssNrSkinProtection.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Separate skin / environment controls",
+            if (MenuUi::Checkbox(MENU_TEXT("Separate skin / environment controls",
                                            u8"\u5206\u79BB\u76AE\u80A4\u002F\u73AF\u5883\u63A7\u5236"), &filter))
                 config->DlssNrSkinProtection = filter;
             ResetOptionButton(MENU_TEXT("Reset##nr-skin-protection", u8"\u91CD\u7F6E##nr-skin-protection"),
                               &config->DlssNrSkinProtection, false);
             ImGui::BeginDisabled(!filter);
             bool tone = config->DlssNrSkinToneEnabled.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Allow skin tone / colour changes",
+            if (MenuUi::Checkbox(MENU_TEXT("Allow skin tone / colour changes",
                                            u8"\u5141\u8BB8\u6539\u53D8\u76AE\u80A4\u8272\u8C03\u002F\u989C\u8272"), &tone))
                 config->DlssNrSkinToneEnabled = tone;
             ResetOptionButton(MENU_TEXT("Reset##nr-skin-tone", u8"\u91CD\u7F6E##nr-skin-tone"),
@@ -1749,7 +1702,7 @@ void RenderMenu(Config* config, float menuResScale)
                 u8"\n\u5982\u9700\u540C\u65F6\u6291\u5236\u4E24\u8005\uFF0C\u8BF7\u5C06\u201C\u76AE\u80A4\u7EC6\u8282 / \u5149\u7167\u201D\u4E5F\u8BBE\u4E3A 0."));
             const auto slider = [](const char* label, const char* resetId, auto& option, float defaultValue) {
                 float v = option.value_or_default();
-                if (ImGui::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f"))
+                if (MenuUi::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f"))
                     option = v;
                 ResetOptionButton(resetId, &option, defaultValue);
             };
@@ -1768,7 +1721,7 @@ void RenderMenu(Config* config, float menuResScale)
                    MENU_TEXT("Reset##nr-environment-colour", u8"\u91CD\u7F6E##nr-environment-colour"),
                    config->DlssNrEnvironmentColour, 1.0f);
             bool preview = config->DlssNrShowSkinMask.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Preview colour-based mask", u8"\u9884\u89C8\u989C\u8272\u8499\u7248"), &preview))
+            if (MenuUi::Checkbox(MENU_TEXT("Preview colour-based mask", u8"\u9884\u89C8\u989C\u8272\u8499\u7248"), &preview))
                 config->DlssNrShowSkinMask = preview;
             ResetOptionButton(MENU_TEXT("Reset##nr-skin-preview", u8"\u91CD\u7F6E##nr-skin-preview"),
                               &config->DlssNrShowSkinMask, false);
@@ -1777,7 +1730,7 @@ void RenderMenu(Config* config, float menuResScale)
         }
 
     // 抽屉 6: 曝光与白点校准 (Exposure & White Point)
-    if (ImGui::TreeNode(MENU_TEXT("Exposure & White Point", u8"曝光与白点校准 (Exposure & White Point)")))
+    if (MenuUi::TreeNode(MENU_TEXT("Exposure & White Point", u8"曝光与白点校准")))
     {
         ImGui::Spacing();
         ImGui::PushItemWidth(220.0f * menuResScale);
@@ -1833,7 +1786,7 @@ void RenderMenu(Config* config, float menuResScale)
             if (source < 0 || source > 4)
                 source = 0;
 
-            if (ImGui::Combo(MENU_TEXT("White point method", u8"\u767D\u70B9\u65B9\u5F0F"), &source, sourceNames,
+            if (MenuUi::Combo(MENU_TEXT("White point method", u8"\u767D\u70B9\u65B9\u5F0F"), &source, sourceNames,
                              IM_ARRAYSIZE(sourceNames)))
             {
                 config->DlssNrWhitePointSource = (uint32_t) source;
@@ -1874,7 +1827,7 @@ void RenderMenu(Config* config, float menuResScale)
                 if (!vk && ex.seenFrames == 0)
                     ImGui::TextDisabled("%s", MENU_TEXT("Waiting for a frame...", u8"\u7B49\u5F85\u5E27\u6570\u636E\u2026"));
                 else if (!haveExposure)
-                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                         "This game supplies no exposure -- paper white is in use. Try the scan instead.",
                         u8"\u6E38\u620F\u6CA1\u6709\u63D0\u4F9B\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u4F7F\u7528\u7EB8\u767D\u3002\u53EF\u6539\u7528\u626B\u63CF\u65B9\u5F0F\u3002"));
                 else if (ex.exposure > 1e-6f)
@@ -1885,7 +1838,7 @@ void RenderMenu(Config* config, float menuResScale)
                     const float trim = ExposureTrimForUi(
                         baseWhitePoint, config->DlssNrWhitePointTrim.value_or_default(), trimAnchors,
                         config->DlssNrGameExposureTrimPreview.value_or_default());
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good),
                                        MENU_TEXT("Game exposure %.4f  ->  white point %.2f%s",
                                                  u8"\u6E38\u620F\u66DD\u5149 %.4f  ->  \u767D\u70B9 %.2f%s"),
                                        ex.exposure, baseWhitePoint * trim,
@@ -1893,7 +1846,7 @@ void RenderMenu(Config* config, float menuResScale)
                                                                        u8"  \uFF08\u6682\u505C\uFF1A\u672C\u5E27\u7F3A\u5931\uFF09"));
                 }
                 else if (vk)
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), "%s", MENU_TEXT(
                         "This game supplies an exposure and it is being read.",
                         u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u5F53\u524D\u6B63\u5728\u8BFB\u53D6\u3002"));
                 else
@@ -1902,7 +1855,7 @@ void RenderMenu(Config* config, float menuResScale)
             else if (source == 2)
             {
                 if (!autoEx.active)
-                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                         "GPU automatic exposure is waiting for a linear-HDR frame.",
                         u8"GPU \u81EA\u52A8\u66DD\u5149\u6B63\u5728\u7B49\u5F85\u7EBF\u6027 HDR \u5E27\u3002"));
                 else if (autoEx.exposure > 1e-6f)
@@ -1913,7 +1866,7 @@ void RenderMenu(Config* config, float menuResScale)
                     const float trim = ExposureTrimForUi(
                         baseWhitePoint, config->DlssNrAutoExposureTrim.value_or_default(), trimAnchors,
                         config->DlssNrAutoExposureTrimPreview.value_or_default());
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good),
                                        MENU_TEXT("Automatic exposure %.5f -> white point %.2f",
                                                  u8"\u81EA\u52A8\u66DD\u5149 %.5f -> \u767D\u70B9 %.2f"),
                                        autoEx.exposure, baseWhitePoint * trim);
@@ -1927,23 +1880,23 @@ void RenderMenu(Config* config, float menuResScale)
                  if (haveLiveGameExposure)
                  {
                      const float baseWhitePoint = ex.preExposure / ex.exposure;
-                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), MENU_TEXT(
+                     ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), MENU_TEXT(
                          "Automatic: using the game's exposure (white point %.2f)",
                          u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528\u6E38\u620F\u66DD\u5149\uFF08\u767D\u70B9 %.2f\uFF09"), baseWhitePoint);
                  }
                  else if (haveLiveAutoExposure)
                  {
                      const float baseWhitePoint = autoEx.preExposure / autoEx.exposure;
-                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), MENU_TEXT(
+                     ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), MENU_TEXT(
                          "Automatic: using GPU metering (white point %.2f)",
                          u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528 GPU \u6D4B\u5149\uFF08\u767D\u70B9 %.2f\uFF09"), baseWhitePoint);
                  }
                  else if (!vk && haveAnchor && anchorNow > 0.0f)
-                     ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                     ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), "%s", MENU_TEXT(
                          "Automatic: using the calibrated scan.",
                          u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u4F7F\u7528\u5DF2\u6821\u51C6\u626B\u63CF\u3002"));
                  else
-                     ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                     ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                          "Automatic: waiting for a usable source; manual paper white is active.",
                          u8"\u81EA\u52A8\u9009\u62E9\uFF1A\u6B63\u5728\u7B49\u5F85\u53EF\u7528\u6765\u6E90\uFF0C\u5F53\u524D\u4F7F\u7528\u624B\u52A8\u7EB8\u767D\u3002"));
              }
@@ -1958,17 +1911,17 @@ void RenderMenu(Config* config, float menuResScale)
                     const unsigned int watching = (unsigned int) DlssNr::ExposureScan::Report().size();
 
                     if (watching == 0)
-                        ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                        ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                             "Nothing in this game is shaped like an exposure.",
                             u8"\u6E38\u620F\u4E2D\u6CA1\u6709\u5F62\u72B6\u50CF\u66DD\u5149\u503C\u7684\u7F13\u51B2\u533A\u3002"));
                     else
-                        ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f),
+                        ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn),
                                            MENU_TEXT("Watching %u, none moving yet -- go between light and shade.",
                                                      u8"\u6B63\u5728\u89C2\u5BDF %u \u4E2A\u5019\u9009\u7F13\u51B2\u533A\uFF0C\u6682\u65E0\u53D8\u5316\uFF1B\u8BF7\u5728\u660E\u6697\u73AF\u5883\u4E4B\u95F4\u79FB\u52A8\u3002"),
                                            watching);
                 }
                 else if (!haveAnchor)
-                    ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                         "Found one. Set paper white below until the picture looks right, then press Anchor here.",
                         u8"\u627E\u5230\u4E00\u4E2A\u5019\u9009\u3002\u5148\u8C03\u6574\u4E0B\u65B9\u7EB8\u767D\uFF0C\u76F4\u5230\u753B\u9762\u6B63\u786E\uFF0C\u7136\u540E\u70B9\u51FB\u201C\u5728\u6B64\u6821\u51C6\u201D\u3002"));
                 // Once anchored, the scan -> white point readout sits above the sliders below; it is
@@ -1976,7 +1929,7 @@ void RenderMenu(Config* config, float menuResScale)
             }
             else if (haveExposure)
             {
-                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", MENU_TEXT(
+                ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good), "%s", MENU_TEXT(
                     "This game supplies an exposure -- the option above would use it.",
                     u8"\u6E38\u620F\u63D0\u4F9B\u4E86\u66DD\u5149\u503C\uFF0C\u4E0A\u65B9\u9009\u9879\u4F1A\u4F7F\u7528\u5B83\u3002"));
             }
@@ -2067,7 +2020,7 @@ void RenderMenu(Config* config, float menuResScale)
                         liveScan, config->DlssNrScanInverted.value_or_default(),
                         config->DlssNrScanTrim.value_or_default());
 
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                    ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good),
                                        MENU_TEXT("Scan %.5f  ->  white point %.2f   (%u point%s)",
                                                  u8"\u626B\u63CF %.5f  ->  \u767D\u70B9 %.2f   (%u \u4E2A\u6821\u51C6\u70B9%s)"),
                                        liveScan, w, (unsigned) anchors.size(),
@@ -2094,7 +2047,7 @@ void RenderMenu(Config* config, float menuResScale)
                 else
                     snprintf(lbl, sizeof(lbl), "%s", MENU_TEXT("Paper white", u8"\u7EB8\u767D"));
 
-                if (ImGui::SliderFloat(lbl, &pw, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
+                if (MenuUi::SliderFloat(lbl, &pw, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
                 {
                     if (editingRow)
                     {
@@ -2106,7 +2059,7 @@ void RenderMenu(Config* config, float menuResScale)
                 }
 
                 ImGui::SameLine();
-                if (ImGui::SmallButton(MENU_TEXT("Reset##paper-white", u8"\u91CD\u7F6E##paper-white")))
+                if (MenuUi::ResetButton(MENU_TEXT("Reset##paper-white", u8"\u91CD\u7F6E##paper-white")))
                 {
                     if (editingRow)
                     {
@@ -2137,7 +2090,7 @@ void RenderMenu(Config* config, float menuResScale)
             {
                 float trim = config->DlssNrScanTrim.value_or_default();
 
-                if (ImGui::SliderFloat(MENU_TEXT("Trim (x the scan)", u8"\u626B\u63CF\u4FEE\u6B63\uFF08\u500D\u6570\uFF09"), &trim,
+                if (MenuUi::SliderFloat(MENU_TEXT("Trim (x the scan)", u8"\u626B\u63CF\u4FEE\u6B63\uFF08\u500D\u6570\uFF09"), &trim,
                                        0.25f, 4.0f, "%.2fx",
                                        ImGuiSliderFlags_Logarithmic))
                     config->DlssNrScanTrim = std::clamp(trim, 0.25f, 4.0f);
@@ -2159,7 +2112,7 @@ void RenderMenu(Config* config, float menuResScale)
                                                     : DlssNr::GetAutoExposureStatus();
             if (!ae.active)
             {
-                ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.25f, 1.0f), "%s", MENU_TEXT(
+                ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Warn), "%s", MENU_TEXT(
                     "GPU automatic exposure is waiting for a linear-HDR frame.",
                     u8"GPU \u81EA\u52A8\u66DD\u5149\u6B63\u5728\u7B49\u5F85\u7EBF\u6027 HDR \u5E27\u3002"));
             }
@@ -2167,7 +2120,7 @@ void RenderMenu(Config* config, float menuResScale)
             {
                 const float baseWhitePoint = ae.preExposure / ae.exposure;
                 const float trim = std::clamp(config->DlssNrAutoExposureTrim.value_or_default(), 0.25f, 50.0f);
-                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                ImGui::TextColored(MenuUi::ToneColor(MenuUi::Tone::Good),
                                    MENU_TEXT("Auto exposure %.5f  ->  white point %.2f",
                                              u8"\u81EA\u52A8\u66DD\u5149 %.5f  ->  \u767D\u70B9 %.2f"),
                                    ae.exposure, baseWhitePoint * trim);
@@ -2178,14 +2131,14 @@ void RenderMenu(Config* config, float menuResScale)
             }
 
             float trim = config->DlssNrAutoExposureTrim.value_or_default();
-            if (ImGui::SliderFloat(MENU_TEXT("Auto exposure trim", u8"\u81EA\u52A8\u66DD\u5149\u4FEE\u6B63"),
+            if (MenuUi::SliderFloat(MENU_TEXT("Auto exposure trim", u8"\u81EA\u52A8\u66DD\u5149\u4FEE\u6B63"),
                                    &trim, 0.25f, 50.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
                 config->DlssNrAutoExposureTrim = std::clamp(trim, 0.25f, 50.0f);
             ResetOptionButton(MENU_TEXT("Reset##auto-exposure-trim", u8"\u91CD\u7F6E##auto-exposure-trim"),
                               &config->DlssNrAutoExposureTrim, 5.0f);
 
             float protection = config->DlssNrAutoExposureShadowProtection.value_or_default();
-            if (ImGui::SliderFloat(MENU_TEXT("Highlight protection", u8"\u9AD8\u5149\u4FDD\u62A4"),
+            if (MenuUi::SliderFloat(MENU_TEXT("Highlight protection", u8"\u9AD8\u5149\u4FDD\u62A4"),
                                    &protection, 0.0f, 100.0f, "%.0f%%"))
                 config->DlssNrAutoExposureShadowProtection = std::clamp(protection, 0.0f, 100.0f);
             ResetOptionButton(MENU_TEXT("Reset##auto-exposure-protection", u8"\u91CD\u7F6E##auto-exposure-protection"),
@@ -2211,7 +2164,7 @@ void RenderMenu(Config* config, float menuResScale)
             float trim = ofScan ? config->DlssNrScanTrim.value_or_default()
                                 : config->DlssNrWhitePointTrim.value_or_default();
 
-            if (ImGui::SliderFloat(ofScan ? MENU_TEXT("Trim (x the scan)", u8"\u626B\u63CF\u4FEE\u6B63\uFF08\u500D\u6570\uFF09")
+            if (MenuUi::SliderFloat(ofScan ? MENU_TEXT("Trim (x the scan)", u8"\u626B\u63CF\u4FEE\u6B63\uFF08\u500D\u6570\uFF09")
                                           : MENU_TEXT("Trim (x the game's exposure)", u8"\u6E38\u620F\u66DD\u5149\u4FEE\u6B63\uFF08\u500D\u6570\uFF09"),
                                    &trim,
                                    0.25f, 50.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
@@ -2226,7 +2179,7 @@ void RenderMenu(Config* config, float menuResScale)
 
             // Deliberately always present rather than greyed at 1. The point of it is that the safe
             // value is one click away without having to know what the safe value is.
-            if (ImGui::SmallButton(MENU_TEXT("Reset##wptrim", u8"\u91CD\u7F6E##wptrim")))
+            if (MenuUi::ResetButton(MENU_TEXT("Reset##wptrim", u8"\u91CD\u7F6E##wptrim")))
             {
                 if (ofScan)
                     config->DlssNrScanTrim = 1.0f;
@@ -2268,7 +2221,7 @@ void RenderMenu(Config* config, float menuResScale)
             // of anything that can be bounded here. One tester was still improving at 100.
             float wpScale = config->DlssNrWhitePointScale.value_or_default();
 
-            if (ImGui::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
+            if (MenuUi::SliderFloat(MENU_TEXT("Paper white", u8"\u7EB8\u767D"), &wpScale, 0.25f, 2000.0f, "%.2fx",
                                    ImGuiSliderFlags_Logarithmic))
                 config->DlssNrWhitePointScale = wpScale;
 
@@ -2304,7 +2257,7 @@ void RenderMenu(Config* config, float menuResScale)
         // Highlight guard, directly under the white point / trim -- it bounds the model's edit and
         // belongs with the exposure controls it works alongside.
         float maxRatio = config->DlssNrMaxRatio.value_or_default();
-        if (ImGui::SliderFloat(MENU_TEXT("Highlight guard", u8"\u9AD8\u5149\u4FDD\u62A4"), &maxRatio, 1.0f, 8.0f,
+        if (MenuUi::SliderFloat(MENU_TEXT("Highlight guard", u8"\u9AD8\u5149\u4FDD\u62A4"), &maxRatio, 1.0f, 8.0f,
                                "%.1fx"))
             config->DlssNrMaxRatio = maxRatio;
 
@@ -2351,7 +2304,7 @@ void RenderMenu(Config* config, float menuResScale)
 
                 if (wpSource == 3)
                 {
-                    if (ImGui::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
+                    if (MenuUi::Checkbox(MENU_TEXT("Show the light meter on screen", u8"\u5728\u5C4F\u5E55\u4E0A\u663E\u793A\u5149\u5EA6\u8BA1"),
                                         &meter))
                         config->DlssNrScanMeter = meter;
                     ResetOptionButton(MENU_TEXT("Reset##scan-meter", u8"\u91CD\u7F6E##scan-meter"),
@@ -2393,7 +2346,7 @@ void RenderMenu(Config* config, float menuResScale)
                 // chosen source and it currently has a value to capture.
                 ImGui::BeginDisabled(live <= 0.0f || !isSource);
 
-                if (ImGui::Button(MENU_TEXT("Anchor here", u8"\u5728\u6B64\u6821\u51C6")))
+                if (MenuUi::Button(MENU_TEXT("Anchor here", u8"\u5728\u6B64\u6821\u51C6")))
                 {
                     // What to capture. Before the first point, the paper white above (an absolute value
                     // with the wide range a fresh game needs). After that, the EFFECTIVE white point the
@@ -2504,7 +2457,7 @@ void RenderMenu(Config* config, float menuResScale)
                 if (anchors.size() == 1)
                 {
                     bool inverted = config->DlssNrScanInverted.value_or_default();
-                    if (ImGui::Checkbox(MENU_TEXT("The number runs the other way",
+                    if (MenuUi::Checkbox(MENU_TEXT("The number runs the other way",
                                                    u8"\u6570\u503C\u65B9\u5411\u76F8\u53CD"), &inverted))
                         config->DlssNrScanInverted = inverted;
                     ResetOptionButton(MENU_TEXT("Reset##scan-inverted", u8"\u91CD\u7F6E##scan-inverted"),
@@ -2525,7 +2478,7 @@ void RenderMenu(Config* config, float menuResScale)
                 // Everything below is read-out rather than control: what the scan is looking at and
                 // how to tell whether it found the right thing. Folded away because the two decisions
                 // that matter -- anchor, and which way the number runs -- are above it.
-                if (ImGui::TreeNode(MENU_TEXT("Exposure Buffer Telemetry", u8"曝光缓冲区扫描遥测")))
+                if (MenuUi::TreeNode(MENU_TEXT("Exposure Buffer Telemetry", u8"曝光缓冲区扫描遥测")))
                 {
                     const auto found = DlssNr::ExposureScan::Report();
                     const char* why = DlssNr::ExposureScan::Status();
@@ -2555,8 +2508,8 @@ void RenderMenu(Config* config, float menuResScale)
                             // Moving is the whole signal, so it is the thing that is coloured.
                             const char* motionStatus = c.moves ? MENU_TEXT("MOVES", u8"\u53D8\u5316\u4E2D")
                                                                : MENU_TEXT("flat so far", u8"\u6682\u65E0\u53D8\u5316");
-                            ImGui::TextColored(c.moves ? ImVec4(0.45f, 0.8f, 0.45f, 1.0f)
-                                                       : ImVec4(0.6f, 0.6f, 0.6f, 1.0f),
+                            ImGui::TextColored(c.moves ? MenuUi::ToneColor(MenuUi::Tone::Good)
+                                                       : MenuUi::ToneColor(MenuUi::Tone::Idle),
                                                "%zu. %s = %.5f  (seen %.5f..%.5f) %s", i + 1,
                                                c.shape.c_str(), c.latest, c.lowest, c.highest,
                                                motionStatus);
@@ -2581,7 +2534,7 @@ void RenderMenu(Config* config, float menuResScale)
 }
 
     // 抽屉 7: 画面对比与调试视图 (Compare & Debug Views)
-    if (ImGui::TreeNode(MENU_TEXT("Compare & Debug Views", u8"画面对比与调试视图 (Compare & Debug)")))
+    if (MenuUi::TreeNode(MENU_TEXT("Compare & Debug Views", u8"画面对比与调试视图")))
     {
         ImGui::Spacing();
         ImGui::PushItemWidth(220.0f * menuResScale);
@@ -2590,7 +2543,7 @@ void RenderMenu(Config* config, float menuResScale)
         // clean way to A/B our own settings (a moving scene confounds every other comparison). See
         // design/frame-hold.md.
         bool held = config->DlssNrHoldFrame.value_or_default();
-        if (ImGui::Checkbox(MENU_TEXT("Hold frame", u8"\u51BB\u7ED3\u5E27"), &held))
+        if (MenuUi::Checkbox(MENU_TEXT("Hold frame", u8"\u51BB\u7ED3\u5E27"), &held))
             config->DlssNrHoldFrame = held;
         ResetOptionButton(MENU_TEXT("Reset##compare-hold", u8"\u91CD\u7F6E##compare-hold"),
                           &config->DlssNrHoldFrame, false);
@@ -2614,7 +2567,7 @@ void RenderMenu(Config* config, float menuResScale)
             MENU_TEXT("Wipe", u8"\u64E6\u9664")
         };
         int compare = (int) config->DlssNrCompare.value_or_default();
-        if (ImGui::Combo(MENU_TEXT("Compare", u8"\u5BF9\u6BD4\u6A21\u5F0F"), &compare, compareNames,
+        if (MenuUi::Combo(MENU_TEXT("Compare", u8"\u5BF9\u6BD4\u6A21\u5F0F"), &compare, compareNames,
                          IM_ARRAYSIZE(compareNames)))
             config->DlssNrCompare = (uint32_t) compare;
         ResetOptionButton(MENU_TEXT("Reset##compare-mode", u8"\u91CD\u7F6E##compare-mode"),
@@ -2637,13 +2590,13 @@ void RenderMenu(Config* config, float menuResScale)
         if (compare != 0)
         {
             bool swap = config->DlssNrCompareSwap.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Swap sides", u8"\u4EA4\u6362\u4E24\u4FA7"), &swap))
+            if (MenuUi::Checkbox(MENU_TEXT("Swap sides", u8"\u4EA4\u6362\u4E24\u4FA7"), &swap))
                 config->DlssNrCompareSwap = swap;
             ResetOptionButton(MENU_TEXT("Reset##compare-swap", u8"\u91CD\u7F6E##compare-swap"),
                               &config->DlssNrCompareSwap, false);
 
             bool tags = config->DlssNrCompareTags.value_or_default();
-            if (ImGui::Checkbox(MENU_TEXT("Label the sides", u8"\u6807\u8BB0\u4E24\u4FA7"), &tags))
+            if (MenuUi::Checkbox(MENU_TEXT("Label the sides", u8"\u6807\u8BB0\u4E24\u4FA7"), &tags))
                 config->DlssNrCompareTags = tags;
             ResetOptionButton(MENU_TEXT("Reset##compare-tags", u8"\u91CD\u7F6E##compare-tags"),
                               &config->DlssNrCompareTags, false);
@@ -2659,7 +2612,7 @@ void RenderMenu(Config* config, float menuResScale)
             if (tags)
             {
                 float tagScale = config->DlssNrTagScale.value_or_default();
-                if (ImGui::SliderFloat(MENU_TEXT("Label size", u8"\u6807\u7B7E\u5927\u5C0F"), &tagScale, 0.5f, 5.0f,
+                if (MenuUi::SliderFloat(MENU_TEXT("Label size", u8"\u6807\u7B7E\u5927\u5C0F"), &tagScale, 0.5f, 5.0f,
                                        "%.1fx"))
                     config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
                 ResetOptionButton(MENU_TEXT("Reset##compare-tag-scale", u8"\u91CD\u7F6E##compare-tag-scale"),
@@ -2678,7 +2631,7 @@ void RenderMenu(Config* config, float menuResScale)
         if (compare == 1)
         {
             float zoom = config->DlssNrCompareZoom.value_or_default();
-            if (ImGui::SliderFloat(MENU_TEXT("Zoom", u8"\u7F29\u653E"), &zoom, 1.0f, 2.0f, "%.2f"))
+            if (MenuUi::SliderFloat(MENU_TEXT("Zoom", u8"\u7F29\u653E"), &zoom, 1.0f, 2.0f, "%.2f"))
                 config->DlssNrCompareZoom = std::clamp(zoom, 1.0f, 2.0f);
             ResetOptionButton(MENU_TEXT("Reset##compare-zoom", u8"\u91CD\u7F6E##compare-zoom"),
                               &config->DlssNrCompareZoom, 1.0f);
@@ -2696,7 +2649,7 @@ void RenderMenu(Config* config, float menuResScale)
         if (compare == 2)
         {
             float split = config->DlssNrCompareSplit.value_or_default();
-            if (ImGui::SliderFloat(MENU_TEXT("Split", u8"\u5206\u5272\u4F4D\u7F6E"), &split, 0.0f, 1.0f, "%.2f"))
+            if (MenuUi::SliderFloat(MENU_TEXT("Split", u8"\u5206\u5272\u4F4D\u7F6E"), &split, 0.0f, 1.0f, "%.2f"))
                 config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
             ResetOptionButton(MENU_TEXT("Reset##compare-split", u8"\u91CD\u7F6E##compare-split"),
                               &config->DlssNrCompareSplit, 0.5f);
@@ -2714,7 +2667,7 @@ void RenderMenu(Config* config, float menuResScale)
             MENU_TEXT("Difference (amplified)", u8"\u5DEE\u5F02\uFF08\u653E\u5927\uFF09")
         };
         int debugView = (int) config->DlssNrDebugView.value_or_default();
-        if (ImGui::Combo(MENU_TEXT("Debug view", u8"\u8C03\u8BD5\u89C6\u56FE"), &debugView, debugNames,
+        if (MenuUi::Combo(MENU_TEXT("Debug view", u8"\u8C03\u8BD5\u89C6\u56FE"), &debugView, debugNames,
                          IM_ARRAYSIZE(debugNames)))
             config->DlssNrDebugView = (uint32_t) debugView;
         ResetOptionButton(MENU_TEXT("Reset##debug-view", u8"\u91CD\u7F6E##debug-view"),

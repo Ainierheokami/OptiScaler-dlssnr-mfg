@@ -51,7 +51,7 @@ struct ScopedCard
     explicit ScopedCard(const char* title)
     {
         if (title != nullptr && title[0] != '\0')
-            ImGui::SeparatorText(title);
+            MenuUi::SeparatorText(title);
         else
             ImGui::Separator();
     }
@@ -286,11 +286,11 @@ void Api_TextColored(float r, float g, float b, float a, const char* text)
     WrappedText(text, &color);
 }
 
-bool Api_Button(const char* label) { return _draw != nullptr && label != nullptr && ImGui::Button(label); }
+bool Api_Button(const char* label) { return _draw != nullptr && label != nullptr && MenuUi::Button(label); }
 
 bool Api_Checkbox(const char* label, bool* value)
 {
-    return _draw != nullptr && label != nullptr && value != nullptr && ImGui::Checkbox(label, value);
+    return _draw != nullptr && label != nullptr && value != nullptr && MenuUi::Checkbox(label, value);
 }
 
 bool Api_SliderFloat(const char* label, float* value, float min, float max, const char* format)
@@ -298,7 +298,7 @@ bool Api_SliderFloat(const char* label, float* value, float min, float max, cons
     if (_draw == nullptr || label == nullptr || value == nullptr)
         return false;
 
-    return ImGui::SliderFloat(label, value, min, max, format != nullptr ? format : "%.3f",
+    return MenuUi::SliderFloat(label, value, min, max, format != nullptr ? format : "%.3f",
                               ImGuiSliderFlags_AlwaysClamp);
 }
 
@@ -307,7 +307,7 @@ bool Api_SliderInt(const char* label, int32_t* value, int32_t min, int32_t max, 
     if (_draw == nullptr || label == nullptr || value == nullptr)
         return false;
 
-    return ImGui::SliderInt(label, value, min, max, format != nullptr ? format : "%d", ImGuiSliderFlags_AlwaysClamp);
+    return MenuUi::SliderInt(label, value, min, max, format != nullptr ? format : "%d", ImGuiSliderFlags_AlwaysClamp);
 }
 
 bool Api_ItemDeactivatedAfterEdit() { return _draw != nullptr && ImGui::IsItemDeactivatedAfterEdit(); }
@@ -322,7 +322,7 @@ bool Api_Combo(const char* label, int32_t* current, const char* const* items, in
     const char* preview = validIndex ? items[*current] : "";
     bool changed = false;
 
-    if (ImGui::BeginCombo(label, preview))
+    if (MenuUi::BeginCombo(label, preview))
     {
         for (int32_t i = 0; i < itemCount; i++)
         {
