@@ -41,7 +41,7 @@ const proxyOptions = [
 ]
 
 const emptyState = () => ({
-  managerVersion: '1.2.1',
+  managerVersion: '1.2.2',
   busy: false,
   maximized: false,
   localWorkspaceCoreRoot: null,
@@ -87,6 +87,7 @@ const bridgeAvailable = ref(false)
 const gameQuery = ref('')
 const pendingAction = ref('')
 const runtimeProgress = ref(null)
+const runtimeDownloads = ref([])
 const logView = ref(null)
 const logOpen = ref(false)
 const diagnosticsOptions = reactive({ eventHours: 24, includeDumps: true, configureLocalDumps: false })
@@ -249,7 +250,8 @@ async function confirmDeleteDlssNr() {
 }
 
 function handleRuntimeAction(type, payload) {
-  if (type === 'runtimeCancel') send(type)
+  // 下载在后台排队，不占用管理器的其他操作
+  if (type === 'runtimeCancel' || type === 'runtimeDownload') send(type, payload)
   else run(type, { ...payload, gameId: selectedGame.value?.id })
 }
 
@@ -343,6 +345,8 @@ function applyMessage(event) {
     Object.assign(state, message.state)
   } else if (message.type === 'runtimeProgress') {
     runtimeProgress.value = message.progress
+  } else if (message.type === 'runtimeDownloads') {
+    runtimeDownloads.value = message.downloads
   } else if (message.type === 'networkTest') {
     networkTesting.value = false
     networkResults.value = message.results
@@ -698,6 +702,7 @@ onUnmounted(() => {
               v-if="state.runtimes.length"
               :groups="state.runtimes"
               :progress="runtimeProgress"
+              :downloads="runtimeDownloads"
               :busy="state.busy"
               :can-deploy="state.can.deployRuntime"
               :game-name="selectedGame?.name"

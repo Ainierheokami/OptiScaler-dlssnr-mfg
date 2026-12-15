@@ -1,10 +1,12 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import RuntimeBatch from './RuntimeBatch.vue'
 import { ArrowDown, CircleCheck, Close, Delete, Download, InfoFilled, Upload } from '@element-plus/icons-vue'
 
 const props = defineProps({
   groups: { type: Array, required: true },
   progress: { type: Object, default: null },
+  downloads: { type: Array, default: () => [] },
   busy: Boolean,
   canDeploy: Boolean,
   gameName: { type: String, default: '' }
@@ -12,6 +14,7 @@ const props = defineProps({
 const emit = defineEmits(['action', 'remove'])
 
 const open = ref(false)
+const batchOpen = ref(false)
 const chosen = reactive({})
 
 const coreGroups = computed(() => props.groups.filter(group => !group.standalone))
@@ -47,9 +50,38 @@ function isInstalled(group) {
   return group.installed?.state === 'installed' && group.installed.version === current(group).version
 }
 
+function downloadOf(group, version) {
+  return props.downloads.find(item => item.group === group.group && item.version === version.version)
+}
+
 function progressFor(group) {
+  const version = current(group)
+  const download = downloadOf(group, version)
+  if (download) return { ...download, cancel: { group: download.group, version: download.version } }
   const progress = props.progress
-  return progress && progress.group === group.group ? progress : null
+  return progress?.group === group.group && progress.version === version.version ? { ...progress, cancel: {} } : null
+}
+
+// 第三方 MFG 方案互斥且按需使用，批量下载时默认不勾选
+const optionalGroups = ['sidecar', 'standalone', 'mfgunlocker']
+const batchItems = computed(() => props.groups
+  .map(group => ({ group, version: current(group) }))
+  .filter(({ group, version }) => version.cache !== 'ready' && !downloadOf(group, version))
+  .map(({ group, version }) => ({
+    group: group.group,
+    name: group.name,
+    version: version.version,
+    sizeMb: version.sizeMb,
+    optional: optionalGroups.includes(group.group)
+  })))
+const queueText = computed(() => {
+  const running = props.downloads.filter(item => item.running).length
+  const waiting = props.downloads.length - running
+  return waiting ? `正在下载 ${running} 个，排队 ${waiting} 个` : `正在下载 ${running} 个`
+})
+
+function download(items) {
+  emit('action', 'runtimeDownload', { items })
 }
 
 function act(type, group) {
@@ -63,7 +95,8 @@ function act(type, group) {
       <el-icon class="log-caret"><ArrowDown /></el-icon>
       <strong>其他运行库</strong>
       <span>Streamline、DLSS、XeSS、FidelityFX、SM86、MFG-Unlocker</span>
-      <span class="count">已下载 {{ readyCount }} / {{ versionCount }}</span>
+      <span v-if="downloads.length" class="count is-active">{{ queueText }}</span>
+      <span v-else class="count">已下载 {{ readyCount }} / {{ versionCount }}</span>
     </button>
 
     <div v-show="open" id="runtime-list" class="runtime-list">
@@ -71,6 +104,12 @@ function act(type, group) {
         <el-icon><InfoFilled /></el-icon>
         <span>从 GitHub 上的原提供方下载（可在右上角的网络设置中开启加速），按内置清单核对大小和 SHA-256。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
       </p>
+
+      <div class="runtime-tools">
+        <span>{{ downloads.length ? queueText : '可以连续点击多个下载，最多同时下载 3 个，其余自动排队。' }}</span>
+        <el-button v-if="downloads.length" size="small" text :icon="Close" @click="emit('action', 'runtimeCancel', { all: true })">全部取消</el-button>
+        <el-button size="small" :icon="Download" :disabled="!batchItems.length" @click="batchOpen = true">批量下载</el-button>
+      </div>
 
       <template v-for="section in [coreGroups, standaloneGroups]" :key="section === coreGroups ? 'core' : 'standalone'">
         <div v-if="section.length && section[0].standalone" class="runtime-section">
@@ -100,7 +139,7 @@ function act(type, group) {
           <div v-if="progressFor(group)" class="runtime-progress">
             <span>{{ progressFor(group).stage }}</span>
             <el-progress :percentage="progressFor(group).percent" :stroke-width="6" />
-            <el-button size="small" text :icon="Close" @click="emit('action', 'runtimeCancel', {})">取消</el-button>
+            <el-button size="small" text :icon="Close" @click="emit('action', 'runtimeCancel', progressFor(group).cancel)">取消</el-button>
           </div>
           <template v-else>
             <span
@@ -117,7 +156,7 @@ function act(type, group) {
                 <el-button size="small" text type="danger" :icon="Delete" title="删除缓存" aria-label="删除缓存" :disabled="busy" @click="emit('remove', group, current(group))" />
               </template>
               <template v-else>
-                <el-button size="small" :icon="Download" :disabled="busy" @click="act('runtimeDownload', group)">下载</el-button>
+                <el-button size="small" :icon="Download" @click="download([{ group: group.group, version: current(group).version }])">下载</el-button>
                 <el-button size="small" text :icon="Upload" title="导入已下载的原始文件" :disabled="busy" @click="act('runtimeImport', group)">导入</el-button>
               </template>
             </div>
@@ -125,5 +164,6 @@ function act(type, group) {
         </div>
       </template>
     </div>
+    <RuntimeBatch v-model="batchOpen" :items="batchItems" @download="download" />
   </div>
 </template>

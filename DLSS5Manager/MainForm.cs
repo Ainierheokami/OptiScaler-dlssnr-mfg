@@ -60,6 +60,9 @@ public sealed class MainForm : Form
     private string? _lastDiagnosticsPath;
     private string? _lastDiagnosticsGame;
     private readonly RuntimeService _runtimes;
+    private readonly RuntimeDownloadQueue _runtimeDownloads;
+    private int _runtimeDownloadsDone;
+    private int _runtimeDownloadsFailed;
     private Dictionary<string, RuntimeInstallState> _runtimeInstalls = [];
     private string? _runtimeInstallsGameId;
     private CancellationTokenSource? _runtimeOperation;
@@ -72,8 +75,16 @@ public sealed class MainForm : Form
         NetworkService.Current = NetworkConfig.FromSettings(_settings);
         _runtimes = new RuntimeService(_store);
         _runtimes.CleanStaging();
+        _runtimeDownloads = new RuntimeDownloadQueue(
+            (item, progress, token) => _runtimes.DownloadAsync(item, progress, token));
+        _runtimeDownloads.Changed += PostRuntimeDownloads;
+        _runtimeDownloads.Finished += OnRuntimeDownloadFinished;
         BuildUi();
-        FormClosed += (_, _) => SaveSettings();
+        FormClosed += (_, _) =>
+        {
+            _runtimeDownloads.CancelAll();
+            SaveSettings();
+        };
         Shown += async (_, _) => await InitializeWebViewAsync();
     }
 
@@ -262,7 +273,7 @@ public sealed class MainForm : Form
                 or "deployDlssNrOnly"
                 or "installCurrent" or "installAll" or "restore" or "uninstall" or "pruneBackups"
                 or "removeGame" or "setProxy" or "collectDiagnostics"
-                or "runtimeDownload" or "runtimeImport" or "runtimeVerify" or "runtimeDelete"
+                or "runtimeImport" or "runtimeVerify" or "runtimeDelete"
                 or "runtimePlan" or "runtimeDeploy";
             // 后台检测会打开游戏目录里的 DLL，写入前必须先停下
             if (mutatesFiles && !_busy)
@@ -331,7 +342,7 @@ public sealed class MainForm : Form
                     await DeployDlssNrOnlyAsync(ReadString(root, "gameId"));
                     break;
                 case "runtimeDownload":
-                    await DownloadRuntimeAsync(ReadString(root, "group"), ReadString(root, "version"));
+                    QueueRuntimeDownloads(root);
                     break;
                 case "runtimeImport":
                     await ImportRuntimeAsync(ReadString(root, "group"), ReadString(root, "version"));
@@ -349,7 +360,7 @@ public sealed class MainForm : Form
                     await DeployRuntimeAsync(ReadString(root, "gameId"), ReadString(root, "group"), ReadString(root, "version"));
                     break;
                 case "runtimeCancel":
-                    _runtimeOperation?.Cancel();
+                    CancelRuntime(root);
                     break;
                 case "saveNetwork":
                     SaveNetwork(ReadNetworkConfig(root));
@@ -680,6 +691,12 @@ public sealed class MainForm : Form
 
     private async Task SelfUpdateManagerAsync()
     {
+        if (_runtimeDownloads.IsActive)
+        {
+            PostToast("info", "还有运行库正在下载，升级会重启管理器。请等待下载完成或先取消。");
+            return;
+        }
+
         SetBusy(true);
         try
         {
@@ -913,22 +930,83 @@ public sealed class MainForm : Form
         }
     }
 
-    private Task DownloadRuntimeAsync(string? group, string? version)
+    private void QueueRuntimeDownloads(JsonElement root)
     {
-        var item = _runtimes.Find(group, version);
-        return RunRuntimeOperationAsync("下载运行库失败", async token =>
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return;
+
+        var requested = items.EnumerateArray()
+            .Select(x => _runtimes.Find(ReadString(x, "group"), ReadString(x, "version")))
+            .ToList();
+        if (!_runtimeDownloads.IsActive)
+            _runtimeDownloadsDone = _runtimeDownloadsFailed = 0;
+        foreach (var item in requested.Where(x => _runtimes.GetCacheState(x) != RuntimeCacheState.Ready))
         {
-            AppendLog($"开始下载 {item.Name} {item.Version}（{item.DownloadBytes / 1048576.0:F1} MB）...");
-            var progress = new Progress<RuntimeProgress>(PostRuntimeProgress);
-            await Task.Run(() => _runtimes.DownloadAsync(item, progress, token), token);
-            AppendLog($"已下载并校验完成：{item.Name} {item.Version}");
-            PostToast("success", $"{item.Name} {item.Version} 已就绪");
-        });
+            if (_runtimeDownloads.Enqueue(item))
+                AppendLog($"已加入下载：{item.Name} {item.Version}（{item.DownloadBytes / 1048576.0:F1} MB）");
+        }
+    }
+
+    private void CancelRuntime(JsonElement root)
+    {
+        if (ReadBool(root, "all", false))
+            _runtimeDownloads.CancelAll();
+        else if (ReadString(root, "group") is { } group)
+            _runtimeDownloads.Cancel(_runtimes.Find(group, ReadString(root, "version")));
+        else
+            _runtimeOperation?.Cancel();
+    }
+
+    private void OnRuntimeDownloadFinished(RuntimeItem item, Exception? failure)
+    {
+        if (IsDisposed || Disposing)
+            return;
+
+        var name = $"{item.Name} {item.Version}";
+        if (failure is OperationCanceledException)
+        {
+            AppendLog($"已取消下载：{name}，未完成的文件已丢弃。");
+        }
+        else if (failure is not null)
+        {
+            _runtimeDownloadsFailed++;
+            ReportError($"下载 {name} 失败", failure);
+        }
+        else
+        {
+            _runtimeDownloadsDone++;
+            AppendLog($"已下载并校验完成：{name}");
+        }
+
+        PushState();
+        if (_runtimeDownloads.IsActive || _runtimeDownloadsDone == 0)
+            return;
+        PostToast(
+            _runtimeDownloadsFailed == 0 ? "success" : "warning",
+            _runtimeDownloadsDone + _runtimeDownloadsFailed == 1
+                ? $"{name} 已就绪"
+                : _runtimeDownloadsFailed == 0
+                    ? $"{_runtimeDownloadsDone} 个运行库已全部下载完成"
+                    : $"下载结束：{_runtimeDownloadsDone} 个完成，{_runtimeDownloadsFailed} 个失败，失败的可以重新下载");
+    }
+
+    private void PostRuntimeDownloads() =>
+        PostMessage(new { type = "runtimeDownloads", downloads = _runtimeDownloads.Snapshot() });
+
+    /// <summary>正在下载的版本不能同时导入、校验或删除缓存。</summary>
+    private bool IsRuntimeDownloading(RuntimeItem item)
+    {
+        if (!_runtimeDownloads.Contains(item))
+            return false;
+        PostToast("info", $"{item.Name} {item.Version} 正在下载，请等待完成或先取消。");
+        return true;
     }
 
     private Task ImportRuntimeAsync(string? group, string? version)
     {
         var item = _runtimes.Find(group, version);
+        if (IsRuntimeDownloading(item))
+            return Task.CompletedTask;
         using var dialog = new OpenFileDialog
         {
             Filter = "运行库文件 (*.dll;*.zip)|*.dll;*.zip|所有文件 (*.*)|*.*",
@@ -953,6 +1031,8 @@ public sealed class MainForm : Form
     private Task VerifyRuntimeAsync(string? group, string? version)
     {
         var item = _runtimes.Find(group, version);
+        if (IsRuntimeDownloading(item))
+            return Task.CompletedTask;
         return RunRuntimeOperationAsync("校验运行库失败", async token =>
         {
             var valid = await Task.Run(() => _runtimes.VerifyAsync(item, token), token);
@@ -966,6 +1046,8 @@ public sealed class MainForm : Form
     private void DeleteRuntime(string? group, string? version)
     {
         var item = _runtimes.Find(group, version);
+        if (IsRuntimeDownloading(item))
+            return;
         _runtimes.DeleteCache(item);
         AppendLog($"已删除缓存：{item.Name} {item.Version}（游戏目录中的文件不受影响）");
         PostToast("success", "已删除缓存");
