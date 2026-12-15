@@ -9,10 +9,10 @@
     <AssemblyName>DLSS5Manager</AssemblyName>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <RootNamespace>DLSS5Manager</RootNamespace>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
-    <InformationalVersion>1.1.0</InformationalVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <InformationalVersion>1.2.0</InformationalVersion>
     <PublishSingleFile>true</PublishSingleFile>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -26,6 +26,8 @@
   <ItemGroup>
     <!-- The diagnostics collector is the one shipped in the Core package; embedding it keeps a single source. -->
     <EmbeddedResource Include="..\Collect-OptiScalerDiagnostics.ps1" LogicalName="Collect-OptiScalerDiagnostics.ps1" Link="Assets\Collect-OptiScalerDiagnostics.ps1" />
+    <!-- 运行库只以清单形式随程序发布，DLL 由用户按需下载或导入 -->
+    <EmbeddedResource Include="RuntimeCatalog.json" LogicalName="RuntimeCatalog.json" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="WebUi\dist\**\*">

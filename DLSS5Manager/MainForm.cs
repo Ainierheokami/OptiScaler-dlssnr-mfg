@@ -59,10 +59,18 @@ public sealed class MainForm : Form
     private FormWindowState _lastWindowState = FormWindowState.Normal;
     private string? _lastDiagnosticsPath;
     private string? _lastDiagnosticsGame;
+    private readonly RuntimeService _runtimes;
+    private Dictionary<string, RuntimeInstallState> _runtimeInstalls = [];
+    private string? _runtimeInstallsGameId;
+    private CancellationTokenSource? _runtimeOperation;
+    private CancellationTokenSource? _runtimeDetection;
+    private Task _runtimeDetectionTask = Task.CompletedTask;
 
     public MainForm()
     {
         _settings = _store.Load();
+        _runtimes = new RuntimeService(_store);
+        _runtimes.CleanStaging();
         BuildUi();
         FormClosed += (_, _) => SaveSettings();
         Shown += async (_, _) => await InitializeWebViewAsync();
@@ -252,7 +260,12 @@ public sealed class MainForm : Form
                 or "importDlssNr" or "scanSystemDlssNr" or "importScannedDlssNr" or "selectDlssNr" or "deleteDlssNr"
                 or "deployDlssNrOnly"
                 or "installCurrent" or "installAll" or "restore" or "uninstall" or "pruneBackups"
-                or "removeGame" or "setProxy" or "collectDiagnostics";
+                or "removeGame" or "setProxy" or "collectDiagnostics"
+                or "runtimeDownload" or "runtimeImport" or "runtimeVerify" or "runtimeDelete"
+                or "runtimePlan" or "runtimeDeploy";
+            // 后台检测会打开游戏目录里的 DLL，写入前必须先停下
+            if (mutatesFiles && !_busy)
+                await StopRuntimeDetectionAsync();
             if (_busy && mutatesFiles)
             {
                 PostToast("info", "正在处理上一个操作，请稍候。");
@@ -316,6 +329,27 @@ public sealed class MainForm : Form
                 case "deployDlssNrOnly":
                     await DeployDlssNrOnlyAsync(ReadString(root, "gameId"));
                     break;
+                case "runtimeDownload":
+                    await DownloadRuntimeAsync(ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimeImport":
+                    await ImportRuntimeAsync(ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimeVerify":
+                    await VerifyRuntimeAsync(ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimeDelete":
+                    DeleteRuntime(ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimePlan":
+                    await PlanRuntimeAsync(ReadString(root, "gameId"), ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimeDeploy":
+                    await DeployRuntimeAsync(ReadString(root, "gameId"), ReadString(root, "group"), ReadString(root, "version"));
+                    break;
+                case "runtimeCancel":
+                    _runtimeOperation?.Cancel();
+                    break;
                 case "setProxy":
                     SetProxy(ReadString(root, "gameId"), ReadString(root, "proxyName"));
                     break;
@@ -358,6 +392,9 @@ public sealed class MainForm : Form
                     BeginWindowDrag();
                     break;
             }
+
+            if (mutatesFiles || type is "selectGame" or "addGame")
+                StartRuntimeDetection();
         }
         catch (Exception ex)
         {
@@ -460,6 +497,7 @@ public sealed class MainForm : Form
         RefreshGameList();
         if (_package is null)
             AppendLog("尚未载入 Core 核心包。可导入本地 ZIP/目录、工作区构建产物或从 GitHub 下载。");
+        StartRuntimeDetection();
     }
 
     private async Task SelectPackageAsync(bool folder)
@@ -801,6 +839,221 @@ public sealed class MainForm : Form
         {
             SetBusy(false);
         }
+    }
+
+    // ------------------------------------------------------------ 外部运行库
+
+    private void StartRuntimeDetection()
+    {
+        if (_busy || SelectedProfile() is not { } profile || !Directory.Exists(profile.InstallDirectory))
+            return;
+        _runtimeDetection?.Cancel();
+        _runtimeDetection = new CancellationTokenSource();
+        _runtimeDetectionTask = DetectRuntimesAsync(profile, _runtimeDetectionTask, _runtimeDetection.Token);
+    }
+
+    private async Task DetectRuntimesAsync(GameProfile profile, Task previous, CancellationToken cancellationToken)
+    {
+        await previous;
+        try
+        {
+            var installs = await Task.Run(
+                () => _runtimes.DetectAsync(profile.InstallDirectory, cancellationToken), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _runtimeInstalls = installs;
+            _runtimeInstallsGameId = profile.Id;
+            PushState();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"{profile.Name}：运行库版本检测失败：{ex.Message}");
+        }
+    }
+
+    private Task StopRuntimeDetectionAsync()
+    {
+        _runtimeDetection?.Cancel();
+        return _runtimeDetectionTask;
+    }
+
+    /// <summary>运行库操作的公共外壳：占用忙碌状态、支持取消、统一报告错误。</summary>
+    private async Task RunRuntimeOperationAsync(string failureTitle, Func<CancellationToken, Task> operation)
+    {
+        using var cancellation = new CancellationTokenSource();
+        _runtimeOperation = cancellation;
+        SetBusy(true);
+        try
+        {
+            await operation(cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            AppendLog("已取消运行库操作，未完成的文件已丢弃。");
+            PostToast("info", "已取消。");
+        }
+        catch (Exception ex)
+        {
+            ReportError(failureTitle, ex);
+        }
+        finally
+        {
+            _runtimeOperation = null;
+            PostRuntimeProgress(null);
+            SetBusy(false);
+        }
+    }
+
+    private Task DownloadRuntimeAsync(string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        return RunRuntimeOperationAsync("下载运行库失败", async token =>
+        {
+            AppendLog($"开始下载 {item.Name} {item.Version}（{item.DownloadBytes / 1048576.0:F1} MB）...");
+            var progress = new Progress<RuntimeProgress>(PostRuntimeProgress);
+            await Task.Run(() => _runtimes.DownloadAsync(item, progress, token), token);
+            AppendLog($"已下载并校验完成：{item.Name} {item.Version}");
+            PostToast("success", $"{item.Name} {item.Version} 已就绪");
+        });
+    }
+
+    private Task ImportRuntimeAsync(string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "运行库文件 (*.dll;*.zip)|*.dll;*.zip|所有文件 (*.*)|*.*",
+            Title = $"导入 {item.Name} {item.Version}：{string.Join("、", item.Sources.Select(x => x.FileName))}",
+            CheckFileExists = true,
+            Multiselect = item.Sources.Count > 1,
+            RestoreDirectory = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return Task.CompletedTask;
+
+        var paths = dialog.FileNames;
+        return RunRuntimeOperationAsync("导入运行库失败", async token =>
+        {
+            var progress = new Progress<RuntimeProgress>(PostRuntimeProgress);
+            await Task.Run(() => _runtimes.ImportAsync(item, paths, progress, token), token);
+            AppendLog($"已导入并校验完成：{item.Name} {item.Version}");
+            PostToast("success", $"{item.Name} {item.Version} 已就绪");
+        });
+    }
+
+    private Task VerifyRuntimeAsync(string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        return RunRuntimeOperationAsync("校验运行库失败", async token =>
+        {
+            var valid = await Task.Run(() => _runtimes.VerifyAsync(item, token), token);
+            AppendLog(valid
+                ? $"校验完成：{item.Name} {item.Version} 与清单一致。"
+                : $"校验失败：{item.Name} {item.Version} 的缓存已损坏，请重新下载或导入。");
+            PostToast(valid ? "success" : "error", valid ? "缓存文件与清单一致" : "缓存已损坏，请重新下载或导入");
+        });
+    }
+
+    private void DeleteRuntime(string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        _runtimes.DeleteCache(item);
+        AppendLog($"已删除缓存：{item.Name} {item.Version}（游戏目录中的文件不受影响）");
+        PostToast("success", "已删除缓存");
+    }
+
+    private Task PlanRuntimeAsync(string? gameId, string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        if (FindProfile(gameId) is not { } profile)
+        {
+            PostToast("info", "请先从左侧选择一个游戏。");
+            return Task.CompletedTask;
+        }
+
+        return RunRuntimeOperationAsync("生成部署预览失败", async token =>
+        {
+            var plan = await Task.Run(() => _runtimes.BuildPlanAsync(item, profile, token), token);
+            if (plan.BlockReason is not null)
+            {
+                AppendLog($"{profile.Name}：无法部署 {item.Name} {item.Version}：{plan.BlockReason}");
+                PostToast("warning", plan.BlockReason);
+                return;
+            }
+
+            PostMessage(new
+            {
+                type = "runtimePlan",
+                plan = new
+                {
+                    gameId = profile.Id,
+                    gameName = profile.Name,
+                    group = item.Group,
+                    version = item.Version,
+                    name = item.Name,
+                    write = plan.Files.Keys.Order().Select(x => new
+                    {
+                        path = x,
+                        overwrites = File.Exists(Path.Combine(profile.InstallDirectory, x))
+                    }).ToArray(),
+                    remove = plan.Remove,
+                    keep = plan.Keep,
+                    warnings = plan.Warnings
+                }
+            });
+        });
+    }
+
+    private Task DeployRuntimeAsync(string? gameId, string? group, string? version)
+    {
+        var item = _runtimes.Find(group, version);
+        if (FindProfile(gameId) is not { } profile)
+            return Task.CompletedTask;
+
+        return RunRuntimeOperationAsync("部署运行库失败", async token =>
+        {
+            // 预览后目录可能已变化，部署前重新生成计划
+            var plan = await Task.Run(() => _runtimes.BuildPlanAsync(item, profile, token), token);
+            var progress = new Progress<string>(message => AppendLog($"{profile.Name}：{message}"));
+            var result = await InstallerService.DeployRuntimeAsync(plan, profile, _store, progress, token);
+            profile.LastBackupPath = result.BackupPath;
+            profile.LastUpdatedUtc = DateTimeOffset.UtcNow;
+            profile.DeployedFiles = result.DeployedFiles;
+            SaveSettings();
+            RefreshGameList(profile.Id);
+            AppendLog($"{profile.Name}：已部署 {item.Name} {item.Version}（{result.FilesCopied} 个文件）。");
+            PostToast("success", $"已为 {profile.Name} 部署 {item.Name} {item.Version}");
+        });
+    }
+
+    private void PostRuntimeProgress(RuntimeProgress? progress)
+    {
+        // Progress<T> 的回调可能晚于操作结束才到达，此时不再显示
+        if (progress is not null && _runtimeOperation is null)
+            return;
+        PostMessage(new { type = "runtimeProgress", progress });
+    }
+
+    private object[] BuildRuntimeView(GameProfile? profile)
+    {
+        var detected = profile is not null && profile.Id == _runtimeInstallsGameId;
+        return _runtimes.Catalog.GroupBy(x => x.Group).Select(group => (object)new
+        {
+            group = group.Key,
+            name = group.First().Name,
+            standalone = group.First().IsStandalone,
+            installed = detected && _runtimeInstalls.TryGetValue(group.Key, out var install) ? install : null,
+            versions = group.Select(item => new
+            {
+                version = item.Version,
+                sizeMb = Math.Round(item.DownloadBytes / 1048576.0, 1),
+                cache = _runtimes.GetCacheState(item).ToString().ToLowerInvariant(),
+                files = item.Files.Count(),
+                sources = item.Sources.Select(x => new { url = x.Url, sha256 = x.Sha256 }).ToArray()
+            }).ToArray()
+        }).ToArray();
     }
 
     private DlssNrEntry? ActiveDlssNr()
@@ -1242,9 +1495,10 @@ public sealed class MainForm : Form
             return;
         if (string.IsNullOrWhiteSpace(profile.LastBackupPath) &&
             string.IsNullOrWhiteSpace(profile.ManagedProxyName) &&
-            string.IsNullOrWhiteSpace(profile.InstalledVersion))
+            string.IsNullOrWhiteSpace(profile.InstalledVersion) &&
+            profile.DeployedFiles.Count == 0)
         {
-            PostToast("info", "这个游戏没有由管理器安装的 OptiScaler。");
+            PostToast("info", "这个游戏没有由管理器安装的文件。");
             return;
         }
 
@@ -1345,7 +1599,8 @@ public sealed class MainForm : Form
         var canUninstall = hasGame &&
             (!string.IsNullOrWhiteSpace(profile?.LastBackupPath) ||
              !string.IsNullOrWhiteSpace(profile?.ManagedProxyName) ||
-             !string.IsNullOrWhiteSpace(profile?.InstalledVersion)) &&
+             !string.IsNullOrWhiteSpace(profile?.InstalledVersion) ||
+             profile?.DeployedFiles.Count > 0) &&
             !_busy;
         var guidance = _busy
             ? "正在处理，请不要关闭管理器或启动相关游戏。"
@@ -1442,9 +1697,11 @@ public sealed class MainForm : Form
                 lastPath = _lastDiagnosticsPath,
                 lastGame = _lastDiagnosticsGame
             },
+            runtimes = BuildRuntimeView(profile),
             logs = _logs.ToArray(),
             can = new
             {
+                deployRuntime = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 installCurrent = canInstallCurrent,
                 installAll = canInstallAll,
                 deployDlssNr = hasGame && activeNr is not null && Directory.Exists(profile?.InstallDirectory) && !_busy,
@@ -1570,21 +1827,21 @@ public sealed class MainForm : Form
         PostToast("error", $"{title}：{ex.Message}");
     }
 
-    private void PushState()
+    private bool CanPost => _webReady && !IsDisposed && _webView.CoreWebView2 is not null;
+
+    private void PostMessage(object payload)
     {
-        if (!_webReady || _webView.CoreWebView2 is null || IsDisposed)
-            return;
-        var message = JsonSerializer.Serialize(new { type = "state", state = BuildState() }, _jsonOptions);
-        _webView.CoreWebView2.PostWebMessageAsJson(message);
+        if (CanPost)
+            _webView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload, _jsonOptions));
     }
 
-    private void PostToast(string level, string message)
+    private void PushState()
     {
-        if (!_webReady || _webView.CoreWebView2 is null || IsDisposed)
-            return;
-        var payload = JsonSerializer.Serialize(new { type = "toast", level, message }, _jsonOptions);
-        _webView.CoreWebView2.PostWebMessageAsJson(payload);
+        if (CanPost)
+            PostMessage(new { type = "state", state = BuildState() });
     }
+
+    private void PostToast(string level, string message) => PostMessage(new { type = "toast", level, message });
 
     private static string? ReadString(JsonElement root, string propertyName)
     {

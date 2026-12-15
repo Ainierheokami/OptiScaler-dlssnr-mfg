@@ -145,7 +145,40 @@ public static class InstallerService
                 touched,
                 [],
                 progress,
-                cancellationToken);
+                cancellationToken,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["nvngx_dlssnr.dll"] = dlssNr.Sha256 });
+        }, cancellationToken);
+    }
+
+    /// <summary>执行运行库部署计划。不改变 Core 版本和代理名，备份与回滚沿用同一套快照。</summary>
+    public static Task<InstallationResult> DeployRuntimeAsync(
+        RuntimeDeployPlan plan,
+        GameProfile profile,
+        AppStore store,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            if (plan.BlockReason is not null)
+                throw new InvalidOperationException(plan.BlockReason);
+            ValidateProfile(profile);
+
+            var touched = new HashSet<string>(plan.Files.Keys, StringComparer.OrdinalIgnoreCase);
+            touched.UnionWith(plan.Remove);
+            return ExecuteAtomicDeploy(
+                Path.GetFullPath(profile.InstallDirectory),
+                profile,
+                store,
+                $"{plan.Item.Group}-{plan.Item.Version}",
+                null,
+                NormalizeProxyName(profile.ManagedProxyName ?? profile.ProxyName),
+                plan.Files,
+                touched,
+                plan.Remove,
+                progress,
+                cancellationToken,
+                plan.ExpectedHashes);
         }, cancellationToken);
     }
 
@@ -164,6 +197,8 @@ public static class InstallerService
         var managedProxyNames = DetectManagedProxyNames(profile);
         if (!Directory.Exists(gameDirectory))
             throw new DirectoryNotFoundException($"游戏目录不存在：{gameDirectory}");
+        if (RuntimeService.HasStandaloneProxy(gameDirectory))
+            throw new InvalidOperationException("该游戏已安装 SM86 独立代理，不能与 OptiScaler Core 混装。请先恢复或卸载独立代理。");
 
         var packageFiles = Directory.EnumerateFiles(package.RootDirectory, "*", SearchOption.AllDirectories)
             .Where(path => !Path.GetFileName(path).Equals("OptiScaler.dll", StringComparison.OrdinalIgnoreCase))
@@ -226,7 +261,10 @@ public static class InstallerService
             touched,
             staleProxyNames,
             progress,
-            cancellationToken);
+            cancellationToken,
+            dlssNr is null
+                ? null
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["nvngx_dlssnr.dll"] = dlssNr.Sha256 });
     }
 
     private static InstallationResult ExecuteAtomicDeploy(
@@ -238,9 +276,10 @@ public static class InstallerService
         string proxyName,
         Dictionary<string, string> deploymentFiles,
         HashSet<string> touched,
-        List<string> staleProxyNames,
+        List<string> staleFiles,
         IProgress<string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? expectedHashes = null)
     {
         var backupDirectory = store.CreateBackupDirectory(profile.Id, versionLabel);
         var manifest = new BackupManifest
@@ -344,7 +383,11 @@ public static class InstallerService
                 File.Copy(deployment.Value, stagedPath, true);
                 if (!File.Exists(stagedPath) || new FileInfo(stagedPath).Length != new FileInfo(deployment.Value).Length)
                     throw new IOException($"暂存文件校验失败：{deployment.Key}");
-                newDeployed[deployment.Key] = AppStore.ComputeFileSha256(stagedPath);
+                var stagedSha = AppStore.ComputeFileSha256(stagedPath);
+                if (expectedHashes is not null && expectedHashes.TryGetValue(deployment.Key, out var expected) &&
+                    !string.Equals(expected, stagedSha, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"{deployment.Key} 的 SHA-256 与入库记录不符，未写入游戏目录。");
+                newDeployed[deployment.Key] = stagedSha;
             }
 
             progress?.Report("正在原子写入目标目录...");
@@ -356,15 +399,15 @@ public static class InstallerService
                 File.Move(stagedPath, destination, true);
             }
 
-            foreach (var staleProxyName in staleProxyNames)
+            foreach (var staleFile in staleFiles)
             {
-                var staleProxyPath = Path.Combine(gameDirectory, staleProxyName);
-                if (!File.Exists(staleProxyPath))
+                newDeployed.Remove(staleFile);
+                var stalePath = Path.Combine(gameDirectory, staleFile);
+                if (!File.Exists(stalePath))
                     continue;
 
-                File.Delete(staleProxyPath);
-                newDeployed.Remove(staleProxyName);
-                progress?.Report($"已清理旧代理文件：{staleProxyName}");
+                File.Delete(stalePath);
+                progress?.Report($"已清理旧版文件：{staleFile}");
             }
 
             progress?.Report(
@@ -429,8 +472,21 @@ public static class InstallerService
             var manifest = LoadLatestManifest(profile);
             progress?.Report("正在恢复最近一次安装前的文件...");
             RestoreManifest(manifest, store);
+            ReconcileDeployedFiles(profile, manifest);
             progress?.Report("恢复完成。");
         });
+    }
+
+    // 恢复后磁盘上是快照里的旧文件，部署记录必须同步，否则后续会把它们误判为用户文件或残留
+    private static void ReconcileDeployedFiles(GameProfile profile, BackupManifest manifest)
+    {
+        foreach (var entry in manifest.Entries)
+        {
+            if (entry.ExistedBefore && entry.Kind == "managed" && !string.IsNullOrWhiteSpace(entry.Sha256))
+                profile.DeployedFiles[entry.RelativePath] = entry.Sha256;
+            else if (!entry.ExistedBefore || entry.Kind != "config")
+                profile.DeployedFiles.Remove(entry.RelativePath);
+        }
     }
 
     public static Task UninstallAsync(GameProfile profile, AppStore store, IProgress<string>? progress = null)
@@ -475,12 +531,14 @@ public static class InstallerService
             // 清理已记录为管理器自行部署、但在初始基线之前不存在的残留文件
             if (profile.DeployedFiles is not null)
             {
-                foreach (var relative in profile.DeployedFiles.Keys)
+                foreach (var (relative, deployedSha) in profile.DeployedFiles)
                 {
                     if (restoredPaths.Contains(relative) || relative.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
                         continue;
                     var path = Path.Combine(profile.InstallDirectory, relative);
-                    if (File.Exists(path))
+                    // 没有基线可恢复时，只删除仍与部署记录一致的文件，不碰用户后来替换的内容
+                    if (File.Exists(path) && string.Equals(
+                            AppStore.ComputeFileSha256(path), deployedSha, StringComparison.OrdinalIgnoreCase))
                         File.Delete(path);
                 }
             }
@@ -501,12 +559,18 @@ public static class InstallerService
             int removedSnapshots = 0;
             if (candidates.Count > 2)
             {
-                // 保留第 1 份（初始基线，供安全卸载）和最后 1 份（供恢复最近一次操作）
-                var keepSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                // 保留最后 1 份（供恢复最近一次操作），以及每个相对路径首次出现的快照：
+                // 运行库可能在后续操作中才首次覆盖某个文件，只留第 1 份会丢掉它的原始基线
+                var keepSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { candidates[^1].ManifestPath };
+                if (!string.IsNullOrWhiteSpace(profile.LastBackupPath))
+                    keepSet.Add(AppStore.ManifestPath(profile.LastBackupPath));
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var candidate in candidates)
                 {
-                    candidates[0].ManifestPath,
-                    candidates[^1].ManifestPath
-                };
+                    // 必须遍历全部条目，不能用会短路的 Any
+                    if (candidate.Manifest.Entries.Count(entry => seenPaths.Add(entry.RelativePath)) > 0)
+                        keepSet.Add(candidate.ManifestPath);
+                }
 
                 foreach (var candidate in candidates)
                 {
@@ -720,6 +784,10 @@ public static class InstallerService
 
                 if (sourceFile is not null)
                 {
+                    // 内容未变则跳过：游戏运行时被占用的 DLL 不会让回滚本身失败
+                    if (!string.IsNullOrWhiteSpace(entry.Sha256) && File.Exists(destination) && string.Equals(
+                            AppStore.ComputeFileSha256(destination), entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                        continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                     File.Copy(sourceFile, destination, true);
                 }

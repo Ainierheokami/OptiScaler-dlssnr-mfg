@@ -1,0 +1,129 @@
+<script setup>
+import { computed, reactive, ref } from 'vue'
+import { ArrowDown, CircleCheck, Close, Delete, Download, InfoFilled, Upload } from '@element-plus/icons-vue'
+
+const props = defineProps({
+  groups: { type: Array, required: true },
+  progress: { type: Object, default: null },
+  busy: Boolean,
+  canDeploy: Boolean,
+  gameName: { type: String, default: '' }
+})
+const emit = defineEmits(['action', 'remove'])
+
+const open = ref(false)
+const chosen = reactive({})
+
+const coreGroups = computed(() => props.groups.filter(group => !group.standalone))
+const standaloneGroups = computed(() => props.groups.filter(group => group.standalone))
+const versionCount = computed(() => props.groups.reduce((sum, group) => sum + group.versions.length, 0))
+const readyCount = computed(() => props.groups.reduce(
+  (sum, group) => sum + group.versions.filter(version => version.cache === 'ready').length, 0))
+
+// 默认选中游戏里正在用的版本，否则选清单中的第一个（最新）
+function current(group) {
+  const version = chosen[group.group] || group.installed?.version
+  return group.versions.find(item => item.version === version) || group.versions[0]
+}
+
+function cacheChip(version) {
+  if (version.cache === 'ready') return { tone: 'is-ready', text: '已下载' }
+  if (version.cache === 'broken') return { tone: 'is-danger', text: '缓存损坏' }
+  return { tone: 'is-muted', text: '未下载' }
+}
+
+function installedText(group) {
+  const installed = group.installed
+  if (!installed) return '—'
+  switch (installed.state) {
+    case 'installed': return installed.version
+    case 'mixed': return '版本不一致'
+    case 'unknown': return installed.version ? `其他版本 ${installed.version}` : '其他版本'
+    default: return '无'
+  }
+}
+
+function isInstalled(group) {
+  return group.installed?.state === 'installed' && group.installed.version === current(group).version
+}
+
+function progressFor(group) {
+  const progress = props.progress
+  return progress && progress.group === group.group ? progress : null
+}
+
+function act(type, group) {
+  emit('action', type, { group: group.group, version: current(group).version })
+}
+</script>
+
+<template>
+  <div class="runtime-box">
+    <button class="runtime-toggle" :class="{ 'is-open': open }" type="button" :aria-expanded="open" aria-controls="runtime-list" @click="open = !open">
+      <el-icon class="log-caret"><ArrowDown /></el-icon>
+      <strong>其他运行库</strong>
+      <span>Streamline、DLSS、XeSS、FidelityFX、SM86</span>
+      <span class="count">已下载 {{ readyCount }} / {{ versionCount }}</span>
+    </button>
+
+    <div v-show="open" id="runtime-list" class="runtime-list">
+      <p class="note">
+        <el-icon><InfoFilled /></el-icon>
+        <span>从 GitHub 上的原提供方下载，按内置清单核对大小和 SHA-256。“部署”只写入当前游戏{{ gameName ? `“${gameName}”` : '' }}，会先给出预览。</span>
+      </p>
+
+      <template v-for="section in [coreGroups, standaloneGroups]" :key="section === coreGroups ? 'core' : 'standalone'">
+        <div v-if="section.length && section[0].standalone" class="runtime-section">
+          <h4>独立代理</h4>
+          <p>自带 version.dll，不经过 OptiScaler Core，也不能和 Core 装在同一个游戏里。仅限 DX12 与 RTX 20 / 30。</p>
+        </div>
+        <div v-for="group in section" :key="group.group" class="runtime-row">
+          <div class="runtime-name">
+            <strong>{{ group.name }}</strong>
+            <small :class="{ 'is-warn': group.installed?.state === 'mixed' }">当前游戏：{{ installedText(group) }}</small>
+          </div>
+          <el-select
+            :model-value="current(group).version"
+            class="runtime-select"
+            :aria-label="`${group.name} 版本`"
+            :disabled="busy"
+            @change="value => { chosen[group.group] = value }"
+          >
+            <el-option
+              v-for="version in group.versions"
+              :key="version.version"
+              :value="version.version"
+              :label="`${version.version} · ${version.sizeMb} MB`"
+            />
+          </el-select>
+
+          <div v-if="progressFor(group)" class="runtime-progress">
+            <span>{{ progressFor(group).stage }}</span>
+            <el-progress :percentage="progressFor(group).percent" :stroke-width="6" />
+            <el-button size="small" text :icon="Close" @click="emit('action', 'runtimeCancel', {})">取消</el-button>
+          </div>
+          <template v-else>
+            <span
+              class="chip"
+              :class="cacheChip(current(group)).tone"
+              :title="current(group).sources.map(source => `${source.url}\nSHA-256 ${source.sha256}`).join('\n\n')"
+            >{{ cacheChip(current(group)).text }}</span>
+            <div class="button-row">
+              <template v-if="current(group).cache === 'ready'">
+                <el-button size="small" type="primary" plain :disabled="busy || !canDeploy" @click="act('runtimePlan', group)">
+                  {{ isInstalled(group) ? '重新部署' : '部署' }}
+                </el-button>
+                <el-button size="small" text :icon="CircleCheck" title="重新核对缓存文件" aria-label="校验" :disabled="busy" @click="act('runtimeVerify', group)" />
+                <el-button size="small" text type="danger" :icon="Delete" title="删除缓存" aria-label="删除缓存" :disabled="busy" @click="emit('remove', group, current(group))" />
+              </template>
+              <template v-else>
+                <el-button size="small" :icon="Download" :disabled="busy" @click="act('runtimeDownload', group)">下载</el-button>
+                <el-button size="small" text :icon="Upload" title="导入已下载的原始文件" :disabled="busy" @click="act('runtimeImport', group)">导入</el-button>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>

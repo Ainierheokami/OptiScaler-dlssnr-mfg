@@ -205,6 +205,37 @@ ol { list-style: none; }
 .scan-copy { min-width: 0; flex: 1; }
 .scan-copy strong { display: block; font-size: 12px; font-weight: 600; }
 
+/* other runtimes: folded by default, one row per component */
+.runtime-box { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .16); }
+.runtime-toggle { width: 100%; display: flex; align-items: center; gap: 9px; padding: 11px 12px; border: 0; border-radius: 10px; color: var(--text-3); background: transparent; font-size: 12px; text-align: left; cursor: pointer; }
+.runtime-toggle:hover { background: rgba(255, 255, 255, .04); }
+.runtime-toggle strong { flex: 0 0 auto; color: var(--text-2); font-weight: 600; }
+.runtime-toggle .count { margin-left: auto; white-space: nowrap; }
+.runtime-toggle.is-open .log-caret { transform: none; }
+.runtime-list { padding: 0 12px 8px; }
+.runtime-list > .note { padding-bottom: 8px; }
+.runtime-section { padding: 12px 0 6px; border-top: 1px solid var(--line-strong); }
+.runtime-section h4 { margin: 0; color: var(--text-2); font-size: 12px; font-weight: 650; }
+.runtime-section p { color: var(--text-3); font-size: 12px; }
+.runtime-row { display: grid; grid-template-columns: minmax(150px, 1fr) 216px 76px 168px; align-items: center; gap: 10px; min-height: 52px; padding: 7px 0; border-top: 1px solid var(--line); }
+.runtime-name { min-width: 0; }
+.runtime-name strong, .runtime-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-name strong { font-size: 12.5px; font-weight: 600; }
+.runtime-name small { color: var(--text-3); font-size: 11.5px; }
+.runtime-name small.is-warn { color: var(--warn); }
+.runtime-row .chip { justify-self: start; height: 22px; padding: 0 9px; font-size: 11.5px; }
+.runtime-row .button-row { flex-wrap: nowrap; justify-content: flex-end; gap: 4px; }
+.runtime-progress { grid-column: 3 / -1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; color: var(--text-2); font-size: 11.5px; }
+.runtime-progress > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-progress .el-progress { grid-row: 2; }
+.runtime-progress .el-button { grid-row: 1 / 3; grid-column: 2; }
+
+.plan-dialog.el-message-box { max-width: 560px; width: 90%; }
+.plan { font-size: 13px; line-height: 1.6; }
+.plan-block { margin-top: 12px; }
+.plan-block ul { max-height: 190px; margin: 4px 0 0; padding-left: 18px; overflow-y: auto; font-size: 12px; overflow-wrap: anywhere; }
+.plan-block.is-warn { color: var(--warn); }
+
 /* 2 game */
 .game-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
 .game-title { min-width: 0; flex: 1; }
@@ -298,10 +329,27 @@ ol { list-style: none; }
 .app-shell .el-input__wrapper.is-focus, .app-shell .el-select__wrapper.is-focused { box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px var(--accent-soft); }
 .app-shell .el-dialog { --el-dialog-bg-color: var(--surface); --el-dialog-border-radius: 16px; border: 1px solid var(--line-strong); box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
 .app-shell .el-dialog__title { font-size: 16px; font-weight: 650; }
-.el-message-box { --el-messagebox-border-radius: 16px; }
+/* Message boxes mount on body, outside .app-shell, so they need the dark palette restated. */
+.el-message-box {
+  --el-messagebox-border-radius: 16px;
+  --el-messagebox-title-color: var(--text);
+  --el-messagebox-content-color: var(--text-2);
+  --el-bg-color: var(--surface);
+  --el-color-primary: #8170f2;
+  --el-color-primary-light-3: #9384ff;
+  --el-color-primary-light-5: #8676e6;
+  --el-color-primary-light-7: #4b4290;
+  --el-color-primary-light-9: #262245;
+  --el-color-primary-dark-2: #7463e3;
+  --el-fill-color-blank: rgba(255, 255, 255, .05);
+  --el-border-color: var(--line-strong);
+  --el-text-color-regular: var(--text);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+}
 
 /* Keyboard focus stays visible on the custom (non Element Plus) controls. */
-.game-item:focus-visible, .window-action:focus-visible, .log-view:focus-visible, .log-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.game-item:focus-visible, .window-action:focus-visible, .log-view:focus-visible, .log-toggle:focus-visible, .runtime-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ---------- responsive (window minimum is 900 x 640) ---------- */
 @media (max-width: 1080px) {
@@ -310,6 +358,7 @@ ol { list-style: none; }
   .package-row { flex-direction: column; align-items: stretch; gap: 12px; }
   .facts > div { padding: 10px 12px; }
   .action-groups { grid-template-columns: 1fr; }
+  .runtime-row { grid-template-columns: minmax(110px, 1fr) 204px 70px 160px; }
 }
 
 @media (max-width: 760px) {

@@ -1,0 +1,656 @@
+[
+  {
+    "group": "sl",
+    "name": "NVIDIA Streamline",
+    "version": "2.14.16",
+    "sources": [
+      {
+        "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+        "bytes": 276016170,
+        "sha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b",
+        "files": [
+          {
+            "entry": "bin/x64/sl.common.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.common.dll"
+            ],
+            "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75"
+          },
+          {
+            "entry": "bin/x64/sl.deepdvc.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.deepdvc.dll"
+            ],
+            "sha256": "2d493dccfefdc0580deb85afc65e70ae36adf77c6dd3c745c60623d9b8ac54f9"
+          },
+          {
+            "entry": "bin/x64/sl.dlss_g.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.dlss_g.dll"
+            ],
+            "sha256": "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f"
+          },
+          {
+            "entry": "bin/x64/sl.interposer.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.interposer.dll"
+            ],
+            "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf"
+          },
+          {
+            "entry": "bin/x64/sl.pcl.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.pcl.dll"
+            ],
+            "sha256": "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770"
+          },
+          {
+            "entry": "bin/x64/sl.reflex.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.reflex.dll"
+            ],
+            "sha256": "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sl",
+    "name": "NVIDIA Streamline",
+    "version": "2.14.1",
+    "sources": [
+      {
+        "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.1/streamline-sdk-v2.14.1.zip",
+        "bytes": 275994000,
+        "sha256": "92c4d954631a1710da86ca3fa8d5034f2b9503838c95fc4ae977ae149319781b",
+        "files": [
+          {
+            "entry": "bin/x64/sl.common.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.common.dll"
+            ],
+            "sha256": "82924a8954dd671e09351c5de0eb87ad0eb25b944cc9f9ab955ca1d9950de15d"
+          },
+          {
+            "entry": "bin/x64/sl.deepdvc.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.deepdvc.dll"
+            ],
+            "sha256": "e4b7e83c9e67eab7023222af13de239241e8a09bdb63faf26f803e9fd0f3e9c9"
+          },
+          {
+            "entry": "bin/x64/sl.dlss_g.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.dlss_g.dll"
+            ],
+            "sha256": "f4a6b2b14dcc0b1485989e430d3b4e3a44ac1800b92ba1ad74f476e64fb2b09c"
+          },
+          {
+            "entry": "bin/x64/sl.interposer.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.interposer.dll"
+            ],
+            "sha256": "8c87c9499461da561edd529aa9bf7831d67d7b94ebb1c1a5ed54ef4934e1ea4c"
+          },
+          {
+            "entry": "bin/x64/sl.pcl.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.pcl.dll"
+            ],
+            "sha256": "f13d51cfa05f4cd514df2026049e2db8adf359221713170ad386fd499915b582"
+          },
+          {
+            "entry": "bin/x64/sl.reflex.dll",
+            "targets": [
+              "OptiScaler/streamline/sl.reflex.dll"
+            ],
+            "sha256": "0ce9725e3e03ea9e7f81d008b57f33ee365973d2e349131c8b1c3e3378fe2db0"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sr",
+    "name": "DLSS 超分辨率",
+    "version": "310.9.16",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+        "bytes": 58956912,
+        "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlss.dll"
+            ],
+            "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sr",
+    "name": "DLSS 超分辨率",
+    "version": "310.9.1",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.1/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+        "bytes": 58956912,
+        "sha256": "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlss.dll"
+            ],
+            "sha256": "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sr",
+    "name": "DLSS 超分辨率",
+    "version": "310.7.0",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.7.0/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+        "bytes": 58977904,
+        "sha256": "be6e434a94ca32499515eb62ca0e6c274526055d568d0426e4c652dcdfb6ee6e",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlss.dll"
+            ],
+            "sha256": "be6e434a94ca32499515eb62ca0e6c274526055d568d0426e4c652dcdfb6ee6e"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "rr",
+    "name": "DLSS 光线重建",
+    "version": "310.9.16",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+        "bytes": 48343664,
+        "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssd.dll"
+            ],
+            "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "rr",
+    "name": "DLSS 光线重建",
+    "version": "310.9.1",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.1/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+        "bytes": 48343664,
+        "sha256": "4bc7ea5fcb2f32cf86bc2cb072e8d2860914a0be511cbdcb2fc206c1d9d83b80",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssd.dll"
+            ],
+            "sha256": "4bc7ea5fcb2f32cf86bc2cb072e8d2860914a0be511cbdcb2fc206c1d9d83b80"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "rr",
+    "name": "DLSS 光线重建",
+    "version": "310.7.0",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.7.0/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+        "bytes": 40946800,
+        "sha256": "f4e97624f70fbb769acb11ebd751b512ecc9463d4bd6aef04896d3956e6084a0",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssd.dll"
+            ],
+            "sha256": "f4e97624f70fbb769acb11ebd751b512ecc9463d4bd6aef04896d3956e6084a0"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "fg",
+    "name": "DLSS 帧生成",
+    "version": "310.9.16",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssg.dll",
+        "bytes": 7506544,
+        "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssg.dll",
+              "OptiScaler/streamline/nvngx_dlssg.dll"
+            ],
+            "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "fg",
+    "name": "DLSS 帧生成",
+    "version": "310.9.1",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.1/lib/Windows_x86_64/rel/nvngx_dlssg.dll",
+        "bytes": 7460976,
+        "sha256": "ff6e90eb78b827927dff5b4ecc6b1c870c2e9bca29ed9f48c7d348cc9e170b82",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssg.dll",
+              "OptiScaler/streamline/nvngx_dlssg.dll"
+            ],
+            "sha256": "ff6e90eb78b827927dff5b4ecc6b1c870c2e9bca29ed9f48c7d348cc9e170b82"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "fg",
+    "name": "DLSS 帧生成",
+    "version": "310.7.0",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.7.0/lib/Windows_x86_64/rel/nvngx_dlssg.dll",
+        "bytes": 7519856,
+        "sha256": "135eaf0733c1e37381a8c28abcf7a862404a54132b81787c04e35d09efc5e36f",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/nvngx_dlssg.dll",
+              "OptiScaler/streamline/nvngx_dlssg.dll"
+            ],
+            "sha256": "135eaf0733c1e37381a8c28abcf7a862404a54132b81787c04e35d09efc5e36f"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sidecar",
+    "name": "SM86 / SM75 · Core 扩展",
+    "version": "0.3.1",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.1/version.dll",
+        "bytes": 29676832,
+        "sha256": "3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
+            ],
+            "sha256": "3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sidecar",
+    "name": "SM86 / SM75 · Core 扩展",
+    "version": "0.3.0",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.0/version.dll",
+        "bytes": 17529120,
+        "sha256": "a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
+            ],
+            "sha256": "a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "sidecar",
+    "name": "SM86 / SM75 · Core 扩展",
+    "version": "0.2.4",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/sdli1995/dlssg_for_sm86/0.3.1/archive/0.2.4/version.dll",
+        "bytes": 15667520,
+        "sha256": "c844646d835a7b88ed1382eea80403d38b433f8ac09cf92581c73698c44ae7c2",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/dlssg_sm86/dlssg_sm86.dll"
+            ],
+            "sha256": "c844646d835a7b88ed1382eea80403d38b433f8ac09cf92581c73698c44ae7c2"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "standalone",
+    "name": "SM86 / SM75 · 独立代理",
+    "version": "0.4.3-bugfix2",
+    "sources": [
+      {
+        "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+        "bytes": 145644848,
+        "sha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860",
+        "files": [
+          {
+            "entry": "dlssg_sm86.ini",
+            "targets": [
+              "dlssg_sm86.ini"
+            ],
+            "sha256": "db5b195d65e3ebd76401ee17789729b6e038818e68d198e32e083aca1d112830"
+          },
+          {
+            "entry": "version.dll",
+            "targets": [
+              "version.dll"
+            ],
+            "sha256": "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56"
+          },
+          {
+            "entry": "dlssg_sm86/backend/sm86_backend.dll",
+            "targets": [
+              "dlssg_sm86/backend/sm86_backend.dll"
+            ],
+            "sha256": "2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb"
+          },
+          {
+            "entry": "dlssg_sm86/kernels/fg_kernels.dll",
+            "targets": [
+              "dlssg_sm86/kernels/fg_kernels.dll"
+            ],
+            "sha256": "1b98a185873edefbfac0fbc2874b1da85289b84c963d340f87c7cc5e7eaff7b3"
+          },
+          {
+            "entry": "dlssg_sm86/rr/nvngx_dlssd.dll",
+            "targets": [
+              "dlssg_sm86/rr/nvngx_dlssd.dll"
+            ],
+            "sha256": "8be37e0da7a04852a84e45315f7d231ca59a3c3c71f6b4ea9680e883966b3cbf"
+          },
+          {
+            "entry": "dlssg_sm86/rr/rr_kernels.dll",
+            "targets": [
+              "dlssg_sm86/rr/rr_kernels.dll"
+            ],
+            "sha256": "66450c1e516c8341323adb95eb4b872b8165ee6bec0edc0c7919368c94d4cc7a"
+          },
+          {
+            "entry": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+            "targets": [
+              "dlssg_sm86/runtime/nvngx_dlssg.dll"
+            ],
+            "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72"
+          },
+          {
+            "entry": "dlssg_sm86/sr/nvngx_dlss.dll",
+            "targets": [
+              "dlssg_sm86/sr/nvngx_dlss.dll"
+            ],
+            "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2"
+          },
+          {
+            "entry": "dlssg_sm86/sr/sr_kernels.dll",
+            "targets": [
+              "dlssg_sm86/sr/sr_kernels.dll"
+            ],
+            "sha256": "da77fb2ee39137145545511b68a179c85942b32615ddc615dcc4807a9c48801c"
+          },
+          {
+            "entry": "dlssg_sm86/xefg/xefg_kernels.dll",
+            "targets": [
+              "dlssg_sm86/xefg/xefg_kernels.dll"
+            ],
+            "sha256": "00bf4d9a07ba9e855c9af2cdf76037c55ed14ab42a19e7f78917413ca846e73f"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "standalone",
+    "name": "SM86 / SM75 · 独立代理",
+    "version": "0.4.2",
+    "sources": [
+      {
+        "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.2/dlssg-release-0.4.2-x64.zip",
+        "bytes": 89769758,
+        "sha256": "492bbd0c8429af27cf74dabcd51f733c56993d0e2ccf176c503c19ef090b2133",
+        "files": [
+          {
+            "entry": "version.dll",
+            "targets": [
+              "version.dll"
+            ],
+            "sha256": "8363e97250f1f4345cbf3e75344a5508262c9bbafea5ad7a7f0e2ed97742369a"
+          },
+          {
+            "entry": "dlssg_sm86.ini",
+            "targets": [
+              "dlssg_sm86.ini"
+            ],
+            "sha256": "f87c375e80f8992d5988f4fd3434b39e7bd09f1650fffc3e64be90c43812c191"
+          },
+          {
+            "entry": "dlssg_sm86/backend/sm86_backend.dll",
+            "targets": [
+              "dlssg_sm86/backend/sm86_backend.dll"
+            ],
+            "sha256": "93a1b4ac1ae0dd0853c45b59b16c3698035cc8e3a749e34c232eb579e602b8e2"
+          },
+          {
+            "entry": "dlssg_sm86/kernels/fg_kernels.dll",
+            "targets": [
+              "dlssg_sm86/kernels/fg_kernels.dll"
+            ],
+            "sha256": "9882a01f30dd65f36ea1fc6223827e6f86679b99eb09e108eacc51556eea4e18"
+          },
+          {
+            "entry": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+            "targets": [
+              "dlssg_sm86/runtime/nvngx_dlssg.dll"
+            ],
+            "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72"
+          },
+          {
+            "entry": "dlssg_sm86/xefg/xefg_kernels.dll",
+            "targets": [
+              "dlssg_sm86/xefg/xefg_kernels.dll"
+            ],
+            "sha256": "1d9719d347e423b59400f5912fea87e6c801932810b79e74921b1a30ba7b5318"
+          },
+          {
+            "entry": "dlssg_sm86/sr/nvngx_dlss.dll",
+            "targets": [
+              "dlssg_sm86/sr/nvngx_dlss.dll"
+            ],
+            "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2"
+          },
+          {
+            "entry": "dlssg_sm86/sr/sr_kernels.dll",
+            "targets": [
+              "dlssg_sm86/sr/sr_kernels.dll"
+            ],
+            "sha256": "ea06f9e605b06f9e2644139100d38f86b976c8884c7ad05c76652f16021bb6ee"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "xess",
+    "name": "Intel XeSS / XeFG / XeLL",
+    "version": "3.0.2",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess.dll",
+        "bytes": 77795704,
+        "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/libxess.dll"
+            ],
+            "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"
+          }
+        ]
+      },
+      {
+        "url": "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_dx11.dll",
+        "bytes": 156016,
+        "sha256": "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/libxess_dx11.dll"
+            ],
+            "sha256": "c7cfe86f0c9d94e4fb3696d3cd5035e2bbb6a8b1b0572f8b7395a4cdfd0c625e"
+          }
+        ]
+      },
+      {
+        "url": "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxess_fg.dll",
+        "bytes": 22957432,
+        "sha256": "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/libxess_fg.dll"
+            ],
+            "sha256": "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27"
+          }
+        ]
+      },
+      {
+        "url": "https://raw.githubusercontent.com/intel/xess/v3.0.2/bin/libxell.dll",
+        "bytes": 415368,
+        "sha256": "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/libxell.dll"
+            ],
+            "sha256": "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "ffx",
+    "name": "AMD FidelityFX DX12",
+    "version": "2.3.0",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.3.0/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
+        "bytes": 26376,
+        "sha256": "e2d85aa05a9bd9ed8b38935fdf5199372cca6f74c12015143bb6f945ee1608aa",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/amd_fidelityfx_loader_dx12.dll"
+            ],
+            "sha256": "e2d85aa05a9bd9ed8b38935fdf5199372cca6f74c12015143bb6f945ee1608aa"
+          }
+        ]
+      },
+      {
+        "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.3.0/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
+        "bytes": 28761864,
+        "sha256": "d0dcccc74a43c44ba435b7a369b456e0970d8a4464e4bd683119b374f2c9fb46",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/amd_fidelityfx_upscaler_dx12.dll"
+            ],
+            "sha256": "d0dcccc74a43c44ba435b7a369b456e0970d8a4464e4bd683119b374f2c9fb46"
+          }
+        ]
+      },
+      {
+        "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.3.0/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
+        "bytes": 40085776,
+        "sha256": "02297beedd285e822d3a64f314cf00faf378dcec0edc47ff0c4dd71b3a8c2f18",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/amd_fidelityfx_framegeneration_dx12.dll"
+            ],
+            "sha256": "02297beedd285e822d3a64f314cf00faf378dcec0edc47ff0c4dd71b3a8c2f18"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "group": "ffxvk",
+    "name": "AMD FidelityFX Vulkan",
+    "version": "1.1.4",
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v1.1.4/PrebuiltSignedDLL/amd_fidelityfx_vk.dll",
+        "bytes": 9332432,
+        "sha256": "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+        "files": [
+          {
+            "entry": "",
+            "targets": [
+              "OptiScaler/amd_fidelityfx_vk.dll"
+            ],
+            "sha256": "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78"
+          }
+        ]
+      }
+    ]
+  }
+]

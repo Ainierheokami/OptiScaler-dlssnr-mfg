@@ -1,7 +1,8 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import appIcon from './assets/app-icon.svg'
+import RuntimeLibrary from './RuntimeLibrary.vue'
 import {
   Box,
   CircleCheckFilled,
@@ -39,7 +40,7 @@ const proxyOptions = [
 ]
 
 const emptyState = () => ({
-  managerVersion: '1.1.0',
+  managerVersion: '1.2.0',
   busy: false,
   maximized: false,
   localWorkspaceCoreRoot: null,
@@ -53,6 +54,7 @@ const emptyState = () => ({
   selectedDlssNrId: null,
   activeDlssNr: null,
   scannedDlssNrs: [],
+  runtimes: [],
   latestRelease: null,
   guidance: '先选择一个 OptiScaler Core 包，再添加游戏。',
   diagnostics: { lastPath: null, lastGame: null },
@@ -61,6 +63,7 @@ const emptyState = () => ({
     installCurrent: false,
     installAll: false,
     deployDlssNr: false,
+    deployRuntime: false,
     restore: false,
     pruneBackups: false,
     proxy: false,
@@ -78,6 +81,7 @@ const proxyDraft = ref('dxgi.dll')
 const bridgeAvailable = ref(false)
 const gameQuery = ref('')
 const pendingAction = ref('')
+const runtimeProgress = ref(null)
 const logView = ref(null)
 const logOpen = ref(false)
 const diagnosticsOptions = reactive({ eventHours: 24, includeDumps: true, configureLocalDumps: false })
@@ -239,6 +243,46 @@ async function confirmDeleteDlssNr() {
   }
 }
 
+function handleRuntimeAction(type, payload) {
+  if (type === 'runtimeCancel') send(type)
+  else run(type, { ...payload, gameId: selectedGame.value?.id })
+}
+
+async function confirmRemoveRuntime(group, version) {
+  try {
+    await ElMessageBox.confirm(
+      `删除已下载的 ${group.name} ${version.version}？已部署到游戏目录中的文件不受影响。`,
+      '删除运行库缓存',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+    run('runtimeDelete', { group: group.group, version: version.version })
+  } catch {
+    // cancelled
+  }
+}
+
+async function confirmRuntimePlan(plan) {
+  const list = (title, items) => items.length
+    ? h('div', { class: 'plan-block' }, [h('strong', title), h('ul', items.map(item => h('li', item)))])
+    : null
+  try {
+    await ElMessageBox.confirm(
+      h('div', { class: 'plan' }, [
+        h('p', `将 ${plan.name} ${plan.version} 部署到“${plan.gameName}”。原文件会先备份，可用“恢复备份”撤销。`),
+        list('写入', plan.write.map(item => item.overwrites ? `${item.path}（覆盖）` : item.path)),
+        list('移除旧版文件', plan.remove),
+        list('保留不变', plan.keep),
+        plan.warnings.length ? h('div', { class: 'plan-block is-warn' }, [h('strong', '注意'), h('ul', plan.warnings.map(item => h('li', item)))]) : null
+      ]),
+      '部署预览',
+      { confirmButtonText: '部署', cancelButtonText: '取消', customClass: 'plan-dialog' }
+    )
+    run('runtimeDeploy', { gameId: plan.gameId, group: plan.group, version: plan.version })
+  } catch {
+    // cancelled
+  }
+}
+
 async function openUpdateDialog() {
   updateDialogVisible.value = true
   if (!state.latestRelease && !state.busy) {
@@ -286,6 +330,10 @@ function applyMessage(event) {
   if (!message) return
   if (message.type === 'state') {
     Object.assign(state, message.state)
+  } else if (message.type === 'runtimeProgress') {
+    runtimeProgress.value = message.progress
+  } else if (message.type === 'runtimePlan') {
+    confirmRuntimePlan(message.plan)
   } else if (message.type === 'toast') {
     ElMessage({
       message: message.message,
@@ -516,7 +564,7 @@ onUnmounted(() => {
             <header class="card-head">
               <div>
                 <h3 id="sec-package"><span class="sec-no">1</span>Core 核心与运行库</h3>
-                <p>统一管理多版本 OptiScaler Core（SHA-256 去重归档）和 nvngx_dlssnr.dll。</p>
+                <p>统一管理多版本 OptiScaler Core（SHA-256 去重归档）、nvngx_dlssnr.dll 和其他外部运行库。</p>
               </div>
               <span v-if="state.package" class="chip is-ready"><el-icon><CircleCheckFilled /></el-icon>Core 就绪</span>
               <span v-else class="chip is-warn"><el-icon><WarningFilled /></el-icon>尚未载入</span>
@@ -626,6 +674,17 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
+
+            <RuntimeLibrary
+              v-if="state.runtimes.length"
+              :groups="state.runtimes"
+              :progress="runtimeProgress"
+              :busy="state.busy"
+              :can-deploy="state.can.deployRuntime"
+              :game-name="selectedGame?.name"
+              @action="handleRuntimeAction"
+              @remove="confirmRemoveRuntime"
+            />
           </section>
 
           <!-- 2: Selected game -->

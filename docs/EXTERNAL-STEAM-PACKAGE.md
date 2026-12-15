@@ -17,6 +17,10 @@ Core、DLSS-NR 转发器和 DLSS5Manager 均可从本仓库源码构建。普通
 Streamline 2.14.16 的参考组件为 `sl.common.dll`、`sl.deepdvc.dll`、`sl.dlss_g.dll`、`sl.interposer.dll`、`sl.pcl.dll`、`sl.reflex.dll`。
 也可使用仓库中的 [Streamlined_fetcher_windows.bat](../Streamlined_fetcher_windows.bat) 获取官方最新 x64 SDK。脚本写入本机 `external-packages/steam/streamline/`，不会部署到游戏。最新版可能与上表版本不同。
 
+DLSS5Manager 1.2.0 起可在“其他运行库”中下载、校验和部署上表除 DLSS-NR 外的常用版本，来源地址和 SHA-256 见 [RuntimeCatalog.json](../DLSS5Manager/RuntimeCatalog.json)。SM86 0.4.x 是自带 `version.dll` 的独立代理，不能与 Core 装在同一个游戏里，详见[管理器说明](../DLSS5Manager/README.md#外部运行库)。
+
+SM86 0.4.x 包内的 `nvngx_dlssg.dll` 与 DLSS SDK 310.9.16 中的同名文件版本号相同、均带有效的 NVIDIA 签名，但内容不同，是两次不同的构建。请勿互换。
+
 ## 从源码构建
 
 在仓库根目录用 PowerShell 运行以下命令。Core 需要 Visual Studio 的 C++ 桌面开发工具和 Windows SDK。管理器使用 .NET 8 目标框架、Node.js 和 npm。
