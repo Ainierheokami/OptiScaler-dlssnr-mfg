@@ -53,7 +53,7 @@ and [evairx/OptiScaler-MFG](https://github.com/evairx/OptiScaler-MFG).
 - Since v0.7.0+, added ***experimental DX12*** frame generation support with possible HUDfix solution ([**OptiFG**](#optifg--hudfix-experimental-hud-ghosting-fix))
 - Supports [**Fakenvapi**](#installation) integration - enables Reflex hooking and injecting _Anti-Lag 2_ (RDNA1+ only), _LatencyFlex_ (LFX) or _XeLL_ - _bundled since 0.9_  
 - Adds optional **DLSS 5 Neural Rendering (DLSS-NR)** support through NVIDIA's NGX model, with a dedicated forwarder, DX12/Vulkan composition path, exposure tools, and in-game controls. See the [DLSS-NR notes](OptiScaler/dlssnr/README.md) for setup and design details.
-- Adds an **optional, experimental NVIDIA Multi Frame Generation unlock**. Native Ada MFG is enabled by default on RTX 40 and can be disabled with the Ada MFG settings. On RTX 30/20 it sideloads a third-party CUDA SM86/SM75 re-host of the DLSS-G model (up to 4X) only when explicitly enabled. It never substitutes FSR when compatibility validation fails.
+- Adds an **optional, experimental NVIDIA Multi Frame Generation unlock**. Native Ada MFG is enabled by default on RTX 40 and can be disabled with the Ada MFG settings. On RTX 30/20 it loads the user-supplied SM86 0.4.x runtime only when explicitly enabled. It never substitutes FSR when compatibility validation fails.
 - Since v0.7.8, added **ASI plugin loading** support (_disabled_ by default (`LoadAsiPlugins=` in INI), loads from customisable folder, default `plugins`)
 - New project - [**OptiPatcher**](https://github.com/optiscaler/OptiPatcher) - an ASI Plugin for OptiScaler for enabling DLSS and DLSSG inputs without spoofing in ***supported games***.
 - Since v0.7.8, OptiScaler is now automatically applying certain game patches for a better out-of-the-box experience
@@ -94,7 +94,7 @@ Use `-SkipBuild` when the current `x64\Release\a` output already contains the bu
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-053`**. Future delivered integration
+The current integration package is **`heokami-054`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -139,13 +139,17 @@ names use `HEOKAMI_VERSION_STR` instead.
 | [y4my4my4m/OptiScaler_DLSSNR_Multipass_MFG](https://github.com/y4my4my4m/OptiScaler_DLSSNR_Multipass_MFG) | GPLv3 MFG kernel scanning, in-place retargeting and conservative provider flow used as the native unlock foundation | `OptiScaler/framegen/dlssg/MfgUnlock.cpp` and `.h` record the source tag `v4` / `7b7220bb`; the integration merge is `fd3023ad`. |
 | [MFGAdaUnlock-RenoDx](https://github.com/mavismmg/MFGAdaUnlock-RenoDx) | MIT-licensed Ada midpoint fallback and 1.0 boundary-artifact mitigation technique | Ported and guarded in `31ff8869`, with Blackwell retargeting and payload hardening in `243ff63c` and `720ecc8d`; full MIT text is in `THIRD_PARTY_NOTICES.md`. |
 | [Coldwood1026/dlssg_for_sm75](https://github.com/Coldwood1026/dlssg_for_sm75) | SM75/SM86 CUDA re-host assets for the RTX 20/30 fallback runtime | Pinned source commit `c60c2aa363c7e66a523122aa5cec9c884658ad5f` and the corresponding license/source note are in `OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt`. |
-| sdli1995 0.3.x native sidecar | Optional hash-pinned native 6X provider for the Ampere/Turing path | Added by `e1c88ca0`; accepted hashes `3d4c7d537a6e71e3a9d41ffc6487e054b26c56d27b7c0825d39eaa7ef0c7e86d` (310.9/6X) and `a22d2453f25d7df3fdc0d6d683c21f01769a115439d58f1341183a75faaf8c7d` (310.1/4X). 用户从 [sdli1995](https://github.com/sdli1995/dlssg_for_sm86) 获取可选运行库，已验证的文件哈希以加载器为准。 |
+| [sdli1995/dlssg_for_sm86](https://github.com/sdli1995/dlssg_for_sm86) 0.4.x | RTX 20/30 可选 MFG 运行库 | 未引入其代码或二进制文件。Core 只加载哈希已登记的用户自备文件。0.2.4 / 0.3.x 支持已于 2026-12-15 移除。 |
 | [RenoDX](https://github.com/clshortfuse/renodx) | DLSS-NR colour composition: luminance-ratio upgrade, OkLab hue correction, neutral-axis gamut compression and blend model | Reimplemented in `OptiScaler/shaders/dlssnr/precompile/dlssnr.hlsl`; attribution and MIT text are in `Licenses/RenoDX_ATTRIBUTION.txt`. |
 | NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | NGX、DLSS 与 Streamline 接口 | 运行库由用户从[原提供方](docs/EXTERNAL-STEAM-PACKAGE.md)获取，遵循各自的许可条款。 |
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
 | NVIDIA [Streamline](https://github.com/NVIDIA-RTX/Streamline) / [DLSS](https://github.com/NVIDIA/DLSS), [sdli1995/dlssg_for_sm86](https://github.com/sdli1995/dlssg_for_sm86), Intel [XeSS](https://github.com/intel/xess), AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | DLSS5Manager 外部运行库清单（仅登记版本、下载地址、大小和 SHA-256） | `60b3beb10` 新增 [RuntimeCatalog.json](DLSS5Manager/RuntimeCatalog.json)。未引入上述项目的代码或二进制文件，运行库由用户按需从原提供方下载，遵循各自许可条款。 |
+| [OptiScaler](https://github.com/optiscaler/OptiScaler) `4b87faaa` | 插件 C API（v3）与插件菜单页 | 移植到 `OptiScaler/plugins/PluginApi.*`（GPL-3.0），公开头文件 `plugin_sdk/optiscaler_plugin.h`（MIT）。 |
+| [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | 可选的 MFG 解锁插件（MIT） | 未引入其代码或二进制文件。Core 只加载用户自备的 `OptiScaler/plugins/MFGUnlocker.asi`，管理器清单登记 v1.7.3 的地址、大小和 SHA-256。 |
 
 ### Recent Heokami milestones
+
+- `heokami-054`（本地集成更新，2026-12-15，提交 `c1569db9d`、`e8dab13a4`，尚未发布）：Core 可在 Streamline 初始化前从 `OptiScaler/dlssg_sm86/` 加载 SM86 0.4.2 / 0.4.3-bugfix2，默认关闭，同时移除 0.2.4 / 0.3.x 侧载及其四个配置项；游戏内菜单新增“MFG 解锁方案”，可切换内置方案与 MFG-Unlocker 插件；管理器支持部署两者，更新 Core 时保留 0.4.x 的 INI。
 
 - `DLSS5Manager 1.2.0`（本地集成更新，2026-12-15，提交 `60b3beb10`，尚未发布）：新增外部运行库的下载、离线导入、SHA-256 校验、多版本缓存和按游戏部署，支持 SM86 0.4.x 独立代理并与 Core 双向互斥；修复整理备份丢失原始基线、恢复后部署记录不同步和文件占用时回滚失败。
 

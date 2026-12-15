@@ -11,13 +11,13 @@ Core、DLSS-NR 转发器和 DLSS5Manager 均可从本仓库源码构建。普通
 | NVIDIA Streamline | [SDK 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) · [Windows x64 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip) · [全部版本](https://github.com/NVIDIA-RTX/Streamline/releases) | 选择同一版本的 `bin/x64/sl.*.dll`，放到 `OptiScaler/streamline/`。开发时可将这些文件放入本地 `external/streamline_bin/`，Release 构建会复制到本机输出目录。 |
 | NVIDIA DLSS、RR、FG | [官方 Windows x64 发行文件](https://github.com/NVIDIA/DLSS/tree/main/lib/Windows_x86_64/rel) · [各版本 SDK](https://github.com/NVIDIA/DLSS/releases) | 按需从 `rel` 获取 `nvngx_dlss.dll`、`nvngx_dlssd.dll`、`nvngx_dlssg.dll`。本机构建输入为 `external/dlss/`，游戏目录用 `OptiScaler/`，FG 插件也会从 `OptiScaler/streamline/` 查找。 |
 | NVIDIA DLSS-NR | [NVIDIA 驱动](https://www.nvidia.com/Download/index.aspx) | 在 DLSS5Manager 的运行库管理中扫描本机驱动或手动导入兼容的 `nvngx_dlssnr.dll`。部分驱动没有此文件。请勿将 RR 文件改名代用。 |
-| RTX 20/30 可选 SM86 运行库 | [sdli1995 上游](https://github.com/sdli1995/dlssg_for_sm86) · [原 0.2.4 归档](https://github.com/sdli1995/dlssg_for_sm86/tree/0.3.1/archive/0.2.4) · [0.3.1](https://github.com/sdli1995/dlssg_for_sm86/tree/0.3.1) | 老版归档的 `version.dll` 与此前的 `dlssg_sm86.dll` 内容相同。需要老版时使用 `OptiScaler/dlssg_sm86/dlssg_sm86.dll`。0.3.x 支持的文件名和哈希见 [AmpereMfgLoader.cpp](../OptiScaler/framegen/dlssg/AmpereMfgLoader.cpp)。勿覆盖游戏根目录的代理 DLL。 |
+| RTX 20/30 可选 SM86 运行库 | [sdli1995 上游发布页](https://github.com/sdli1995/dlssg_for_sm86/releases) | 仅支持 0.4.x（0.4.2、0.4.3-bugfix2）。把包内 `version.dll` 改名为 `dlssg_sm86.dll`，与 `dlssg_sm86.ini` 和 `dlssg_sm86/` 文件夹一起放到 `OptiScaler/dlssg_sm86/`，或直接用 DLSS5Manager 部署。哈希见 [AmpereMfgLoader.cpp](../OptiScaler/framegen/dlssg/AmpereMfgLoader.cpp)，其他版本需要管理器写入的 `dlssg_sm86.manifest`。 |
 | AMD FidelityFX、Intel XeSS | [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases) · [XeSS SDK](https://github.com/intel/xess/releases) | 优先使用与工程子模块一致的版本。运行库来自上游 SDK，按实际启用的功能放到 `OptiScaler/`。 |
 
 Streamline 2.14.16 的参考组件为 `sl.common.dll`、`sl.deepdvc.dll`、`sl.dlss_g.dll`、`sl.interposer.dll`、`sl.pcl.dll`、`sl.reflex.dll`。
 也可使用仓库中的 [Streamlined_fetcher_windows.bat](../Streamlined_fetcher_windows.bat) 获取官方最新 x64 SDK。脚本写入本机 `external-packages/steam/streamline/`，不会部署到游戏。最新版可能与上表版本不同。
 
-DLSS5Manager 1.2.0 起可在“其他运行库”中下载、校验和部署上表除 DLSS-NR 外的常用版本，来源地址和 SHA-256 见 [RuntimeCatalog.json](../DLSS5Manager/RuntimeCatalog.json)。SM86 0.4.x 是自带 `version.dll` 的独立代理，不能与 Core 装在同一个游戏里，详见[管理器说明](../DLSS5Manager/README.md#外部运行库)。
+DLSS5Manager 1.2.0 起可在“其他运行库”中下载、校验和部署上表除 DLSS-NR 外的常用版本，来源地址和 SHA-256 见 [RuntimeCatalog.json](../DLSS5Manager/RuntimeCatalog.json)。SM86 0.4.x 有两种用法：由 Core 从 `OptiScaler/dlssg_sm86/` 加载，或使用自带 `version.dll` 的独立代理，后者不能与 Core 装在同一个游戏里。[MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) 作为 Core 插件部署到 `OptiScaler/plugins/`。详见[管理器说明](../DLSS5Manager/README.md#外部运行库)。
 
 SM86 0.4.x 包内的 `nvngx_dlssg.dll` 与 DLSS SDK 310.9.16 中的同名文件版本号相同、均带有效的 NVIDIA 签名，但内容不同，是两次不同的构建。请勿互换。
 
@@ -31,7 +31,7 @@ git submodule update --init
 .\DLSS5Manager\Build-DLSS5Manager.ps1 -Configuration Release -OutputRoot release
 ```
 
-两个打包脚本可分别执行。Core 包保留本项目的 `OptiScaler.dll` 和 `nvngx.dll_dlssnr.dll` 转发器。`-IncludeCoreModules` 加入带许可的 DirectX Agility 组件和 SM86 配置、说明，SM86 运行库需另行提供。旧的 `-SteamPackagePath` 参数仅用于单独整理本地附件，第三方文件不进入两种标准安装包。
+两个打包脚本可分别执行。Core 包保留本项目的 `OptiScaler.dll` 和 `nvngx.dll_dlssnr.dll` 转发器。`-IncludeCoreModules` 加入带许可的 DirectX Agility 组件和 SM86 来源说明，SM86 运行库需另行提供。旧的 `-SteamPackagePath` 参数仅用于单独整理本地附件，第三方文件不进入两种标准安装包。
 
 ## 编译工具和链接库
 
