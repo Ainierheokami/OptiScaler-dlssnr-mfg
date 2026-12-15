@@ -6438,7 +6438,7 @@ void MenuCommon::RenderMagnifierSettings(RenderMenuContext& ctx)
 
     // 轻量化画质微观辅助小挂件 (Compact Inspection Widget)
     bool magnifierEnabled = config->MagnifierEnabled.value_or_default();
-    if (ImGui::Checkbox(MENU_AUTO("启用像素显微镜 (Magnifier)"), &magnifierEnabled))
+    if (ImGui::Checkbox(MENU_AUTO("Enable Magnifier"), &magnifierEnabled))
         config->MagnifierEnabled = magnifierEnabled;
 
     if (magnifierEnabled)

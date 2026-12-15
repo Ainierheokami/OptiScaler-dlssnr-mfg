@@ -8,7 +8,7 @@ $sources = @('LocalizationSettings.inl', 'Localization.h') | ForEach-Object {
 $entries = [regex]::Matches(($sources -join "`n"),
     '\{\s*"((?:[^"\\]|\\.)*)"\s*,\s*reinterpret_cast<const char\*>\(u8"((?:[^"\\]|\\.)*)"\)\s*\}')
 $formatPattern = '(?<!\d)%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|ll|I64|[hljztL])?[diuoxXfFeEgGaAcspn%]'
-$translations = @{}
+$translations = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 foreach ($entry in $entries) {
     $english = $entry.Groups[1].Value
     $chinese = $entry.Groups[2].Value

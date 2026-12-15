@@ -1,4 +1,4 @@
-param([string]$Root = (Split-Path -Parent $PSScriptRoot))
+﻿param([string]$Root = (Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference = 'Stop'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('OptiScaler menu 测试 ' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $fixture | Out-Null
