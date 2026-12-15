@@ -2,15 +2,10 @@
 
 ## dlssg_sm86 runtime (RTX 20/30 MFG)
 
-The `OptiScaler/dlssg_sm86/dlssg_sm86.dll` runtime distributed with this integration is
-derived from the GPLv3 `dlssg-to-fsr3` / Coldwood1026 SM75/SM86 work. See
-`OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt` for the upstream references and
-pinned commits.
-
-This integration distributes a binary built from that GPLv3-derived code. The
-Corresponding Source for the native host and the modifications applied to it is
-included in this repository's `OptiScaler/dlssg_sm86/` source tree and its
-version-control history.
+本项目提供 [SM86 加载器源码](https://github.com/Ainierheokami/OptiScaler-dlssnr-mfg/tree/main/OptiScaler/framegen/dlssg)和配置。
+可选的 `dlssg_sm86.dll`、模型与内核资源需要另行获取。历史版本的来源记录见
+`OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt`。该记录仅用于归属说明。
+有关外部依赖和授权，请查阅[来源清单](https://github.com/Ainierheokami/OptiScaler-dlssnr-mfg/blob/main/docs/EXTERNAL-STEAM-PACKAGE.md)。
 
 The runtime embeds model and kernel assets extracted from NVIDIA's
 `nvngx_dlssg.dll` (reference: version 310.1.0.0). Those NVIDIA assets are

@@ -12,6 +12,10 @@ report integration-specific issues to the upstream project.
 
 ## License and modifications
 
+本仓库的 Core 集成代码及 DLSS5Manager 源码按 [GNU GPL v3.0](LICENSE) 发布。
+版权归各自作者所有。第三方代码、SDK、运行库和模型保留其原有许可。
+项目源码及修改记录见 [GitHub 仓库](https://github.com/Ainierheokami/OptiScaler-dlssnr-mfg)。
+
 OptiScaler is licensed under the **GNU General Public License v3.0** (see
 [LICENSE](LICENSE)). This integration is distributed under the same license and does
 not relicense any upstream code.
@@ -29,11 +33,9 @@ additions include, non-exhaustively:
 
 ## Components and third-party material
 
-- The `dlssg_sm86` runtime (GPLv3-derived, see
-  [OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt](OptiScaler/dlssg_sm86/THIRD_PARTY_NOTICES.txt)).
+- 可选的 `dlssg_sm86` 运行库由用户另行提供，仓库保留加载器、配置和来源说明。
 - The Ada MFG compatibility work derived from MFGAdaUnlock-RenoDx (MIT).
 - Model and kernel assets extracted from NVIDIA's `nvngx_dlssg.dll`, which are
   separate third-party material and are **not** relicensed by this project.
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details and for the
-corresponding source offer of the distributed GPLv3 binaries.
+详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

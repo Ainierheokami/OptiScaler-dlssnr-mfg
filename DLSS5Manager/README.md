@@ -1,5 +1,8 @@
 # DLSS 5 Manager
 
+本管理器源码按 [GNU GPL v3.0](https://github.com/Ainierheokami/OptiScaler-dlssnr-mfg/blob/main/LICENSE) 发布。第三方依赖和用户导入的运行库保留各自许可。
+请参阅[运行库来源及放置路径](https://github.com/Ainierheokami/OptiScaler-dlssnr-mfg/blob/main/docs/EXTERNAL-STEAM-PACKAGE.md)。
+
 这是一个 Windows x64 桌面管理器，用来集中维护多个游戏的 OptiScaler / DLSS 5 Neural Rendering 安装。界面使用 Element Plus 构建，并通过 Microsoft Edge WebView2 在桌面窗口中运行。
 
 ## 功能
