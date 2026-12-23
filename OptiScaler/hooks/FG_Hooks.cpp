@@ -1153,26 +1153,14 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     {
         if (auto currentFeature = State::Instance().currentFeature; currentFeature != nullptr)
         {
-            std::optional<double> upscalerTimeOpt {};
-
-            if (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 && state.currentD3D11Device != nullptr)
-            {
-                ID3D11DeviceContext* context = nullptr;
-                state.currentD3D11Device->GetImmediateContext(&context);
-
-                if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(context); upscalerTimeOpt.has_value())
-                    currentFeature->ReadDetailedGpuTimes(context, State::Instance().detailedGpuTimes);
-
-                context->Release();
-            }
-            else if (state.swapchainInteropApi == SwapchainInteropApi::None && state.currentCommandQueue != nullptr)
-            {
-                if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(state.currentCommandQueue);
-                    upscalerTimeOpt.has_value())
-                {
-                    currentFeature->ReadDetailedGpuTimes(state.currentCommandQueue, state.detailedGpuTimes);
-                }
-            }
+            auto* timingDevice = state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12
+                                     ? state.currentD3D11Device
+                                     : nullptr;
+            auto* timingQueue = state.swapchainInteropApi == SwapchainInteropApi::None
+                                    ? state.currentCommandQueue
+                                    : nullptr;
+            const auto upscalerTimeOpt =
+                currentFeature->ReadPresentGpuTime(timingDevice, timingQueue, state.detailedGpuTimes);
 
             if (upscalerTimeOpt.has_value())
             {

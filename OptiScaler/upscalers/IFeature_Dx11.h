@@ -44,6 +44,8 @@ class IFeature_Dx11 : public virtual IFeature
     virtual bool Evaluate(ID3D11DeviceContext* DeviceContext, NVSDK_NGX_Parameter* InParameters);
 
     API Api() const override { return API::DX11; }
+    // Dx11wDx12 也从 D3D11 入口读取，内部自行转发到桥接队列。
+    bool UsesDx11TimingContext() const final { return true; }
     std::optional<double> ReadUpscalerTime(void* deviceContextVoid) override;
     void ReadDetailedGpuTimes(void* deviceContextVoid, std::vector<DetailedGpuTime>& detailedGpuTimes) override;
 

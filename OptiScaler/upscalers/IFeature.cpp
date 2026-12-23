@@ -1,6 +1,33 @@
 #include <pch.h>
 #include <Config.h>
 #include "IFeature.h"
+#include <wrl/client.h>
+
+std::optional<double> IFeature::ReadPresentGpuTime(ID3D11Device* device, ID3D12CommandQueue* queue,
+                                                  std::vector<DetailedGpuTime>& detailedGpuTimes)
+{
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    void* timingObject = nullptr;
+    if (UsesDx11TimingContext())
+    {
+        if (device == nullptr)
+            return std::nullopt;
+        device->GetImmediateContext(context.GetAddressOf());
+        timingObject = context.Get();
+    }
+    else if (Api() == API::DX12 && !IsWithDx12())
+    {
+        timingObject = queue;
+    }
+
+    if (timingObject == nullptr)
+        return std::nullopt;
+
+    auto time = ReadUpscalerTime(timingObject);
+    if (time.has_value())
+        ReadDetailedGpuTimes(timingObject, detailedGpuTimes);
+    return time;
+}
 
 void IFeature::SetHandle(unsigned int InHandleId)
 {

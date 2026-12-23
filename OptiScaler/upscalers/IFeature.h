@@ -116,6 +116,9 @@ class IFeature
     virtual feature_version Version() = 0;
     virtual Upscaler GetUpscalerType() const = 0;
     virtual API Api() const = 0;
+    virtual bool UsesDx11TimingContext() const { return false; }
+    std::optional<double> ReadPresentGpuTime(ID3D11Device* device, ID3D12CommandQueue* queue,
+                                             std::vector<DetailedGpuTime>& detailedGpuTimes);
     std::string Name() const { return UpscalerDisplayName(GetUpscalerType()); };
     std::string ShortName() const { return UpscalerShortName(GetUpscalerType()); }; // Without the version
     virtual std::optional<double> ReadUpscalerTime(void* commandQueue) { return std::nullopt; }
