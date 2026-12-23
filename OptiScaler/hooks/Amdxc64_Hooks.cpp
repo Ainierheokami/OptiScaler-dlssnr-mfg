@@ -22,13 +22,19 @@ struct AmdExtD3DFactory : public IAmdExtD3DFactory
     {
         if (riid == __uuidof(IAmdExtD3DShaderIntrinsics))
         {
+            // 驱动每次请求都会新建对象，由调用方持有并释放，这里不能另外保留引用
+            if (!linux && Amdxc64Hooks::o_amdExtD3DFactory != nullptr &&
+                SUCCEEDED(Amdxc64Hooks::o_amdExtD3DFactory->CreateInterface(pOuter, riid, ppvObject)) &&
+                *ppvObject != nullptr)
+            {
+                LOG_INFO("IAmdExtD3DShaderIntrinsics queried, returning the one from the driver");
+                return S_OK;
+            }
+
             if (Amdxc64Hooks::amdExtD3DShaderIntrinsics == nullptr)
                 Amdxc64Hooks::amdExtD3DShaderIntrinsics = new AmdExtD3DShaderIntrinsics();
 
             *ppvObject = Amdxc64Hooks::amdExtD3DShaderIntrinsics;
-
-            Amdxc64Hooks::o_amdExtD3DFactory->CreateInterface(pOuter, riid,
-                                                              (void**) &Amdxc64Hooks::o_amdExtD3DShaderIntrinsics);
 
             LOG_INFO("Custom IAmdExtD3DShaderIntrinsics queried, returning custom AmdExtD3DShaderIntrinsics");
 
