@@ -38,6 +38,41 @@
 
 // #define LOG_LIB_OPERATIONS
 
+// 裸文件名可能命中 OptiScaler 已初始化的模块。仅在发生冲突时尝试游戏目录里的副本。
+static HMODULE LoadGameInterposer(LPCWSTR requestedName, const std::filesystem::path& localSlPath)
+{
+    auto module = NtdllProxy::LoadLibraryExW_Ldr(requestedName, nullptr, 0);
+    if (module == nullptr || module != State::Instance().optiSlInterposer)
+        return module;
+
+    const std::filesystem::path requestedPath(requestedName);
+    if (requestedPath.has_parent_path() || requestedPath.has_root_path())
+        return module;
+
+    const auto gamePath = Util::ExePath().parent_path() / L"sl.interposer.dll";
+    std::error_code ec;
+    if (!gamePath.is_absolute() || !std::filesystem::is_regular_file(gamePath, ec) ||
+        Util::IsSubpath(gamePath, localSlPath))
+    {
+        LOG_WARN(L"No separate game interposer at {}", gamePath.wstring());
+        return module;
+    }
+
+    auto gameModule = NtdllProxy::LoadLibraryExW_Ldr(gamePath.c_str(), nullptr, 0);
+    if (gameModule == nullptr)
+    {
+        const auto error = GetLastError();
+        LOG_WARN(L"Failed to load game interposer at {} (error {})", gamePath.wstring(), error);
+        return module;
+    }
+
+    // 两次加载各持有一次引用。即使指向同一模块，也只向调用方转交一次。
+    NtdllProxy::FreeLibrary_Ldr(module);
+    if (gameModule != module)
+        LOG_INFO(L"Using the game's Streamline interposer at {}", gamePath.wstring());
+    return gameModule;
+}
+
 HMODULE LibraryLoadHooks::LoadLibraryCheckA(std::string libName, LPCSTR lpLibFullPath)
 {
     auto fullPath = std::string(lpLibFullPath);
@@ -214,16 +249,16 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     const bool shouldHookSl = !pathInsideLocalSlPath;
 
     // sl.interposer.dll
-    if (CheckDllNameW(&libName, &slInterposerNamesW) && shouldHookSl)
+    if (CheckDllNameW(&libName, &slInterposerNamesW) && (shouldHookSl || !path.has_parent_path()))
     {
-        auto streamlineModule = NtdllProxy::LoadLibraryExW_Ldr(lpLibFullPath, NULL, 0);
+        auto streamlineModule = LoadGameInterposer(lpLibFullPath, normalizedLocalSlPath);
 
         if (streamlineModule != nullptr && streamlineModule != State::Instance().optiSlInterposer)
         {
             StreamlineHooks::hookInterposer(streamlineModule);
             slInterposerModule = streamlineModule;
         }
-        else
+        else if (streamlineModule == nullptr)
         {
             LOG_ERROR("Trying to load dll: {}", libNameA);
         }

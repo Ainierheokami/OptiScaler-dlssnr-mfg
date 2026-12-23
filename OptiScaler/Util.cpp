@@ -516,7 +516,11 @@ bool Util::GetFileVersion(std::wstring dllPath, version_t* fileVersionOut, versi
 
 bool Util::IsSubpath(const std::filesystem::path& path, const std::filesystem::path& base)
 {
-    auto rel = std::filesystem::relative(path, base);
+    std::error_code ec;
+    const auto rel = std::filesystem::relative(path, base, ec);
+    // 游戏和 OptiScaler 可能在不同卷上，此时不存在相对路径。
+    if (ec || rel.empty())
+        return false;
     auto first = *rel.begin();
     return first != "." && first != "..";
 }
