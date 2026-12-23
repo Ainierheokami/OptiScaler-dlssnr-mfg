@@ -292,7 +292,8 @@ class State
     WorkingMode workingMode = WorkingMode::Other;
 
     // Vulkan stuff
-    bool vulkanCreatingSC = false;
+    // 按线程记录：全局标志会让其他线程此时创建的 D3D12 交换链被误认成 Vulkan 的，从而跳过包装
+    inline static thread_local bool vulkanCreatingSC = false;
     bool creatingD3DDevice = false;
     bool vulkanSkipHooks = false;
     VkInstance VulkanInstance = nullptr;
