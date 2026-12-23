@@ -5,7 +5,7 @@
 ## 当前状态
 
 - 主仓库 `OptiScaler-dlssnr-mfg`，分支 `main`。058 已于 2026-12-24 推送，工作区干净。
-- Core 版本为 `heokami-058`（已推送，未发布 Release）。`heokami-056`、`heokami-057` 与管理器 `1.3.0` 已于 2026-12-24 推送并发布，包为本地构建后上传。
+- Core 版本为 `heokami-058`（已发布 Release）。`heokami-056`、`heokami-057` 的 Release 因菜单问题已转为草稿，不再对外提供。管理器 `1.3.0` 已于 2026-12-24 推送并发布，包为本地构建后上传。
 - 管理器版本为 `1.3.0`（已发布），新增游戏外修改 `OptiScaler.ini`：`DLSS5Manager/ConfigService.cs`、`DLSS5Manager/WebUi/src/ConfigEditor.vue`、`DLSS5Manager/WebUi/src/configCatalog.js`。
 - 只读上游对照仓位于 `../upstream/`，后续移植在主仓库完成。
 
