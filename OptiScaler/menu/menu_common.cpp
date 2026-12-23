@@ -2,6 +2,7 @@
 #include <framegen/dlssg/MfgUnlockerHost.h>
 #include <plugins/PluginApi.h>
 #include "menu_common.h"
+#include "FfxVersionCombo.h"
 #include "Localization.h"
 #include <dlssnr/DlssNr_ExposureScan.h>
 
@@ -2740,18 +2741,17 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
         {
             MenuUi::SeparatorText(MENU_TEXT("FFX Settings", u8"FFX \u8BBE\u7F6E"));
 
-            if (_ffxUpscalerIndex < 0)
-                _ffxUpscalerIndex = config->FfxUpscalerIndex.value_or_default();
-
-            if (currentBackend == Upscaler::FFX ||
-                currentBackend == Upscaler::FFX_on12 && state.ffxUpscalerVersionNames.size() > 0)
+            const int versionCount =
+                ffxcombo::PrepareVersionCombo(state.ffxUpscalerVersionNames, state.ffxUpscalerVersionIds.size(),
+                                              config->FfxUpscalerIndex.value_or_default(), _ffxUpscalerIndex);
+            if (versionCount > 0)
             {
                 ImGui::PushItemWidth(135.0f * menuResScale);
 
                 auto currentName = StrFmt("FSR %s", state.ffxUpscalerVersionNames[_ffxUpscalerIndex]);
                 if (MenuUi::BeginCombo(MENU_TEXT("FFX Upscaler", u8"FFX \u8D85\u5206"), currentName.c_str()))
                 {
-                    for (int n = 0; n < state.ffxUpscalerVersionIds.size(); n++)
+                    for (int n = 0; n < versionCount; n++)
                     {
                         auto name = StrFmt("FSR %s##%d", state.ffxUpscalerVersionNames[n], n);
                         if (ImGui::Selectable(name.c_str(), config->FfxUpscalerIndex.value_or_default() == n))
@@ -2774,7 +2774,11 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     state.newBackend = currentBackend;
                     MARK_ALL_BACKENDS_CHANGED();
                 }
+            }
 
+            if (currentFeature != nullptr &&
+                (currentBackend == Upscaler::FFX || !state.ffxUpscalerVersionNames.empty()))
+            {
                 auto majorFsrVersion = currentFeature->Version().major;
 
                 if (majorFsrVersion >= 4)
@@ -4179,17 +4183,17 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         {
             MenuUi::SeparatorText(MENU_AUTO("Frame Generation (FSR FG)"));
 
-            if (_ffxFGIndex < 0)
-                _ffxFGIndex = config->FfxFGIndex.value_or_default();
-
-            if (state.ffxFGVersionNames.size() > 0)
+            const int versionCount =
+                ffxcombo::PrepareVersionCombo(state.ffxFGVersionNames, state.ffxFGVersionIds.size(),
+                                              config->FfxFGIndex.value_or_default(), _ffxFGIndex);
+            if (versionCount > 0)
             {
                 ImGui::PushItemWidth(135.0f * menuResScale);
 
                 auto currentName = StrFmt("FSR %s", state.ffxFGVersionNames[_ffxFGIndex]);
                 if (MenuUi::BeginCombo(MENU_AUTO("FFX FG"), currentName.c_str()))
                 {
-                    for (int n = 0; n < state.ffxFGVersionIds.size(); n++)
+                    for (int n = 0; n < versionCount; n++)
                     {
                         auto name = StrFmt("FSR %s", state.ffxFGVersionNames[n]);
                         if (ImGui::Selectable(name.c_str(), config->FfxFGIndex.value_or_default() == n))
