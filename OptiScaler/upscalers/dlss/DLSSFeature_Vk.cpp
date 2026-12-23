@@ -45,6 +45,7 @@ bool DLSSFeatureVk::InitInternal(VkCommandBuffer InCmdList, NVSDK_NGX_Parameter*
         if (NVNGXProxy::VULKAN_CreateFeature() != nullptr)
         {
             ProcessInitParams(InParameters);
+            _createdSize = { RenderWidth(), RenderHeight() };
 
             _p_dlssHandle = &_dlssHandle;
             nvResult = NVNGXProxy::VULKAN_CreateFeature()(InCmdList, NVSDK_NGX_Feature_SuperSampling, InParameters,
@@ -93,9 +94,13 @@ bool DLSSFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
         NVSDK_NGX_Result nvResult =
             NVNGXProxy::VULKAN_EvaluateFeature()(InCmdBuffer, _p_dlssHandle, InParameters, NULL);
 
+        _rejectedBySize = _createdSize.RejectedBySize(nvResult == NVSDK_NGX_Result_FAIL_InvalidParameter, RenderWidth(),
+                                                      RenderHeight());
+
         if (nvResult != NVSDK_NGX_Result_Success)
         {
-            LOG_ERROR("_EvaluateFeature result: {0:X}", (unsigned int) nvResult);
+            LOG_ERROR("_EvaluateFeature result: {0:X}, created at {1}x{2}, render size {3}x{4}",
+                      (unsigned int) nvResult, _createdSize.width, _createdSize.height, RenderWidth(), RenderHeight());
             return false;
         }
     }

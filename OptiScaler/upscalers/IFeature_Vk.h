@@ -40,6 +40,10 @@ class IFeature_Vk : public virtual IFeature
     virtual bool Init(VkInstance InInstance, VkPhysicalDevice InPD, VkDevice InDevice, VkCommandBuffer InCmdBuffer,
                       PFN_vkGetInstanceProcAddr InGIPA, PFN_vkGetDeviceProcAddr InGDPA,
                       NVSDK_NGX_Parameter* InParameters);
+    // The last evaluate failed only because the render size is outside what the feature was created
+    // for, so the same upscaler can be recreated at the current size.
+    virtual bool NeedsRecreateForSize() const { return false; }
+
     virtual bool Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter* InParameters);
 
     IFeature_Vk(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters) : IFeature(InHandleId, InParameters) {}

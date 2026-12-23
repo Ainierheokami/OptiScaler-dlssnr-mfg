@@ -1105,8 +1105,22 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
 
     auto upscaleResult = deviceContext->Evaluate(InCmdList, InParameters);
 
-    if (!upscaleResult)
+    if (upscaleResult)
+    {
+        contextData->sizeRecreate.OnSuccess();
+    }
+    else if (deviceContext->NeedsRecreateForSize() && contextData->sizeRecreate.TryUse())
+    {
+        LOG_WARN("{} rejected render size {}x{}, recreating it at that size", deviceContext->Name(),
+                 deviceContext->RenderWidth(), deviceContext->RenderHeight());
+        state.newBackend = backend;
+        state.changeBackend[handleId] = true;
+        return NVSDK_NGX_Result_Success;
+    }
+    else
+    {
         ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
+    }
 
     if ((!upscaleResult || !deviceContext->IsInited()) &&
         Config::Instance()->VulkanUpscaler.value_or_default() != Upscaler::FSR22)

@@ -1,5 +1,6 @@
 #pragma once
 #include <upscalers/IFeature_Vk.h>
+#include <upscalers/DlssSizeRecovery.h>
 #include "DLSSFeature.h"
 #include <string>
 #include "nvsdk_ngx_vk.h"
@@ -7,6 +8,9 @@
 class DLSSFeatureVk : public DLSSFeature, public IFeature_Vk
 {
   private:
+    DlssCreatedSize _createdSize;
+    bool _rejectedBySize = false;
+
   protected:
     // From IFeature_Vk
     bool InitInternal(VkCommandBuffer InCmdList, NVSDK_NGX_Parameter* InParameters) override;
@@ -18,6 +22,7 @@ class DLSSFeatureVk : public DLSSFeature, public IFeature_Vk
     API Api() const override { return IFeature_Vk::Api(); }
 
     bool IsWithDx12() override { return false; }
+    bool NeedsRecreateForSize() const override { return _rejectedBySize; }
 
     DLSSFeatureVk(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters);
     ~DLSSFeatureVk();
