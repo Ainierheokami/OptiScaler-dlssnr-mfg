@@ -94,7 +94,7 @@ Use `-SkipBuild` when the current `x64\Release\a` output already contains the bu
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-054`**. Future delivered integration
+The current integration package is **`heokami-055`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -155,6 +155,7 @@ names use `HEOKAMI_VERSION_STR` instead.
 
 ### Recent Heokami milestones
 
+- `heokami-055`（本地集成更新，2026-12-23，提交 `e9f0e309b`、`4a7767871`、`ddcf22a03`、`7bb5decab`、`674cac192`、`453ae28a4`）：移植六项修复，包括 FFX 菜单版本列表校验、按图形接口读取 GPU 计时、XeFG 桥接交换链释放顺序、Streamline 同名模块加载、按线程记录 Vulkan 交换链创建状态，以及切换 FSR 4 时的 AMD 驱动对象泄漏。
 - `heokami-054`（本地集成更新，2026-12-15，提交 `c1569db9d`、`e8dab13a4`、`e12385546`）：重新设计游戏内菜单的布局与配色；Core 可在 Streamline 初始化前从 `OptiScaler/dlssg_sm86/` 加载 SM86 0.4.2 / 0.4.3-bugfix2，默认关闭，同时移除 0.2.4 / 0.3.x 侧载及其四个配置项；游戏内菜单新增“MFG 解锁方案”，可切换内置方案与 MFG-Unlocker 插件；管理器支持部署两者，更新 Core 时保留 0.4.x 的 INI。
 
 - `DLSS5Manager 1.2.3`（2026-12-15）：新增一键安装，按显卡推荐运行库，自动下载并与 Core 一次装好；批量更新可选择游戏并同时更新运行库，没装过的游戏不再默认安装；游戏目录需要管理员权限时可直接提权重启；安装前提示反作弊风险；更新窗口分开显示管理器与 Core 的更新日志；运行库可单独检查更新，新收录的版本不必升级管理器就能看到。

@@ -1,11 +1,11 @@
 # Agent 交接
 
-更新时间 `2026-12-23T19:24:06+08:00`（Asia/Shanghai）
+更新时间 `2026-12-23T19:41:43+08:00`（Asia/Shanghai）
 
 ## 当前状态
 
-- 主仓库 `OptiScaler-dlssnr-mfg`，分支 `main`。本文件提交后领先 `origin/main` 10 个提交，工作区干净，尚未推送。
-- Core 版本为 `heokami-054`。六项修复和台账已提交，来源见 [README](../README.md) 与 [第三方声明](../THIRD_PARTY_NOTICES.md)。
+- 主仓库 `OptiScaler-dlssnr-mfg`，分支 `main`。本文件提交后领先 `origin/main` 12 个提交，工作区干净，尚未推送。
+- Core 版本为 `heokami-055`（`heokami-054` 已于 2026-12-15 发布）。六项修复和台账已提交，来源见 [README](../README.md) 与 [第三方声明](../THIRD_PARTY_NOTICES.md)。
 - 只读上游对照仓位于 `../upstream/`，后续移植在主仓库完成。
 
 ## 本次提交
@@ -18,10 +18,11 @@
 | `7bb5decab` | Streamline 同名模块加载，`OptiScaler/hooks/LibraryLoad_Hooks.cpp`、`OptiScaler/Util.cpp` |
 | `674cac192` | 按线程记录 Vulkan 交换链创建状态，`OptiScaler/State.h` |
 | `453ae28a4` | 返回 AMD 驱动的着色器扩展对象，`OptiScaler/hooks/Amdxc64_Hooks.cpp`、`OptiScaler/hooks/Amdxc64_Hooks.h`、`OptiScaler/fsr4/FSR4Upgrade.cpp` |
+| `748650d09` | 集成版本升至 `heokami-055`，`OptiScaler/resource.h` |
 | `140eb59d6`、`9eabb8dc7` | 台账与许可来源，`README.md`、`THIRD_PARTY_NOTICES.md` |
 
 ## 验证与待办
 
 - Release x64 Core 和 DLSS-NR 转发器编译、Core 打包、ZIP 完整性和转发器导出检查通过。13 项 C++ 回归测试、菜单本地化和安装菜单脚本检查通过。构建有一处原有类型转换警告（`menu_ui.cpp` C4244）。
 - Vulkan 与 AMD 两项用从源码抽出的代码加模拟驱动对象做了新旧对比，旧代码能复现误判、泄漏和空指针访问，新代码均正常。没有在 AMD 显卡或真实 Vulkan 游戏上运行。
-- 测试包位于 `release/local-9eabb8dc7/OptiScaler-core-heokami-054.zip`。实际游戏尚未验证，优先检查 FFX 菜单、D3D11 桥接 XeFG 退出、Streamline 同名加载、Vulkan 游戏启动，以及 AMD 显卡反复切换 FSR 4 时的内存占用。
+- 测试包位于 `release/local-heokami-055/OptiScaler-core-heokami-055.zip`。实际游戏尚未验证，优先检查 FFX 菜单、D3D11 桥接 XeFG 退出、Streamline 同名加载、Vulkan 游戏启动，以及 AMD 显卡反复切换 FSR 4 时的内存占用。
