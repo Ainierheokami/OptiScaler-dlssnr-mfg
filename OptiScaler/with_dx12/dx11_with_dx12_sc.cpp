@@ -257,6 +257,10 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
 
         State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
 
+        // XeFG 销毁上下文前，先等复制完成并归还桥接层持有的交换链引用。
+        _WaitForCopyQueueIdle();
+        SafeRelease(_fgSwapChain);
+
         auto fg = State::Instance().currentFG;
         if (fg != nullptr && fg->Mutex.getOwner() != 1 && fg->SwapchainContext() != nullptr)
         {
