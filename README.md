@@ -94,7 +94,7 @@ Use `-SkipBuild` when the current `x64\Release\a` output already contains the bu
 
 ## Heokami versioning and integration ledger
 
-The current integration package is **`heokami-057`**. Future delivered integration
+The current integration package is **`heokami-058`**. Future delivered integration
 milestones increment this namespace (`heokami-015`, `heokami-016`, `heokami-017`, ...); upstream
 OptiScaler release numbers are not reused as this project's package version.
 
@@ -155,7 +155,8 @@ names use `HEOKAMI_VERSION_STR` instead.
 
 ### Recent Heokami milestones
 
-- `heokami-057`（本地集成更新，2026-12-24，提交 `5ce2f33c0`）：修复 NVIDIA 621.01 驱动下 Vulkan 游戏只有第一帧经过 OptiScaler，导致菜单不出现、DLSS 5 不启动的问题。现在从 Vulkan 加载器和设备函数两层接管呈现；呈现再次失联时会在日志里写明驱动入口的状态。
+- `heokami-058`（本地集成更新，2026-12-24，提交 `e0dc6efd3`）：修复 Vulkan 游戏重建交换链后菜单时有时无、画面上看不到菜单却仍拦截鼠标键盘的问题。交换链创建也改为多层接管；菜单打开后若连续 0.5 秒画不出来，会自动关闭并把输入还给游戏。
+- `heokami-057`（本地集成更新，2026-12-24，提交 `5ce2f33c0`）：修复部分机器上 Vulkan 游戏只有第一帧经过 OptiScaler（当时误认为由 NVIDIA 621.01 驱动引起，后续日志显示该入口位于 `graphics-hook64.dll`），导致菜单不出现、DLSS 5 不启动的问题。现在从 Vulkan 加载器和设备函数两层接管呈现；呈现再次失联时会在日志里写明驱动入口的状态。
 - `heokami-056`（本地集成更新，2026-12-24，提交 `a1bb508a8`）：修复 Vulkan 游戏实际渲染尺寸超出 DLSS 创建时的范围后，DLSS 首帧报错并一直停留在 FSR 2.2.1 的问题。现在会按实际尺寸重建 DLSS，重建后仍失败才退回 FSR。
 - `heokami-055`（本地集成更新，2026-12-23，提交 `e9f0e309b`、`4a7767871`、`ddcf22a03`、`7bb5decab`、`674cac192`、`453ae28a4`）：移植六项修复，包括 FFX 菜单版本列表校验、按图形接口读取 GPU 计时、XeFG 桥接交换链释放顺序、Streamline 同名模块加载、按线程记录 Vulkan 交换链创建状态，以及切换 FSR 4 时的 AMD 驱动对象泄漏。
 - `heokami-054`（本地集成更新，2026-12-15，提交 `c1569db9d`、`e8dab13a4`、`e12385546`）：重新设计游戏内菜单的布局与配色；Core 可在 Streamline 初始化前从 `OptiScaler/dlssg_sm86/` 加载 SM86 0.4.2 / 0.4.3-bugfix2，默认关闭，同时移除 0.2.4 / 0.3.x 侧载及其四个配置项；游戏内菜单新增“MFG 解锁方案”，可切换内置方案与 MFG-Unlocker 插件；管理器支持部署两者，更新 Core 时保留 0.4.x 的 INI。
