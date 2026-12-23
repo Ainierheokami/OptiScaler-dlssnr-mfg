@@ -278,7 +278,7 @@ public sealed class MainForm : Form
                 or "importDlssNr" or "scanSystemDlssNr" or "importScannedDlssNr" or "selectDlssNr" or "deleteDlssNr"
                 or "deployDlssNrOnly"
                 or "installCurrent" or "setup" or "restore" or "uninstall" or "pruneBackups"
-                or "removeGame" or "setProxy" or "collectDiagnostics"
+                or "removeGame" or "setProxy" or "saveConfig" or "collectDiagnostics"
                 or "runtimeImport" or "runtimeVerify" or "runtimeDelete"
                 or "runtimePlan" or "runtimeDeploy";
             // 后台检测会打开游戏目录里的 DLL，写入前必须先停下
@@ -381,6 +381,12 @@ public sealed class MainForm : Form
                     break;
                 case "setProxy":
                     SetProxy(ReadString(root, "gameId"), ReadString(root, "proxyName"));
+                    break;
+                case "openConfig":
+                    OpenConfig(ReadString(root, "gameId"));
+                    break;
+                case "saveConfig":
+                    SaveConfig(root);
                     break;
                 case "openFolder":
                     OpenFolder(ReadString(root, "gameId"));
@@ -1452,6 +1458,78 @@ public sealed class MainForm : Form
         PostToast("success", $"代理 DLL 已设置为 {normalized}");
     }
 
+    private void OpenConfig(string? gameId)
+    {
+        var profile = FindProfile(gameId);
+        if (profile is null || !File.Exists(ConfigService.PathFor(profile.InstallDirectory)))
+        {
+            PostToast("info", "这个游戏目录里还没有 OptiScaler.ini，请先安装 OptiScaler。");
+            return;
+        }
+
+        ProbeGame(profile);
+        // 说明以游戏里装的版本为准，核心库里没有这个版本时退回当前选用的 Core
+        var template = _cores
+            .Where(x => string.Equals(x.Version, profile.InstalledVersion, StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.StoredDirectory)
+            .Append(_package?.RootDirectory)
+            .OfType<string>()
+            .Select(ConfigService.PathFor)
+            .FirstOrDefault(File.Exists);
+        PostMessage(new
+        {
+            type = "config",
+            config = new
+            {
+                gameId = profile.Id,
+                gameName = profile.Name,
+                path = ConfigService.PathFor(profile.InstallDirectory),
+                running = ConfigService.IsRunning(profile.GameExePath),
+                needsAdmin = profile.NeedsElevation,
+                hasTemplate = template is not null,
+                entries = ConfigService.Read(profile.InstallDirectory, template)
+            }
+        });
+    }
+
+    private void SaveConfig(JsonElement root)
+    {
+        var profile = FindProfile(ReadString(root, "gameId"));
+        if (profile is null)
+            return;
+        var changes = ReadArray(root, "changes")
+            .Select(x => new ConfigChange(
+                ReadString(x, "section") ?? string.Empty, ReadString(x, "key") ?? string.Empty,
+                ReadString(x, "from"), ReadString(x, "value") ?? string.Empty))
+            .ToArray();
+        if (changes.Length == 0)
+            return;
+
+        IReadOnlyList<ConfigChange> conflicts;
+        try
+        {
+            conflicts = ConfigService.Apply(profile.InstallDirectory, changes);
+        }
+        catch (Exception ex)
+        {
+            ReportError($"{profile.Name} 的配置保存失败", ex, profile);
+            return;
+        }
+        if (conflicts.Count > 0)
+        {
+            PostToast("warning", $"{string.Join("、", conflicts.Select(x => x.Key))} 刚被别处改过（多半是游戏内菜单），这次没有保存。已重新读取，请确认后再改。");
+            OpenConfig(profile.Id);
+            return;
+        }
+
+        AppendLog($"{profile.Name}：已修改配置 {string.Join("，", changes.Select(x => $"[{x.Section}] {x.Key}={x.Value}"))}");
+        PostMessage(new { type = "configSaved" });
+        PostToast("success", ConfigService.IsRunning(profile.GameExePath)
+            ? "配置已保存，重启游戏后生效。"
+            : "配置已保存，下次启动游戏时生效。");
+        PushState();
+    }
+
     private void OpenFolder(string? gameId)
     {
         var profile = FindProfile(gameId);
@@ -1655,7 +1733,7 @@ public sealed class MainForm : Form
     {
         var profiles = type switch
         {
-            "installCurrent" or "restore" or "uninstall" or "deployDlssNrOnly" or "runtimePlan" or "runtimeDeploy"
+            "installCurrent" or "restore" or "uninstall" or "deployDlssNrOnly" or "runtimePlan" or "runtimeDeploy" or "saveConfig"
                 => [FindProfile(ReadString(root, "gameId"))],
             "setup" => ReadArray(root, "games").Select(x => FindProfile(x.GetString())).ToArray(),
             _ => Array.Empty<GameProfile?>()
@@ -2055,6 +2133,7 @@ public sealed class MainForm : Form
                 pruneBackups = hasGame && (profile?.BackupStats?.SnapshotCount ?? 0) > 2 && !_busy,
                 proxy = hasGame && !_busy,
                 openFolder = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
+                config = hasGame && File.Exists(ConfigService.PathFor(profile!.InstallDirectory)) && !_busy,
                 uninstall = canUninstall,
                 diagnose = hasGame && Directory.Exists(profile?.InstallDirectory) && !_busy,
                 remove = hasGame && !_busy

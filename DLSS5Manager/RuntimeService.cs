@@ -574,7 +574,7 @@ public sealed partial class RuntimeService
         await AddSidecarManifestAsync(plan, directory, cancellationToken);
         plan.Warnings.Add("需要 heokami-054 或更新的 Core 才能加载，旧版 Core 会忽略它。");
         if (!ReadSwitches(directory)("AmpereMfgUnlock"))
-            plan.Warnings.Add("需要在 OptiScaler.ini 的 [DLSSG] 中设置 AmpereMfgUnlock=true 才会加载。管理器不会自动修改配置。");
+            plan.Warnings.Add("还需要在“维护 → 修改配置”中打开“RTX 20 / 30 多帧生成”（AmpereMfgUnlock）才会加载，部署时不会自动打开。");
         plan.Warnings.Add("仅支持 DX12 游戏和 RTX 20 / 30 系显卡。");
     }
 
@@ -599,7 +599,7 @@ public sealed partial class RuntimeService
         if (enabled("AmpereMfgUnlock"))
             plan.Warnings.Add("当前启用了 AmpereMfgUnlock，Core 会优先使用 SM86 / SM75，不加载 MFG-Unlocker。两者只能选一个。");
         if (!enabled("MfgUnlocker"))
-            plan.Warnings.Add("需要在游戏内菜单的“MFG 解锁方案”中选择它，或在 OptiScaler.ini 的 [DLSSG] 中设置 MfgUnlocker=true。管理器不会自动修改配置。");
+            plan.Warnings.Add("还需要在游戏内菜单的“MFG 解锁方案”中选择它，或在“维护 → 修改配置 → 全部设置”中把 MfgUnlocker 设为开，部署时不会自动打开。");
         plan.Warnings.Add("适用于 RTX 20 / 30 / 40 系显卡，其中 RTX 20 / 30 的支持由上游标注为实验性。");
     }
 

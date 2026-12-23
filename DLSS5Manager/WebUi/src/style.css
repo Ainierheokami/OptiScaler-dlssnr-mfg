@@ -436,3 +436,27 @@ ol { list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ---------- game config ---------- */
+.config-tabs .el-tabs__header { margin-bottom: 12px; }
+.config-scroll { height: min(500px, 54vh); padding-right: 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.config-scroll.has-search { height: calc(min(500px, 54vh) - 44px); margin-top: 12px; }
+.config-group + .config-group { margin-top: 22px; }
+.config-group h4 { margin: 0 0 4px; color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.config-row { display: flex; align-items: center; gap: 20px; min-height: 50px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.config-row.is-raw { align-items: flex-start; }
+.config-row.is-changed strong { color: var(--accent-strong); }
+.config-copy { flex: 1; min-width: 0; }
+.config-copy strong { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; font-weight: 600; }
+.config-copy strong span { color: var(--text-2); font-size: 12px; font-weight: 400; }
+.config-copy code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.config-copy small { display: block; margin-top: 3px; color: var(--text-2); font-size: 12px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.config-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+.config-control .el-select, .config-control .el-input, .config-control .el-input-number { width: 210px; }
+.config-control .el-button { width: 32px; padding: 0; }
+.config-section { margin-right: 10px; font-family: var(--mono); font-size: 13px; }
+.config-custom { margin-left: 10px; color: var(--text-2); font-size: 12px; font-weight: 400; }
+.config-section ~ .badge { margin-left: 10px; }
+.config-scroll .el-collapse { --el-collapse-header-bg-color: transparent; --el-collapse-content-bg-color: transparent; --el-collapse-header-text-color: var(--text); --el-collapse-border-color: var(--line); border-top: 0; }
+.config-scroll .el-collapse-item__content { padding-bottom: 10px; }
+.config-empty { padding: 40px 0; color: var(--text-2); text-align: center; }

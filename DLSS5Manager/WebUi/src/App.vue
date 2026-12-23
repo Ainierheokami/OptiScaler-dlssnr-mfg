@@ -2,6 +2,7 @@
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import appIcon from './assets/app-icon.svg'
+import ConfigEditor from './ConfigEditor.vue'
 import NetworkSettings from './NetworkSettings.vue'
 import BatchUpdate from './BatchUpdate.vue'
 import RuntimeLibrary from './RuntimeLibrary.vue'
@@ -13,6 +14,7 @@ import {
   CopyDocument,
   Delete,
   Document,
+  EditPen,
   Download,
   FolderOpened,
   InfoFilled,
@@ -43,7 +45,7 @@ const proxyOptions = [
 ]
 
 const emptyState = () => ({
-  managerVersion: '1.2.3',
+  managerVersion: '1.3.0',
   elevated: false,
   gpu: null,
   busy: false,
@@ -76,6 +78,7 @@ const emptyState = () => ({
     pruneBackups: false,
     proxy: false,
     openFolder: false,
+    config: false,
     remove: false,
     uninstall: false,
     diagnose: false
@@ -86,6 +89,9 @@ const state = reactive(emptyState())
 const proxyDialogVisible = ref(false)
 const updateDialogVisible = ref(false)
 const networkDialogVisible = ref(false)
+const configDialogVisible = ref(false)
+const gameConfig = ref(null)
+const configSaving = ref(false)
 const networkTesting = ref(false)
 const networkResults = ref([])
 const proxyDraft = ref('dxgi.dll')
@@ -365,7 +371,15 @@ function applyMessage(event) {
     runtimeProgress.value = message.progress
   } else if (message.type === 'setupProgress') {
     setupText.value = message.text
+  } else if (message.type === 'config') {
+    configSaving.value = false
+    gameConfig.value = message.config
+    configDialogVisible.value = true
+  } else if (message.type === 'configSaved') {
+    configSaving.value = false
+    configDialogVisible.value = false
   } else if (message.type === 'needAdmin') {
+    configSaving.value = false
     confirmElevate(message.gameId, message.gameName)
   } else if (message.type === 'runtimeDownloads') {
     runtimeDownloads.value = message.downloads
@@ -377,6 +391,7 @@ function applyMessage(event) {
   } else if (message.type === 'runtimePlan') {
     confirmRuntimePlan(message.plan)
   } else if (message.type === 'toast') {
+    configSaving.value = false
     ElMessage({
       message: message.message,
       type: message.level || 'info',
@@ -406,6 +421,11 @@ function openProxyDialog() {
   if (!selectedGame.value) return
   proxyDraft.value = selectedGame.value.proxyName || 'dxgi.dll'
   proxyDialogVisible.value = true
+}
+
+function saveConfig(changes) {
+  configSaving.value = true
+  send('saveConfig', { gameId: gameConfig.value.gameId, changes })
 }
 
 function saveProxy() {
@@ -758,6 +778,7 @@ onUnmounted(() => {
                 <h4>维护</h4>
                 <p>不改变已安装的 Core 版本。</p>
                 <div class="button-row">
+                  <el-button :icon="EditPen" :disabled="!state.can.config || state.busy" @click="send('openConfig', { gameId: selectedGame?.id })">修改配置</el-button>
                   <el-button :icon="Setting" :disabled="!state.can.proxy || state.busy" @click="openProxyDialog">修改代理 DLL</el-button>
                   <el-button :icon="FolderOpened" :disabled="!state.can.openFolder || state.busy" @click="send('openFolder', { gameId: selectedGame?.id })">打开游戏目录</el-button>
                 </div>
@@ -1037,6 +1058,13 @@ onUnmounted(() => {
         :games="state.games"
         :core-package="state.package"
         @start="startSetup"
+        @elevate="elevate"
+      />
+      <ConfigEditor
+        v-model="configDialogVisible"
+        :config="gameConfig"
+        :saving="configSaving"
+        @save="saveConfig"
         @elevate="elevate"
       />
       <NetworkSettings

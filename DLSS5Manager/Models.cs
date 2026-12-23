@@ -20,7 +20,7 @@ public static class ManagerVersionInfo
                 return plusIndex > 0 ? info[..plusIndex] : info;
             }
 
-            return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.2.3";
+            return Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.3.0";
         }
     }
 }
