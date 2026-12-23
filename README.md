@@ -148,6 +148,8 @@ names use `HEOKAMI_VERSION_STR` instead.
 | [OptiScaler b9192ee2](https://github.com/optiscaler/OptiScaler/commit/b9192ee241165da8f728269ced7ead78f64f8787) | 按超分实例选择 D3D11 上下文或 D3D12 队列，覆盖帧生成和普通 Present | 本仓 `4a7767871`，GPL-3.0 |
 | [OptiScaler d8fdb436](https://github.com/optiscaler/OptiScaler/commit/d8fdb4361a7e23b9f8303ef067463c0f984854c6) | 在 XeFG 销毁上下文前等待复制并释放桥接交换链引用 | 本仓 `ddcf22a03`，GPL-3.0 |
 | [OptiScaler 4b87faaa](https://github.com/optiscaler/OptiScaler/commit/4b87faaa6871022a376359df9b698a77822651a7) | 以文件名加载 Streamline interposer 命中 OptiScaler 自用模块时，尝试游戏目录的副本 | 本仓 `7bb5decab`，GPL-3.0 |
+| [OptiScaler badcda70](https://github.com/optiscaler/OptiScaler/commit/badcda70a11422fbfdfb67febd44600f3f643c82) | 按线程记录 Vulkan 交换链创建状态，避免误判其他线程的 D3D12 交换链 | 本仓 `674cac192`，GPL-3.0 |
+| [OptiScaler 8e62fa9d](https://github.com/optiscaler/OptiScaler/commit/8e62fa9dab163ffb9bb0143533f2502e4b29b5bf) | 返回 AMD 驱动的着色器扩展对象并由调用方释放，修复切换 FSR 4 时的内存泄漏 | 本仓 `453ae28a4`，GPL-3.0 |
 | [OptiScaler 插件 API 源码快照](https://github.com/optiscaler/OptiScaler/tree/4b87faaa6871022a376359df9b698a77822651a7/OptiScaler/plugins) | 插件 C API（v3）与插件菜单页 | 移植到 `OptiScaler/plugins/PluginApi.*`（GPL-3.0），公开头文件 `plugin_sdk/optiscaler_plugin.h`（MIT）。 |
 | [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | 可选的 MFG 解锁插件（MIT） | 未引入其代码或二进制文件。Core 只加载用户自备的 `OptiScaler/plugins/MFGUnlocker.asi`，管理器清单登记 v1.7.3 的地址、大小和 SHA-256。 |
 
