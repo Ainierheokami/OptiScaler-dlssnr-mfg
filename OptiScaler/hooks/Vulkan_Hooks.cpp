@@ -40,6 +40,15 @@ PFN_vkCreateSwapchainKHR o_CreateSwapchainKHR = nullptr;
 static PFN_vkGetInstanceProcAddr o_vkGetInstanceProcAddr = nullptr;
 static PFN_vkGetDeviceProcAddr o_vkGetDeviceProcAddr = nullptr;
 
+// Presents are caught at three levels: the pointer handed out by vkGetDeviceProcAddr, the loader's
+// export, and a detour on the driver's own function. The detour alone is not enough: with NVIDIA
+// 621.01 it sees the first present and never fires again, which leaves the menu and the DLSS-NR
+// startup guard waiting forever.
+static PFN_vkQueuePresentKHR _presentTarget = nullptr; // Driver function as returned, before the detour
+static PFN_vkQueuePresentKHR o_QueuePresentLoader = nullptr;
+static thread_local bool _insidePresent = false;
+static std::atomic<uint64_t> _presentCount = 0;
+
 // Those aren't hooked, just grabbed for use
 static PFN_vkGetPhysicalDeviceFeatures2 o_vkGetPhysicalDeviceFeatures2 = nullptr;
 PFN_vkCreateSemaphore VulkanHooks::o_vkCreateSemaphore = nullptr;
@@ -48,6 +57,8 @@ PFN_vkAntiLagUpdateAMD VulkanHooks::o_vkAntiLagUpdateAMD = nullptr;
 
 // Forward declaration
 static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);
+static VkResult hkvkQueuePresentDevice(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);
+static VkResult hkvkQueuePresentLoader(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);
 static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
                                        const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain);
 
@@ -58,7 +69,8 @@ static void HookDevice(VkDevice InDevice)
 
     LOG_FUNC();
 
-    o_QueuePresentKHR = (PFN_vkQueuePresentKHR) (vkGetDeviceProcAddr(InDevice, "vkQueuePresentKHR"));
+    const auto presentTarget = (PFN_vkQueuePresentKHR) (vkGetDeviceProcAddr(InDevice, "vkQueuePresentKHR"));
+    o_QueuePresentKHR = presentTarget;
     o_CreateSwapchainKHR = (PFN_vkCreateSwapchainKHR) (vkGetDeviceProcAddr(InDevice, "vkCreateSwapchainKHR"));
 
     if (o_CreateSwapchainKHR)
@@ -82,6 +94,10 @@ static void HookDevice(VkDevice InDevice)
             o_QueuePresentKHR = nullptr;
             o_CreateSwapchainKHR = nullptr;
         }
+
+        // Set last, so the lookups above are not redirected to our own function
+        _presentTarget = presentTarget;
+        LOG_INFO("vkQueuePresentKHR at {:X} in {}", (size_t) presentTarget, Util::WhoIsTheCaller(presentTarget));
     }
 }
 
@@ -298,10 +314,12 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     return result;
 }
 
-VALIDATE_HOOK(hkvkQueuePresentKHR, PFN_vkQueuePresentKHR)
-static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+// Does the per-frame work once, then continues into `next`. Whichever level sees the present first
+// runs this; the levels below it on the same thread only pass through.
+static VkResult PresentFrame(VkQueue queue, const VkPresentInfoKHR* pPresentInfo, PFN_vkQueuePresentKHR next)
 {
     LOG_FUNC();
+    _presentCount.fetch_add(1, std::memory_order_relaxed);
 
     // get upscaler time
     UpscalerTimeVk::ReadUpscalingTime(_device);
@@ -339,7 +357,9 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
 
     // original call
     ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
-    auto result = o_QueuePresentKHR(queue, &localPresentInfo);
+    _insidePresent = true;
+    auto result = next(queue, &localPresentInfo);
+    _insidePresent = false;
 
     // State::frameCount was only advanced by the wrapped DXGI swap chain, so in a native Vulkan game
     // it stayed 0 forever and anything keyed on it -- the DLSS-NR startup guard first of all -- never
@@ -353,6 +373,84 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
 
     LOG_FUNC_RESULT(result);
     return result;
+}
+
+VALIDATE_HOOK(hkvkQueuePresentKHR, PFN_vkQueuePresentKHR)
+static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+{
+    if (_insidePresent)
+        return o_QueuePresentKHR(queue, pPresentInfo);
+
+    static std::once_flag logged;
+    std::call_once(logged, [] { LOG_INFO("present reached through the driver detour"); });
+
+    return PresentFrame(queue, pPresentInfo, o_QueuePresentKHR);
+}
+
+VALIDATE_HOOK(hkvkQueuePresentDevice, PFN_vkQueuePresentKHR)
+static VkResult hkvkQueuePresentDevice(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+{
+    // Calls the driver function as it is now, not the detour's saved copy, so a driver that replaced
+    // its own entry after the first present keeps the version it wants
+    if (_insidePresent)
+        return _presentTarget(queue, pPresentInfo);
+
+    static std::once_flag logged;
+    std::call_once(logged, [] { LOG_INFO("present reached through the device pointer"); });
+
+    return PresentFrame(queue, pPresentInfo, _presentTarget);
+}
+
+VALIDATE_HOOK(hkvkQueuePresentLoader, PFN_vkQueuePresentKHR)
+static VkResult hkvkQueuePresentLoader(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+{
+    if (_insidePresent)
+        return o_QueuePresentLoader(queue, pPresentInfo);
+
+    static std::once_flag logged;
+    std::call_once(logged, [] { LOG_INFO("present reached through the Vulkan loader"); });
+
+    return PresentFrame(queue, pPresentInfo, o_QueuePresentLoader);
+}
+
+void VulkanHooks::CheckPresentAlive()
+{
+    constexpr int EvaluatesWithoutPresent = 300;
+
+    static std::atomic<uint64_t> lastPresent = 0;
+    static std::atomic<int> missed = 0;
+
+    const auto current = _presentCount.load(std::memory_order_relaxed);
+    if (lastPresent.exchange(current, std::memory_order_relaxed) != current)
+    {
+        missed.store(0, std::memory_order_relaxed);
+        return;
+    }
+
+    if (_presentTarget == nullptr || missed.fetch_add(1, std::memory_order_relaxed) != EvaluatesWithoutPresent)
+        return;
+
+    // Say what the driver entry looks like now: a detour starts with a jump, and where it leads names
+    // whoever replaced ours
+    const auto* code = reinterpret_cast<const uint8_t*>(_presentTarget);
+    std::string bytes;
+    for (int i = 0; i < 16; ++i)
+        bytes += std::format("{:02X} ", code[i]);
+
+    const uint8_t* jump = nullptr;
+    if (code[0] == 0xE9)
+        jump = code + 5 + *reinterpret_cast<const int32_t*>(code + 1);
+    else if (code[0] == 0xFF && code[1] == 0x25)
+        jump = *reinterpret_cast<const uint8_t* const*>(code + 6 + *reinterpret_cast<const int32_t*>(code + 2));
+
+    const auto now = o_vkGetDeviceProcAddr != nullptr && _device != VK_NULL_HANDLE
+                         ? (size_t) o_vkGetDeviceProcAddr(_device, "vkQueuePresentKHR")
+                         : 0;
+
+    LOG_WARN("no present seen for {} upscaler calls ({} presents in total), the menu and DLSS-NR cannot run. "
+             "Driver entry {:X}: {}, jumps to {}, vkGetDeviceProcAddr now returns {:X}",
+             EvaluatesWithoutPresent, current, (size_t) _presentTarget, bytes,
+             jump != nullptr ? Util::WhoIsTheCaller((void*) jump) : "nothing", now);
 }
 
 VALIDATE_HOOK(hkvkCreateSwapchainKHR, PFN_vkCreateSwapchainKHR)
@@ -489,6 +587,12 @@ PFN_vkVoidFunction hkvkGetDeviceProcAddr(VkDevice device, const char* pName)
         return (PFN_vkVoidFunction) hkvkCreateDevice;
     }
 
+    if (_presentTarget != nullptr && (PFN_vkQueuePresentKHR) orgFunc == _presentTarget)
+    {
+        LOG_DEBUG("vkQueuePresentKHR, caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
+        return (PFN_vkVoidFunction) hkvkQueuePresentDevice;
+    }
+
     auto result = VulkanSpoofing::hkvkGetDeviceProcAddr(orgFunc, pName);
     if (result != VK_NULL_HANDLE)
         return result;
@@ -566,12 +670,34 @@ void VulkanHooks::Hook(HMODULE vulkan1)
         o_vkCreateWin32SurfaceKHR = nullptr;
         // o_vkCmdPipelineBarrier = nullptr;
     }
+
+    // Separate transaction: the loader's stub is tiny, and failing to detour it must not take the
+    // other hooks down
+    o_QueuePresentLoader =
+        (PFN_vkQueuePresentKHR) KernelBaseProxy::GetProcAddress_()(vulkan1, "vkQueuePresentKHR");
+
+    if (o_QueuePresentLoader != nullptr)
+    {
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(&(PVOID&) o_QueuePresentLoader, hkvkQueuePresentLoader);
+
+        detourResult = DetourTransactionCommit();
+        if (detourResult != NO_ERROR)
+        {
+            LOG_WARN("Failed to hook the loader's vkQueuePresentKHR, error code: {:X}", detourResult);
+            o_QueuePresentLoader = nullptr;
+        }
+    }
 }
 
 void VulkanHooks::Unhook()
 {
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
+
+    if (o_QueuePresentLoader != nullptr)
+        DetourDetach(&(PVOID&) o_QueuePresentLoader, hkvkQueuePresentLoader);
 
     if (o_QueuePresentKHR != nullptr)
         DetourDetach(&(PVOID&) o_QueuePresentKHR, hkvkQueuePresentKHR);
@@ -599,6 +725,7 @@ void VulkanHooks::Unhook()
     else
     {
         o_QueuePresentKHR = nullptr;
+        o_QueuePresentLoader = nullptr;
         o_CreateSwapchainKHR = nullptr;
         o_vkCreateDevice = nullptr;
         o_vkCreateInstance = nullptr;

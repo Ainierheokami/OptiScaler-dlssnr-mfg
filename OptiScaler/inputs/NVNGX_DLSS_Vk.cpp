@@ -12,6 +12,7 @@
 #include "dlssnr/DlssNrFeature_Dx12.h"
 #include "dlssnr/DlssNrPipeline.h"
 #include "upscalers/FeatureProvider_Vk.h"
+#include "hooks/Vulkan_Hooks.h"
 
 #include <upscaler_time/UpscalerTime_Vk.h>
 
@@ -1021,6 +1022,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         LOG_ERROR("InCmdList is null!!!");
         return NVSDK_NGX_Result_Fail;
     }
+
+    VulkanHooks::CheckPresentAlive();
 
     auto handleId = InFeatureHandle->Id;
     const auto tracked = NgxFeatureRegistry::Vulkan().ObserveEvaluate(handleId);
