@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "menu_overlay_base.h"
 #include "menu_overlay_vk.h"
+#include "input/input_system.h"
 
 #include <Util.h>
 #include <Config.h>
@@ -10,6 +11,7 @@
 #include <imgui/imgui_impl_win32.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <vector>
 
@@ -29,6 +31,7 @@ struct ImGui_ImplVulkanH_Frame* _ImVulkan_Frames = VK_NULL_HANDLE;
 static VkSemaphore* _ImVulkan_Semaphores = VK_NULL_HANDLE;
 static VkRenderPass _vkRenderPass = VK_NULL_HANDLE;
 static uint32_t _scImageCount;
+static VkSwapchainKHR _menuSwapchain = VK_NULL_HANDLE; // The swap chain the menu objects were built for
 static ULONG64 _frameCount;
 
 static void SetVkObjectName(VkDevice device, VkInstance instance, VkObjectType objectType, uint64_t objectHandle,
@@ -459,6 +462,7 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
         }
     }
 
+    _menuSwapchain = *pSwapchain;
     _vulkanObjectsCreated = true;
     LOG_FUNC_RESULT(_vulkanObjectsCreated);
 }
@@ -534,10 +538,42 @@ void MenuOverlayVk::DestroyVulkanObjects(bool shutdown)
     _ImVulkan_Frames = nullptr;
     _ImVulkan_Semaphores = nullptr;
     _scImageCount = 0;
+    _menuSwapchain = VK_NULL_HANDLE;
     _vulkanObjectsCreated = false;
     _ImVulkan_Info = {};
 
     _vkCleanMutex.unlock();
+}
+
+// An open menu blocks the game's input. If it cannot be drawn, that is an invisible wall in front of
+// the game with no way to close it, so after half a second the menu closes itself.
+static bool SkipMenuFrame(const char* reason)
+{
+    static std::chrono::steady_clock::time_point firstSkip;
+    static uint64_t frameAtFirstSkip = UINT64_MAX;
+
+    if (!MenuOverlayBase::IsInited() || !MenuOverlayBase::IsVisible())
+    {
+        frameAtFirstSkip = UINT64_MAX;
+        return true;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (frameAtFirstSkip != _frameCount)
+    {
+        // Something was drawn since the last skip
+        frameAtFirstSkip = _frameCount;
+        firstSkip = now;
+    }
+    else if (now - firstSkip > std::chrono::milliseconds(500))
+    {
+        LOG_WARN("menu is open but cannot be drawn ({}), closing it to give the input back", reason);
+        MenuOverlayBase::HideMenu();
+        OptiInput::SetMenuVisible(false);
+        frameAtFirstSkip = UINT64_MAX;
+    }
+
+    return true;
 }
 
 bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
@@ -545,7 +581,7 @@ bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
     LOG_FUNC();
 
     if (!_vulkanObjectsCreated)
-        return true;
+        return SkipMenuFrame("no menu objects");
 
     if (!MenuOverlayBase::IsInited() || _ImVulkan_Info.Device == VK_NULL_HANDLE)
         return true;
@@ -553,8 +589,22 @@ bool MenuOverlayVk::QueuePresent(VkQueue queue, VkPresentInfoKHR* pPresentInfo)
     if (pPresentInfo->swapchainCount == 0)
         return false;
 
+    // Image indices only mean something within their own swap chain
+    if (pPresentInfo->pSwapchains == nullptr || pPresentInfo->pSwapchains[0] != _menuSwapchain)
+    {
+        static VkSwapchainKHR reported = VK_NULL_HANDLE;
+        if (pPresentInfo->pSwapchains != nullptr && reported != pPresentInfo->pSwapchains[0])
+        {
+            reported = pPresentInfo->pSwapchains[0];
+            LOG_WARN("presenting swapchain {:X}, but the menu was built for {:X}", (UINT64) reported,
+                     (UINT64) _menuSwapchain);
+        }
+
+        return SkipMenuFrame("unknown swapchain");
+    }
+
     if (_scImageCount < 2 || pPresentInfo->pImageIndices == nullptr || pPresentInfo->pImageIndices[0] >= _scImageCount)
-        return true;
+        return SkipMenuFrame("image index out of range");
 
     // std::lock_guard<std::mutex> lock(_vkPresentMutex);
     LOG_DEBUG("rendering menu, swapchain count: {0}", pPresentInfo->swapchainCount);
