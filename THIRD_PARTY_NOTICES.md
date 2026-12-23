@@ -49,10 +49,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## FFX 版本选择与 DirectX、Streamline 兼容修复
+
+FFX 版本选择逻辑与回归测试改编自 [OptiScaler-F5 #485](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/pull/485)
+（kedaitinh12、janblade 等贡献者，GPL-3.0）。GPU 计时、XeFG 交换链释放顺序和 Streamline 同名模块处理
+移植自 [OptiScaler](https://github.com/optiscaler/OptiScaler)（GPL-3.0）。各项提交及本地适配见 [README.md](README.md) 的移植台账。
+
 ## OptiScaler plugin API
 
 `OptiScaler/plugins/PluginApi.cpp` and `PluginApi.h` are ported from
-[OptiScaler](https://github.com/optiscaler/OptiScaler) commit `4b87faaa` under
+[OptiScaler](https://github.com/optiscaler/OptiScaler) source snapshot `4b87faaa` under
 the GNU GPL v3.0, the license of this repository. The public header
 `plugin_sdk/optiscaler_plugin.h` comes from the same commit and is licensed
 under the MIT License, see `plugin_sdk/LICENSE`.

@@ -144,7 +144,11 @@ names use `HEOKAMI_VERSION_STR` instead.
 | NVIDIA [DLSS](https://developer.nvidia.com/rtx/dlss) and [Streamline](https://github.com/NVIDIA-RTX/Streamline) | NGX、DLSS 与 Streamline 接口 | 运行库由用户从[原提供方](docs/EXTERNAL-STEAM-PACKAGE.md)获取，遵循各自的许可条款。 |
 | AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and Intel [XeSS SDK](https://github.com/intel/xess) | FSR/FSR-FG and XeSS/XeFG provider implementations | Vendored SDK notices remain with `external/`; integration-specific changes are recorded in Git history. |
 | NVIDIA [Streamline](https://github.com/NVIDIA-RTX/Streamline) / [DLSS](https://github.com/NVIDIA/DLSS), [sdli1995/dlssg_for_sm86](https://github.com/sdli1995/dlssg_for_sm86), Intel [XeSS](https://github.com/intel/xess), AMD [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | DLSS5Manager 外部运行库清单（仅登记版本、下载地址、大小和 SHA-256） | `60b3beb10` 新增 [RuntimeCatalog.json](DLSS5Manager/RuntimeCatalog.json)。未引入上述项目的代码或二进制文件，运行库由用户按需从原提供方下载，遵循各自许可条款。 |
-| [OptiScaler](https://github.com/optiscaler/OptiScaler) `4b87faaa` | 插件 C API（v3）与插件菜单页 | 移植到 `OptiScaler/plugins/PluginApi.*`（GPL-3.0），公开头文件 `plugin_sdk/optiscaler_plugin.h`（MIT）。 |
+| [OptiScaler-F5 #485](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/pull/485) · [ef3ddc1e](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/commit/ef3ddc1e66f6064c99c90e63354df3cda1d9c271) | FFX 超分和帧生成菜单校验版本列表，失效索引按后端规则回退 | 本仓 `e9f0e309b`，GPL-3.0 |
+| [OptiScaler b9192ee2](https://github.com/optiscaler/OptiScaler/commit/b9192ee241165da8f728269ced7ead78f64f8787) | 按超分实例选择 D3D11 上下文或 D3D12 队列，覆盖帧生成和普通 Present | 本仓 `4a7767871`，GPL-3.0 |
+| [OptiScaler d8fdb436](https://github.com/optiscaler/OptiScaler/commit/d8fdb4361a7e23b9f8303ef067463c0f984854c6) | 在 XeFG 销毁上下文前等待复制并释放桥接交换链引用 | 本仓 `ddcf22a03`，GPL-3.0 |
+| [OptiScaler 4b87faaa](https://github.com/optiscaler/OptiScaler/commit/4b87faaa6871022a376359df9b698a77822651a7) | 以文件名加载 Streamline interposer 命中 OptiScaler 自用模块时，尝试游戏目录的副本 | 本仓 `7bb5decab`，GPL-3.0 |
+| [OptiScaler 插件 API 源码快照](https://github.com/optiscaler/OptiScaler/tree/4b87faaa6871022a376359df9b698a77822651a7/OptiScaler/plugins) | 插件 C API（v3）与插件菜单页 | 移植到 `OptiScaler/plugins/PluginApi.*`（GPL-3.0），公开头文件 `plugin_sdk/optiscaler_plugin.h`（MIT）。 |
 | [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) | 可选的 MFG 解锁插件（MIT） | 未引入其代码或二进制文件。Core 只加载用户自备的 `OptiScaler/plugins/MFGUnlocker.asi`，管理器清单登记 v1.7.3 的地址、大小和 SHA-256。 |
 
 ### Recent Heokami milestones
