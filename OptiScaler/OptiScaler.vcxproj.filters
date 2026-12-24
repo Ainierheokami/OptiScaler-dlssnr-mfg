@@ -380,6 +380,9 @@
     <ClInclude Include="upscalers\xess\XeSSFeature_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="proxies\DetourPublish.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="proxies\Kernel32_Proxy.h">
       <Filter>Header Files</Filter>
     </ClInclude>

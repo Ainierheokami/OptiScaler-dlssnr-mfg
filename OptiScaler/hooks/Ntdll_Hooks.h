@@ -195,15 +195,15 @@ class NtdllHooks
             return;
 
         if (o_RtlGetVersion == nullptr)
-            o_RtlGetVersion = NtdllProxy::Hook_RtlGetVersion(hkRtlGetVersion);
+            o_RtlGetVersion = NtdllProxy::Hook_RtlGetVersion(hkRtlGetVersion, &o_RtlGetVersion);
 
         // if (o_NtLoadDll == nullptr)
-        //     o_NtLoadDll = NtdllProxy::Hook_NtLoadDll(hkNtLoadDll);
+        //     o_NtLoadDll = NtdllProxy::Hook_NtLoadDll(hkNtLoadDll, &o_NtLoadDll);
 
         if (o_LdrLoadDll == nullptr)
-            o_LdrLoadDll = NtdllProxy::Hook_LdrLoadDll(hkLdrLoadDll);
+            o_LdrLoadDll = NtdllProxy::Hook_LdrLoadDll(hkLdrLoadDll, &o_LdrLoadDll);
 
         if (o_LdrUnloadDll == nullptr)
-            o_LdrUnloadDll = NtdllProxy::Hook_LdrUnloadDll(hkLdrUnloadDll);
+            o_LdrUnloadDll = NtdllProxy::Hook_LdrUnloadDll(hkLdrUnloadDll, &o_LdrUnloadDll);
     }
 };

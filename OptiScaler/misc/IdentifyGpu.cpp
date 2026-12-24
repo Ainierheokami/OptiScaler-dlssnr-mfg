@@ -342,22 +342,50 @@ void IdentifyGpu::getHardwareAdapter(IDXGIFactory* InFactory, IDXGIAdapter** InA
     }
 }
 
+static bool IsLoaderLockHeldByCurrentThread()
+{
+    // x64 PEB: LoaderLock 位于 0x110
+    const auto peb = reinterpret_cast<const BYTE*>(__readgsqword(0x60));
+    const auto loaderLock = *reinterpret_cast<const RTL_CRITICAL_SECTION* const*>(peb + 0x110);
+    return loaderLock != nullptr && loaderLock->OwningThread == ULongToHandle(GetCurrentThreadId());
+}
+
 std::vector<GpuInformation> IdentifyGpu::getAllGpus()
 {
     thread_local bool is_fetching = false;
     if (is_fetching)
         return {};
 
-    std::scoped_lock lock(mutex);
+    const auto cacheReady = [] { return !cache.empty() && cache.front().deviceId != VendorId::Invalid; };
 
-    if (!cache.empty() && cache.front().deviceId != VendorId::Invalid)
     {
-        return cache;
+        std::scoped_lock lock(mutex);
+        if (cacheReady())
+            return cache;
+    }
+
+    // checkGpuInfo 会创建 DXGI Factory 并加载 DLL，需要系统的 loader lock。
+    // 如果当前线程已持有 loader lock（DllMain 内经 LoadLibrary 钩子进来），再等别的线程探测完就会互等，卡死启动。
+    // 所以这种情况只尝试加锁，拿不到就返回空；DllMain 里本来也创建不了 DXGI Factory，结果与探测失败相同。
+    std::unique_lock detectLock(detectMutex, std::defer_lock);
+    if (!IsLoaderLockHeldByCurrentThread())
+        detectLock.lock();
+    else if (!detectLock.try_lock())
+        return {};
+
+    {
+        std::scoped_lock lock(mutex);
+        if (cacheReady())
+            return cache;
     }
 
     is_fetching = true;
-    cache = checkGpuInfo();
+    auto detected = checkGpuInfo();
     is_fetching = false;
+
+    std::scoped_lock lock(mutex);
+    if (!cacheReady())
+        cache = std::move(detected);
 
     // TODO: try to reactivate DxgiSpoofing if was auto on Nvidia cards without DLSS
     return cache;

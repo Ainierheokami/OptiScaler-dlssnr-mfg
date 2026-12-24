@@ -22,14 +22,16 @@
 
 static inline void CheckMfgModuleLoad(HMODULE mod, std::wstring_view path)
 {
-    if (!mod || !MfgUnlock::Pending())
+    if (!mod)
         return;
 
+    // 先按文件名过滤。Pending() 会探测显卡，不能让每次 LoadLibrary 都触发。
     std::wstring lower(path);
     std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
-    if (lower.find(L"nvngx_dlssg") != std::wstring::npos ||
-        lower.find(L"\\dlssg\\") != std::wstring::npos ||
-        lower.find(L"/dlssg/") != std::wstring::npos)
+    if ((lower.find(L"nvngx_dlssg") != std::wstring::npos ||
+         lower.find(L"\\dlssg\\") != std::wstring::npos ||
+         lower.find(L"/dlssg/") != std::wstring::npos) &&
+        MfgUnlock::Pending())
     {
         MfgUnlock::TryApply(mod);
     }
